@@ -105,8 +105,10 @@ func (c *clientV5) Subscribe(ctx context.Context, topic string, qos byte) error 
 	// 这样即使未来 paho 库改成「拒绝时 err=nil」也不会漏掉拒绝。
 	if sa != nil && len(sa.Reasons) > 0 && sa.Reasons[0] >= 0x80 {
 		return &SubscribeError{
+			Host:   c.host,
+			Port:   c.port,
 			Topic:  topic,
-			Reason: msgSubscribeDenied(c.host, c.port, topic, msgSubackReason(sa.Reasons[0])),
+			Reason: msgSubackReason(sa.Reasons[0]),
 		}
 	}
 	if err != nil {

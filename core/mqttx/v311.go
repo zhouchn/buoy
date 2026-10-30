@@ -94,8 +94,10 @@ func (c *clientV311) Subscribe(ctx context.Context, topic string, qos byte) erro
 		if r := st.Result(); r != nil {
 			if granted, exists := r[topic]; exists && granted == 0x80 {
 				return &SubscribeError{
+					Host:   c.host,
+					Port:   c.port,
 					Topic:  topic,
-					Reason: msgSubscribeDenied(c.host, c.port, topic, "broker 拒绝订阅"),
+					Reason: "broker 拒绝订阅",
 				}
 			}
 		}

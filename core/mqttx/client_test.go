@@ -3,7 +3,6 @@ package mqttx_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"os"
@@ -277,73 +276,5 @@ func TestV311RejectsCorrelationData(t *testing.T) {
 	}
 }
 
-func TestDropOldestWhenFull(t *testing.T) {
-	// 本测试会触发 channel-full 告警日志，静默以保持输出干净
-	log.SetOutput(io.Discard)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
-	host, port := testbroker.Start(t)
-	ctx := context.Background()
-
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("test-drop"),
-	})
-	if err != nil {
-		t.Fatalf("Dial 失败: %v", err)
-	}
-	defer c.Close()
-
-	const topic = "test/v5/drop"
-	if err := c.Subscribe(ctx, topic, 0); err != nil {
-		t.Fatalf("Subscribe 失败: %v", err)
-	}
-
-	// 发布 257 条消息填满缓冲区（256）并触发 drop-oldest
-	const total = 257
-	for i := 0; i < total; i++ {
-		payload := []byte(fmt.Sprintf("msg-%03d", i))
-		if err := c.Publish(ctx, mqttx.PublishMsg{
-			Topic: topic, Payload: payload, QoS: 0,
-		}); err != nil {
-			t.Fatalf("Publish #%d 失败: %v", i, err)
-		}
-	}
-
-	// 等待所有消息被 broker 转发（QoS 0 没有回执，给一点时间）
-	time.Sleep(500 * time.Millisecond)
-
-	// 通道中应有 256 条消息，最旧的（msg-000）应已被丢弃
-	ch := c.Incoming()
-	var received []string
-	for {
-		select {
-		case msg := <-ch:
-			received = append(received, string(msg.Raw))
-		default:
-			goto done
-		}
-	}
-done:
-
-	if len(received) > 256 {
-		t.Fatalf("通道容量 256，却收到 %d 条", len(received))
-	}
-	if len(received) == 0 {
-		t.Fatal("一条消息都没收到")
-	}
-
-	// 最新的消息（msg-256）应该在
-	last := received[len(received)-1]
-	if last != "msg-256" {
-		t.Errorf("最新消息应为 msg-256，实际: %s", last)
-	}
-
-	// 最旧的消息（msg-000）不应该在（它应该被丢弃了）
-	for _, m := range received {
-		if m == "msg-000" {
-			t.Error("msg-000 应该已被丢弃，但仍在通道中")
-			break
-		}
-	}
-}
+// TestDropOldestWhenIncomingFull 在 incoming_test.go（package mqttx）中，
+// 直接测试 incomingChan.push 的 drop-oldest 逻辑，避免网络时序依赖。

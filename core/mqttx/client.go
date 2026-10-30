@@ -26,7 +26,57 @@ func msgConnectFailed(host string, port int) string {
 	return fmt.Sprintf("MQTT 握手 %s:%d 失败", host, port)
 }
 func msgConnectReasonCode(host string, port int, code byte) string {
-	return fmt.Sprintf("MQTT 握手 %s:%d 失败: reason code %d", host, port, code)
+	return fmt.Sprintf("MQTT 握手 %s:%d 失败: %s", host, port, msgConnackReason(code))
+}
+
+// msgConnackReason 把 CONNACK reason code 翻译成中文。
+func msgConnackReason(code byte) string {
+	switch code {
+	case 0x01:
+		return "协议版本不支持"
+	case 0x02:
+		return "客户端标识符无效"
+	case 0x03:
+		return "服务不可用"
+	case 0x04:
+		return "用户名或密码错误"
+	case 0x05:
+		return "未授权"
+	case 0x80:
+		return "未指定错误"
+	case 0x81:
+		return "报文格式错误"
+	case 0x82:
+		return "协议错误"
+	case 0x84:
+		return "认证方式不支持"
+	case 0x85:
+		return "客户端标识符无效"
+	case 0x86:
+		return "用户名或密码错误"
+	case 0x87:
+		return "未授权"
+	case 0x88:
+		return "服务不可用"
+	case 0x89:
+		return "服务繁忙"
+	case 0x8A:
+		return "已被禁止"
+	case 0x8C:
+		return "认证方式不支持"
+	case 0x90:
+		return "主题名无效"
+	case 0x95:
+		return "报文过大"
+	case 0x97:
+		return "配额超限"
+	case 0x99:
+		return "服务器正在迁移"
+	case 0x9F:
+		return "超出连接速率限制"
+	default:
+		return fmt.Sprintf("错误码 %d", code)
+	}
 }
 func msgSubscribeDenied(host string, port int, topic, reason string) string {
 	return fmt.Sprintf("%s:%d 订阅 %s 被拒绝: %s", host, port, topic, reason)
@@ -108,12 +158,14 @@ type Client interface {
 // SubscribeError 表示订阅被 broker 拒绝。
 // 上层可用 errors.As 识别此错误，将其与业务超时区分开来。
 type SubscribeError struct {
+	Host   string
+	Port   int
 	Topic  string
-	Reason string
+	Reason string // 纯原因（如 "无权限"），不含主机和 topic 前缀
 }
 
 func (e *SubscribeError) Error() string {
-	return fmt.Sprintf("订阅 %s 被拒绝: %s", e.Topic, e.Reason)
+	return msgSubscribeDenied(e.Host, e.Port, e.Topic, e.Reason)
 }
 
 // Dial 建立 MQTT 连接并返回已连接的 Client。
