@@ -76,8 +76,8 @@ func msgRenderWaitTopic(caseID, stepName string, err error) string {
 	return fmt.Sprintf("用例 %s 步骤 %q 渲染 wait.topic 失败: %v", caseID, stepName, err)
 }
 
-func msgAssert(caseID, stepName string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 断言求值失败: %v", caseID, stepName, err)
+func msgAssert(caseID, stepName, targetID string, err error) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 在目标 %s 上断言求值失败: %v", caseID, stepName, targetID, err)
 }
 
 func msgTimeout(caseID, stepName, targetID, topic string, timeout time.Duration) string {
@@ -256,7 +256,7 @@ func renderSubscribeTopics(c suite.Case, scope vars.Scope) ([]string, error) {
 		}
 		rendered, err := vars.Render(step.Wait.Topic, scope)
 		if err != nil {
-			return nil, fmt.Errorf("%s", msgRenderWaitTopic(c.ID, step.Name, err))
+			return nil, errors.New(msgRenderWaitTopic(c.ID, step.Name, err))
 		}
 		if !seen[rendered] {
 			seen[rendered] = true
@@ -422,7 +422,7 @@ func (r *Runner) executeStep(
 		res, aErr := assert.Evaluate(noMsgAssertion, outcome.Message, *scope)
 		if aErr != nil {
 			sr.Status = Error
-			sr.Error = msgAssert(c.ID, step.Name, aErr)
+			sr.Error = msgAssert(c.ID, step.Name, t.ID, aErr)
 		} else {
 			sr.Assertions = []assert.Result{res}
 			if res.Passed {
@@ -454,7 +454,7 @@ func (r *Runner) executeStep(
 		res, aErr := assert.Evaluate(a, outcome.Message, *scope)
 		if aErr != nil {
 			sr.Status = Error
-			sr.Error = msgAssert(c.ID, step.Name, aErr)
+			sr.Error = msgAssert(c.ID, step.Name, t.ID, aErr)
 			scope.Steps = append(scope.Steps, vars.StepData{
 				Request:  sentMsg,
 				Response: outcome.Message,
