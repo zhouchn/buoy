@@ -353,6 +353,86 @@ func TestWriteJSONIsStable(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// TestSummarySingleFailureHasConclusion
+// 单个失败目标：结论子句（→ 仅 X 不一致）存在
+// ---------------------------------------------------------------------------
+
+func TestSummarySingleFailureHasConclusion(t *testing.T) {
+	rep := makeReport(
+		passCase("cn-prod", "case-ttl", passStep("check-ttl")),
+		passCase("us-prod", "case-ttl", passStep("check-ttl")),
+		failCase("eu-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+	)
+
+	divs := Attribute(rep)
+	if len(divs) == 0 {
+		t.Fatal("期望至少 1 条 Divergence")
+	}
+
+	// 找到 step-level divergence
+	var d *Divergence
+	for i := range divs {
+		if divs[i].StepName == "check-ttl" {
+			d = &divs[i]
+			break
+		}
+	}
+	if d == nil {
+		t.Fatal("未找到 check-ttl 的 Divergence")
+	}
+
+	t.Logf("单目标 Summary: %s", d.Summary)
+
+	if !strings.Contains(d.Summary, "→ 仅 eu-prod 不一致") {
+		t.Errorf("单失败目标的 Summary 应包含结论子句，实际: %s", d.Summary)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TestSummaryMultipleFailuresNoConclusion
+// 多个失败目标：不应有结论子句
+// ---------------------------------------------------------------------------
+
+func TestSummaryMultipleFailuresNoConclusion(t *testing.T) {
+	rep := makeReport(
+		passCase("cn-prod", "case-ttl", passStep("check-ttl")),
+		failCase("eu-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+		failCase("jp-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+		failCase("kr-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+	)
+
+	divs := Attribute(rep)
+	if len(divs) == 0 {
+		t.Fatal("期望至少 1 条 Divergence")
+	}
+
+	var d *Divergence
+	for i := range divs {
+		if divs[i].StepName == "check-ttl" {
+			d = &divs[i]
+			break
+		}
+	}
+	if d == nil {
+		t.Fatal("未找到 check-ttl 的 Divergence")
+	}
+
+	t.Logf("多目标 Summary: %s", d.Summary)
+
+	if strings.Contains(d.Summary, "→") {
+		t.Errorf("多失败目标的 Summary 不应包含结论子句，实际: %s", d.Summary)
+	}
+
+	// 仍应包含失败和正常目标信息
+	if !strings.Contains(d.Summary, "cn-prod") {
+		t.Errorf("Summary 应包含正常目标 cn-prod: %s", d.Summary)
+	}
+	if !strings.Contains(d.Summary, "eu-prod") {
+		t.Errorf("Summary 应包含失败目标 eu-prod: %s", d.Summary)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // containsAll checks that s contains all substrings.
 // ---------------------------------------------------------------------------
 

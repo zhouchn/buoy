@@ -24,14 +24,20 @@ type Divergence struct {
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgStepDivergence(failedList, detail, passedList string) string {
-	return fmt.Sprintf("%s 失败（%s），同一时刻 %s 正常 → 仅 %s 不一致",
-		failedList, detail, passedList, failedList)
+func msgStepDivergence(failedList, detail, passedList string, failedCount int) string {
+	base := fmt.Sprintf("%s 失败（%s），同一时刻 %s 正常", failedList, detail, passedList)
+	if failedCount == 1 {
+		return base + " → 仅 " + failedList + " 不一致"
+	}
+	return base
 }
 
-func msgConnDivergence(failedList, passedList string) string {
-	return fmt.Sprintf("%s 连接失败，同一时刻 %s 连接正常 → 仅 %s 不一致",
-		failedList, passedList, failedList)
+func msgConnDivergence(failedList, passedList string, failedCount int) string {
+	base := fmt.Sprintf("%s 连接失败，同一时刻 %s 连接正常", failedList, passedList)
+	if failedCount == 1 {
+		return base + " → 仅 " + failedList + " 不一致"
+	}
+	return base
 }
 
 func msgStatusFallback(s engine.Status) string {
@@ -140,12 +146,14 @@ func Attribute(rep engine.RunReport) []Divergence {
 			summary = msgConnDivergence(
 				joinTargets(failed),
 				joinTargets(passed),
+				len(failed),
 			)
 		} else {
 			summary = msgStepDivergence(
 				joinTargets(failed),
 				firstDetail,
 				joinTargets(passed),
+				len(failed),
 			)
 		}
 
