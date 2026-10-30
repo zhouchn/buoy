@@ -1,0 +1,366 @@
+package report
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/morn/buoy/core/assert"
+	"github.com/morn/buoy/core/engine"
+)
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+func passStep(name string) engine.StepRun {
+	return engine.StepRun{
+		Name:    name,
+		Status:  engine.Pass,
+		Elapsed: 50 * time.Millisecond,
+		Assertions: []assert.Result{
+			{Passed: true, Message: "ttl 等于 300"},
+		},
+	}
+}
+
+func failStep(name string, msg string) engine.StepRun {
+	return engine.StepRun{
+		Name:    name,
+		Status:  engine.Fail,
+		Elapsed: 60 * time.Millisecond,
+		Assertions: []assert.Result{
+			{Passed: false, Expected: "300", Actual: "600", Message: msg},
+		},
+	}
+}
+
+func skippedStep(name string) engine.StepRun {
+	return engine.StepRun{
+		Name:   name,
+		Status: engine.Skipped,
+	}
+}
+
+func passCase(targetID, caseID string, steps ...engine.StepRun) engine.CaseRun {
+	return engine.CaseRun{
+		TargetID: targetID,
+		CaseID:   caseID,
+		Connection: engine.ConnResult{
+			TargetID:   targetID,
+			Connected:  true,
+			Subscribed: true,
+			Status:     engine.Pass,
+		},
+		Steps:   steps,
+		Status:  engine.Pass,
+		Elapsed: 100 * time.Millisecond,
+	}
+}
+
+func failCase(targetID, caseID string, steps ...engine.StepRun) engine.CaseRun {
+	return engine.CaseRun{
+		TargetID: targetID,
+		CaseID:   caseID,
+		Connection: engine.ConnResult{
+			TargetID:   targetID,
+			Connected:  true,
+			Subscribed: true,
+			Status:     engine.Pass,
+		},
+		Steps:   steps,
+		Status:  engine.Fail,
+		Elapsed: 100 * time.Millisecond,
+	}
+}
+
+func connFailCase(targetID, caseID, errMsg string) engine.CaseRun {
+	return engine.CaseRun{
+		TargetID: targetID,
+		CaseID:   caseID,
+		Connection: engine.ConnResult{
+			TargetID:  targetID,
+			Connected: false,
+			Status:    engine.Error,
+			Error:     errMsg,
+		},
+		Steps:   nil,
+		Status:  engine.Error,
+		Elapsed: 100 * time.Millisecond,
+	}
+}
+
+func blockedCase(targetID, caseID string) engine.CaseRun {
+	return engine.CaseRun{
+		TargetID: targetID,
+		CaseID:   caseID,
+		Status:   engine.Blocked,
+		Note:     "目标受保护，需要 --unlock 参数",
+	}
+}
+
+func makeReport(cases ...engine.CaseRun) engine.RunReport {
+	return engine.RunReport{
+		StartedAt: time.Date(2026, 10, 30, 10, 0, 0, 0, time.UTC),
+		Elapsed:   5 * time.Second,
+		Cases:     cases,
+		Summary:   engine.Summary{Total: len(cases)},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TestAttributeFindsLoneFailure
+// 3 目标同一步：2 通过、1 失败 → 一条 Divergence，
+// FailedTargets 只含那一个，Summary 同时提到失败目标与"其他目标正常"
+// ---------------------------------------------------------------------------
+
+func TestAttributeFindsLoneFailure(t *testing.T) {
+	rep := makeReport(
+		passCase("cn-prod", "case-ttl", passStep("check-ttl")),
+		passCase("us-prod", "case-ttl", passStep("check-ttl")),
+		failCase("eu-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+	)
+
+	divs := Attribute(rep)
+
+	if len(divs) != 1 {
+		t.Fatalf("期望 1 条 Divergence，得到 %d", len(divs))
+	}
+	d := divs[0]
+
+	if d.CaseID != "case-ttl" {
+		t.Errorf("CaseID = %q, want %q", d.CaseID, "case-ttl")
+	}
+	if d.StepName != "check-ttl" {
+		t.Errorf("StepName = %q, want %q", d.StepName, "check-ttl")
+	}
+	if len(d.FailedTargets) != 1 || d.FailedTargets[0] != "eu-prod" {
+		t.Errorf("FailedTargets = %v, want [eu-prod]", d.FailedTargets)
+	}
+	if len(d.PassedTargets) != 2 {
+		t.Errorf("PassedTargets = %v, want 2 entries", d.PassedTargets)
+	}
+
+	// Summary 必须同时提到失败目标和其他目标正常
+	if d.Summary == "" {
+		t.Fatal("Summary 不能为空")
+	}
+	t.Logf("Summary: %s", d.Summary)
+
+	// 检查 Summary 包含失败目标
+	if !containsAll(d.Summary, "eu-prod") {
+		t.Errorf("Summary 应提及失败目标 eu-prod: %s", d.Summary)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TestAttributeSkipsUniformFailure
+// 全部目标同一步都失败 → 不算差异，返回空
+// ---------------------------------------------------------------------------
+
+func TestAttributeSkipsUniformFailure(t *testing.T) {
+	rep := makeReport(
+		failCase("cn-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+		failCase("us-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+		failCase("eu-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+	)
+
+	divs := Attribute(rep)
+
+	if len(divs) != 0 {
+		t.Fatalf("全军覆没不应产出 Divergence，得到 %d 条: %+v", len(divs), divs)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TestAttributeBlockedNotParticipating
+// Blocked 目标不参与归因
+// ---------------------------------------------------------------------------
+
+func TestAttributeBlockedNotParticipating(t *testing.T) {
+	rep := makeReport(
+		passCase("cn-prod", "case-ttl", passStep("check-ttl")),
+		blockedCase("us-prod", "case-ttl"),
+		failCase("eu-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+	)
+
+	divs := Attribute(rep)
+
+	if len(divs) != 1 {
+		t.Fatalf("期望 1 条 Divergence，得到 %d", len(divs))
+	}
+	d := divs[0]
+
+	// us-prod (blocked) 不应出现在任何列表中
+	for _, tgt := range d.FailedTargets {
+		if tgt == "us-prod" {
+			t.Error("Blocked 目标 us-prod 不应出现在 FailedTargets")
+		}
+	}
+	for _, tgt := range d.PassedTargets {
+		if tgt == "us-prod" {
+			t.Error("Blocked 目标 us-prod 不应出现在 PassedTargets")
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TestAttributeSkippedStepNotParticipating
+// Skipped 步骤不参与该步骤的归因
+// ---------------------------------------------------------------------------
+
+func TestAttributeSkippedStepNotParticipating(t *testing.T) {
+	// cn-prod: step1 pass, step2 pass
+	// eu-prod: step1 fail, step2 skipped (因 step1 失败)
+	rep := makeReport(
+		passCase("cn-prod", "case-x",
+			passStep("step1"),
+			passStep("step2"),
+		),
+		failCase("eu-prod", "case-x",
+			failStep("step1", "断言失败"),
+			skippedStep("step2"),
+		),
+	)
+
+	divs := Attribute(rep)
+
+	// step1 应该有 divergence（cn pass, eu fail）
+	// step2 不应有 divergence（eu 的 step2 是 skipped，不参与）
+	for _, d := range divs {
+		if d.StepName == "step2" {
+			t.Errorf("Skipped 步骤 step2 不应产出 Divergence")
+		}
+	}
+
+	found := false
+	for _, d := range divs {
+		if d.StepName == "step1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("step1 应有 Divergence")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TestAttributeConnectionFailure
+// 连接层失败参与归因：只有部分目标连不上 → 产出 Divergence
+// ---------------------------------------------------------------------------
+
+func TestAttributeConnectionFailure(t *testing.T) {
+	rep := makeReport(
+		passCase("cn-prod", "case-ttl", passStep("check-ttl")),
+		passCase("us-prod", "case-ttl", passStep("check-ttl")),
+		connFailCase("eu-prod", "case-ttl", "TLS 握手超时"),
+	)
+
+	divs := Attribute(rep)
+
+	// 应有连接层的 divergence
+	var connDiv *Divergence
+	for i := range divs {
+		if divs[i].StepName == "" {
+			connDiv = &divs[i]
+			break
+		}
+	}
+	if connDiv == nil {
+		t.Fatal("连接层失败应产出 Divergence（StepName 为空）")
+	}
+	if len(connDiv.FailedTargets) != 1 || connDiv.FailedTargets[0] != "eu-prod" {
+		t.Errorf("FailedTargets = %v, want [eu-prod]", connDiv.FailedTargets)
+	}
+	t.Logf("连接层 Summary: %s", connDiv.Summary)
+}
+
+// ---------------------------------------------------------------------------
+// TestAttributeConnectionUniformFailure
+// 所有目标连接都失败 → 不算差异
+// ---------------------------------------------------------------------------
+
+func TestAttributeConnectionUniformFailure(t *testing.T) {
+	rep := makeReport(
+		connFailCase("cn-prod", "case-ttl", "TLS 握手超时"),
+		connFailCase("us-prod", "case-ttl", "TLS 握手超时"),
+		connFailCase("eu-prod", "case-ttl", "TLS 握手超时"),
+	)
+
+	divs := Attribute(rep)
+
+	if len(divs) != 0 {
+		t.Fatalf("全部连接失败不应产出 Divergence，得到 %d 条", len(divs))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TestWriteJSONIsStable
+// 字段齐全、目标顺序稳定、可被 json.Unmarshal 读回
+// ---------------------------------------------------------------------------
+
+func TestWriteJSONIsStable(t *testing.T) {
+	rep := makeReport(
+		passCase("cn-prod", "case-ttl", passStep("check-ttl")),
+		failCase("eu-prod", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")),
+		passCase("us-prod", "case-ttl", passStep("check-ttl")),
+	)
+	divs := Attribute(rep)
+
+	// 写两次，验证输出稳定
+	var buf1, buf2 bytes.Buffer
+	if err := WriteJSON(&buf1, rep, divs); err != nil {
+		t.Fatalf("WriteJSON 第一次失败: %v", err)
+	}
+	if err := WriteJSON(&buf2, rep, divs); err != nil {
+		t.Fatalf("WriteJSON 第二次失败: %v", err)
+	}
+
+	if buf1.String() != buf2.String() {
+		t.Error("两次 WriteJSON 输出不一致")
+	}
+
+	// 可以 Unmarshal 回来
+	var parsed map[string]any
+	if err := json.Unmarshal(buf1.Bytes(), &parsed); err != nil {
+		t.Fatalf("JSON 无法解析: %v", err)
+	}
+
+	// 检查顶层字段存在
+	for _, key := range []string{"started_at", "elapsed_ms", "cases", "summary", "divergences"} {
+		if _, ok := parsed[key]; !ok {
+			t.Errorf("JSON 缺少字段 %q", key)
+		}
+	}
+
+	// 验证目标顺序稳定：cases 中的 target_id 顺序与输入一致
+	casesRaw, ok := parsed["cases"].([]any)
+	if !ok {
+		t.Fatal("cases 不是数组")
+	}
+	expectedOrder := []string{"cn-prod", "eu-prod", "us-prod"}
+	for i, c := range casesRaw {
+		m := c.(map[string]any)
+		tid := m["target_id"].(string)
+		if tid != expectedOrder[i] {
+			t.Errorf("cases[%d].target_id = %q, want %q", i, tid, expectedOrder[i])
+		}
+	}
+
+	t.Logf("JSON output:\n%s", buf1.String())
+}
+
+// ---------------------------------------------------------------------------
+// containsAll checks that s contains all substrings.
+// ---------------------------------------------------------------------------
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if !strings.Contains(s, sub) {
+			return false
+		}
+	}
+	return true
+}

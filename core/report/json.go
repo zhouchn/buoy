@@ -1,0 +1,193 @@
+package report
+
+import (
+	"encoding/json"
+	"io"
+	"sort"
+
+	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/message"
+)
+
+// ---------------------------------------------------------------------------
+// JSON wire types (stable, sorted output)
+// ---------------------------------------------------------------------------
+
+type jsonReport struct {
+	StartedAt   string          `json:"started_at"`
+	ElapsedMs   int64           `json:"elapsed_ms"`
+	Cases       []jsonCaseRun   `json:"cases"`
+	Summary     jsonSummary     `json:"summary"`
+	Divergences []jsonDivergence `json:"divergences"`
+}
+
+type jsonCaseRun struct {
+	TargetID   string         `json:"target_id"`
+	CaseID     string         `json:"case_id"`
+	Connection jsonConnResult `json:"connection"`
+	Steps      []jsonStepRun  `json:"steps"`
+	Status     string         `json:"status"`
+	ElapsedMs  int64          `json:"elapsed_ms"`
+	Note       string         `json:"note,omitempty"`
+}
+
+type jsonConnResult struct {
+	Connected  bool   `json:"connected"`
+	Subscribed bool   `json:"subscribed"`
+	ElapsedMs  int64  `json:"elapsed_ms"`
+	Status     string `json:"status"`
+	Error      string `json:"error,omitempty"`
+}
+
+type jsonStepRun struct {
+	Name               string             `json:"name"`
+	Sent               *jsonMessage       `json:"sent,omitempty"`
+	Received           *jsonMessage       `json:"received,omitempty"`
+	Assertions         []jsonAssertResult `json:"assertions"`
+	ElapsedMs          int64              `json:"elapsed_ms"`
+	Status             string             `json:"status"`
+	Error              string             `json:"error,omitempty"`
+	SkippedUndecodable int                `json:"skipped_undecodable,omitempty"`
+}
+
+type jsonMessage struct {
+	Topic      string            `json:"topic"`
+	Body       any               `json:"body,omitempty"`
+	Properties map[string]string `json:"properties,omitempty"`
+}
+
+type jsonAssertResult struct {
+	Passed   bool   `json:"passed"`
+	Expected string `json:"expected,omitempty"`
+	Actual   string `json:"actual,omitempty"`
+	Message  string `json:"message"`
+}
+
+type jsonSummary struct {
+	Total    int `json:"total"`
+	Passed   int `json:"passed"`
+	Failed   int `json:"failed"`
+	TimedOut int `json:"timed_out"`
+	Errored  int `json:"errored"`
+	Blocked  int `json:"blocked"`
+}
+
+type jsonDivergence struct {
+	CaseID        string   `json:"case_id"`
+	StepName      string   `json:"step_name,omitempty"`
+	FailedTargets []string `json:"failed_targets"`
+	PassedTargets []string `json:"passed_targets"`
+	Summary       string   `json:"summary"`
+}
+
+// WriteJSON writes a structured JSON report to w. The output is
+// deterministic: cases are sorted by (target_id, case_id) and the
+// JSON is indented for readability.
+func WriteJSON(w io.Writer, rep engine.RunReport, div []Divergence) error {
+	// Sort cases for stable output.
+	cases := make([]engine.CaseRun, len(rep.Cases))
+	copy(cases, rep.Cases)
+	sort.Slice(cases, func(i, j int) bool {
+		if cases[i].TargetID != cases[j].TargetID {
+			return cases[i].TargetID < cases[j].TargetID
+		}
+		return cases[i].CaseID < cases[j].CaseID
+	})
+
+	jr := jsonReport{
+		StartedAt:   rep.StartedAt.UTC().Format("2006-01-02T15:04:05Z"),
+		ElapsedMs:   rep.Elapsed.Milliseconds(),
+		Cases:       make([]jsonCaseRun, len(cases)),
+		Summary:     toJSONSummary(rep.Summary),
+		Divergences: toJSONDivergences(div),
+	}
+
+	for i, c := range cases {
+		jr.Cases[i] = toJSONCaseRun(c)
+	}
+
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(jr)
+}
+
+func toJSONCaseRun(c engine.CaseRun) jsonCaseRun {
+	steps := make([]jsonStepRun, len(c.Steps))
+	for i, s := range c.Steps {
+		steps[i] = toJSONStepRun(s)
+	}
+	return jsonCaseRun{
+		TargetID: c.TargetID,
+		CaseID:   c.CaseID,
+		Connection: jsonConnResult{
+			Connected:  c.Connection.Connected,
+			Subscribed: c.Connection.Subscribed,
+			ElapsedMs:  c.Connection.Elapsed.Milliseconds(),
+			Status:     string(c.Connection.Status),
+			Error:      c.Connection.Error,
+		},
+		Steps:     steps,
+		Status:    string(c.Status),
+		ElapsedMs: c.Elapsed.Milliseconds(),
+		Note:      c.Note,
+	}
+}
+
+func toJSONStepRun(s engine.StepRun) jsonStepRun {
+	assertions := make([]jsonAssertResult, len(s.Assertions))
+	for i, a := range s.Assertions {
+		assertions[i] = jsonAssertResult{
+			Passed:   a.Passed,
+			Expected: a.Expected,
+			Actual:   a.Actual,
+			Message:  a.Message,
+		}
+	}
+	return jsonStepRun{
+		Name:               s.Name,
+		Sent:               toJSONMessage(s.Sent),
+		Received:           toJSONMessage(s.Received),
+		Assertions:         assertions,
+		ElapsedMs:          s.Elapsed.Milliseconds(),
+		Status:             string(s.Status),
+		Error:              s.Error,
+		SkippedUndecodable: s.SkippedUndecodable,
+	}
+}
+
+func toJSONMessage(m *message.Message) *jsonMessage {
+	if m == nil {
+		return nil
+	}
+	return &jsonMessage{
+		Topic:      m.Topic,
+		Body:       m.Body,
+		Properties: m.Properties,
+	}
+}
+
+func toJSONSummary(s engine.Summary) jsonSummary {
+	return jsonSummary{
+		Total:    s.Total,
+		Passed:   s.Passed,
+		Failed:   s.Failed,
+		TimedOut: s.TimedOut,
+		Errored:  s.Errored,
+		Blocked:  s.Blocked,
+	}
+}
+
+func toJSONDivergences(divs []Divergence) []jsonDivergence {
+	out := make([]jsonDivergence, len(divs))
+	for i, d := range divs {
+		out[i] = jsonDivergence{
+			CaseID:        d.CaseID,
+			StepName:      d.StepName,
+			FailedTargets: d.FailedTargets,
+			PassedTargets: d.PassedTargets,
+			Summary:       d.Summary,
+		}
+	}
+	return out
+}
