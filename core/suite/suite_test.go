@@ -1,0 +1,219 @@
+package suite
+
+import (
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/morn/buoy/core/assert"
+)
+
+func testdataPath(name string) string {
+	_, file, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(file), "testdata", name)
+}
+
+func TestLoadSample(t *testing.T) {
+	s, err := Load(testdataPath("sample.yaml"))
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if s.Name != "设备上报测试套件" {
+		t.Errorf("suite name = %q, want %q", s.Name, "设备上报测试套件")
+	}
+
+	if len(s.Cases) != 1 {
+		t.Fatalf("cases count = %d, want 1", len(s.Cases))
+	}
+
+	c := s.Cases[0]
+	if c.ID != "smoke-report" {
+		t.Errorf("case id = %q, want %q", c.ID, "smoke-report")
+	}
+	if len(c.Tags) != 2 {
+		t.Errorf("tags count = %d, want 2", len(c.Tags))
+	}
+	if len(c.Inputs) != 2 {
+		t.Errorf("inputs count = %d, want 2", len(c.Inputs))
+	}
+	if len(c.Steps) != 3 {
+		t.Fatalf("steps count = %d, want 3", len(c.Steps))
+	}
+
+	// Check first input
+	if c.Inputs[0].Name != "sn" || c.Inputs[0].Label != "设备编号" || !c.Inputs[0].Required {
+		t.Errorf("first input: got name=%q label=%q required=%v", c.Inputs[0].Name, c.Inputs[0].Label, c.Inputs[0].Required)
+	}
+
+	// Check second input has default
+	if c.Inputs[1].Default != "1.0.0" {
+		t.Errorf("second input default = %q, want %q", c.Inputs[1].Default, "1.0.0")
+	}
+
+	// Check step 1 publish
+	step1 := c.Steps[0]
+	if step1.Publish.QoS != 1 {
+		t.Errorf("step1 qos = %d, want 1", step1.Publish.QoS)
+	}
+	if step1.Wait.Mode != "subscribe" {
+		t.Errorf("step1 wait mode = %q, want %q", step1.Wait.Mode, "subscribe")
+	}
+	if step1.Wait.TimeoutMS == nil || *step1.Wait.TimeoutMS != 3000 {
+		t.Errorf("step1 wait timeoutMs unexpected")
+	}
+	if len(step1.Assertions) != 2 {
+		t.Errorf("step1 assertions count = %d, want 2", len(step1.Assertions))
+	}
+
+	// Check step 3 expectNone
+	step3 := c.Steps[2]
+	if !step3.Wait.ExpectNone {
+		t.Error("step3 wait.expectNone should be true")
+	}
+}
+
+func TestFilterByTags(t *testing.T) {
+	s, err := Load(testdataPath("sample.yaml"))
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	// Empty tags → all cases
+	all := s.FilterByTags(nil)
+	if len(all) != 1 {
+		t.Errorf("FilterByTags(nil) = %d cases, want 1", len(all))
+	}
+
+	// Matching tag
+	smoke := s.FilterByTags([]string{"smoke"})
+	if len(smoke) != 1 {
+		t.Errorf("FilterByTags([smoke]) = %d cases, want 1", len(smoke))
+	}
+
+	// Non-matching tag
+	nope := s.FilterByTags([]string{"nope"})
+	if len(nope) != 0 {
+		t.Errorf("FilterByTags([nope]) = %d cases, want 0", len(nope))
+	}
+}
+
+func TestValidateRejectsEmptySteps(t *testing.T) {
+	c := Case{ID: "empty-steps", Name: "test"}
+	err := c.Validate()
+	if err == nil {
+		t.Fatal("expected error for empty steps")
+	}
+	if !strings.Contains(err.Error(), "empty-steps") {
+		t.Errorf("error should contain case ID, got: %v", err)
+	}
+}
+
+func TestValidateRejectsUnknownWaitMode(t *testing.T) {
+	c := Case{
+		ID:   "bad-mode",
+		Name: "test",
+		Steps: []Step{
+			{
+				Name: "step1",
+				Wait: Wait{Mode: "rpc"},
+			},
+		},
+	}
+	err := c.Validate()
+	if err == nil {
+		t.Fatal("expected error for unknown wait mode")
+	}
+	errMsg := err.Error()
+	if !strings.Contains(errMsg, "rpc") {
+		t.Errorf("error should contain mode value 'rpc', got: %v", err)
+	}
+	if !strings.Contains(errMsg, "bad-mode") {
+		t.Errorf("error should contain case ID 'bad-mode', got: %v", err)
+	}
+}
+
+func TestValidateRejectsHandwrittenNoMessage(t *testing.T) {
+	c := Case{
+		ID:   "hand-no-msg",
+		Name: "test",
+		Steps: []Step{
+			{
+				Name: "step1",
+				Wait: Wait{Mode: "subscribe", Topic: "t"},
+				Assertions: []assert.Assertion{
+					{Kind: assert.NoMessage},
+				},
+			},
+		},
+	}
+	err := c.Validate()
+	if err == nil {
+		t.Fatal("expected error for hand-written no_message assertion")
+	}
+	errMsg := err.Error()
+	if !strings.Contains(errMsg, "expectNone") {
+		t.Errorf("error should mention expectNone, got: %v", err)
+	}
+}
+
+func TestResolveInputsAppliesDefaults(t *testing.T) {
+	c := Case{
+		Inputs: []Input{
+			{Name: "sn", Label: "设备编号", Required: true},
+			{Name: "firmware", Label: "固件版本", Default: "1.0.0"},
+		},
+	}
+	result, err := c.ResolveInputs(map[string]string{"sn": "ABC123"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result["sn"] != "ABC123" {
+		t.Errorf("sn = %q, want %q", result["sn"], "ABC123")
+	}
+	if result["firmware"] != "1.0.0" {
+		t.Errorf("firmware = %q, want %q", result["firmware"], "1.0.0")
+	}
+}
+
+func TestResolveInputsRequiresRequired(t *testing.T) {
+	c := Case{
+		Inputs: []Input{
+			{Name: "sn", Label: "设备编号", Required: true},
+		},
+	}
+	_, err := c.ResolveInputs(map[string]string{})
+	if err == nil {
+		t.Fatal("expected error for missing required input")
+	}
+	errMsg := err.Error()
+	// Must use Label, not Name
+	if !strings.Contains(errMsg, "设备编号") {
+		t.Errorf("error should contain label '设备编号', got: %v", err)
+	}
+	// Should NOT contain internal name
+	if strings.Contains(errMsg, "sn") {
+		t.Errorf("error should not contain internal name 'sn', got: %v", err)
+	}
+}
+
+func TestCaseLookup(t *testing.T) {
+	s, err := Load(testdataPath("sample.yaml"))
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	c, ok := s.Case("smoke-report")
+	if !ok {
+		t.Fatal("Case('smoke-report') not found")
+	}
+	if c.Name != "设备正常上报" {
+		t.Errorf("case name = %q, want %q", c.Name, "设备正常上报")
+	}
+
+	_, ok = s.Case("nonexistent")
+	if ok {
+		t.Error("Case('nonexistent') should not be found")
+	}
+}

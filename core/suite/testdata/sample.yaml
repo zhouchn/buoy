@@ -1,0 +1,56 @@
+name: 设备上报测试套件
+cases:
+  - id: smoke-report
+    name: 设备正常上报
+    description: 验证设备上报消息能被正确接收并包含预期字段
+    tags:
+      - smoke
+      - device
+    inputs:
+      - name: sn
+        label: 设备编号
+        description: 被测设备的序列号
+        required: true
+      - name: firmware
+        label: 固件版本
+        description: 设备当前固件版本号
+        default: "1.0.0"
+    steps:
+      - name: 发送上报指令
+        publish:
+          topic: "cmd/{{.input.sn}}/report"
+          payload: '{"action":"report","version":"{{.input.firmware}}"}'
+          qos: 1
+        wait:
+          mode: subscribe
+          topic: "data/{{.input.sn}}/status"
+          timeoutMs: 3000
+        assertions:
+          - path: body.action
+            kind: equals
+            expected: report
+          - path: body.version
+            kind: exists
+      - name: 验证状态字段
+        publish:
+          topic: "cmd/{{.input.sn}}/query"
+          payload: '{"action":"query"}'
+          qos: 0
+        wait:
+          mode: correlation
+          topic: "reply/{{.input.sn}}/query"
+          timeoutMs: 5000
+        assertions:
+          - path: body.status
+            kind: equals
+            expected: online
+      - name: 确认无异常消息
+        publish:
+          topic: "cmd/{{.input.sn}}/noop"
+          payload: '{}'
+          qos: 0
+        wait:
+          mode: subscribe
+          topic: "error/{{.input.sn}}/#"
+          timeoutMs: 2000
+          expectNone: true
