@@ -22,10 +22,6 @@ func msgUnknownVerifier(name string) string {
 	return fmt.Sprintf("未知的验证器 %q，仅支持: %s", name, registeredNames())
 }
 
-func msgDecodePayloadFailed(topic string, err error) string {
-	return fmt.Sprintf("topic %s 的消息体解码失败，跳过该消息: %v", topic, err)
-}
-
 func msgCodecNotFound(name string, err error) string {
 	return fmt.Sprintf("获取编解码器 %q 失败: %v", name, err)
 }
