@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Buoy — 结果页</title>
+<style>
+  :root{
+    --bg:#f5f5f7; --panel:#ffffff; --ink:#1d1d1f; --mute:#86868b; --line:rgba(0,0,0,.08);
+    --accent:#007aff; --green:#2fa36b; --greenbg:rgba(47,163,107,.10);
+    --red:#e5484d; --redbg:rgba(229,72,77,.10); --amber:#e0952a; --amberbg:rgba(224,149,42,.12);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#1c1c1e; --panel:#242427; --ink:#f2f2f7; --mute:#8e8e93; --line:rgba(255,255,255,.10);
+      --greenbg:rgba(47,163,107,.16); --redbg:rgba(229,72,77,.16); --amberbg:rgba(224,149,42,.16); }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:18px;background:var(--bg);color:var(--ink);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;}
+  h1{font-size:18px;font-weight:650;margin:0 0 4px;letter-spacing:-.01em}
+  .lede{color:var(--mute);font-size:13px;margin:0 0 20px}
+
+  .win{background:var(--panel);border-radius:12px;border:1px solid var(--line);
+    box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 28px rgba(0,0,0,.07);overflow:hidden;max-width:720px}
+  .titlebar{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line);
+    background:linear-gradient(180deg,rgba(255,255,255,.5),transparent)}
+  .dots{display:flex;gap:6px}
+  .dots i{width:11px;height:11px;border-radius:50%;display:block}
+  .dots i:nth-child(1){background:#ff5f57} .dots i:nth-child(2){background:#febc2e} .dots i:nth-child(3){background:#28c840}
+  .title{font-size:12.5px;font-weight:600;color:var(--mute)}
+  .runbtn{margin-left:auto;background:var(--accent);color:#fff;border:0;border-radius:6px;
+    padding:4px 13px;font-size:12px;font-weight:600}
+
+  .bar{display:flex;align-items:center;gap:13px;padding:11px 14px;flex-wrap:nowrap;border-bottom:1px solid var(--line)}
+  .stat{display:flex;align-items:baseline;gap:6px}
+  .stat b{font-size:16px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .stat span{font-size:11px;color:var(--mute);white-space:nowrap}
+  .stat.g b{color:var(--green)} .stat.r b{color:var(--red)} .stat.a b{color:var(--amber)}
+  .seg{margin-left:auto;display:flex;background:rgba(120,120,128,.12);border-radius:7px;padding:2px}
+  .seg span{padding:3px 11px;white-space:nowrap;font-size:12px;border-radius:5px;color:var(--mute)}
+  .seg span.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.09)}
+
+  .grid{padding:13px 14px 6px;overflow-x:auto}
+  table{border-collapse:separate;border-spacing:0 5px;width:100%}
+  th{font-size:10.5px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;
+    padding:0 0 6px;text-align:center}
+  th.l{text-align:left;padding-left:2px}
+  .region{font-size:11px;font-weight:600;color:var(--mute);padding-bottom:3px}
+  td{padding:0 3px}
+  td.step{font-size:12px;font-weight:500;white-space:nowrap;padding-right:10px;width:1%}
+  td.step small{display:block;color:var(--mute);font-size:10px;font-weight:400;margin-top:1px}
+  .cell{border-radius:6px;padding:6px 3px;text-align:center;min-width:54px}
+  .cell .ic{font-size:12px;font-weight:700;line-height:1}
+  .cell .ms{display:block;font-size:10.5px;margin-top:3px;font-variant-numeric:tabular-nums;opacity:.8}
+  .c-ok{background:var(--greenbg);color:var(--green)}
+  .c-bad{background:var(--redbg);color:var(--red)}
+  .c-warn{background:var(--amberbg);color:var(--amber)}
+  .c-skip{color:var(--mute);opacity:.45}
+  .cell.sel{box-shadow:0 0 0 2px var(--accent)}
+
+  .detail{border-top:1px solid var(--line);padding:13px 14px 16px;background:rgba(120,120,128,.04)}
+  .dhead{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+  .pill{font-size:11px;font-weight:600;padding:2px 9px;border-radius:20px;background:var(--redbg);color:var(--red)}
+  .dhead .who{font-size:12px;font-weight:600}
+  .dhead .when{font-size:11.5px;color:var(--mute);margin-left:auto;font-variant-numeric:tabular-nums}
+  .cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  .col .k{font-size:10.5px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px}
+  .col .k em{font-style:normal;font-family:ui-monospace,Menlo,monospace;text-transform:none;letter-spacing:0;opacity:.8}
+  pre{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:9px 11px;
+    font:10.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto}
+  .tok-k{color:#8a6fd4} .tok-s{color:var(--green)} .tok-n{color:var(--accent)}
+  .hl{background:var(--redbg);border-radius:3px;padding:0 3px;color:var(--red);font-weight:600}
+  .as{display:flex;align-items:center;gap:7px;padding:5px 0;font:10.5px/1.4 ui-monospace,Menlo,monospace;
+    border-bottom:1px solid var(--line)}
+  .as:last-child{border:0}
+  .as .m{width:13px;text-align:center;font-weight:700}
+  .as.p .m{color:var(--green)} .as.f .m{color:var(--red)} .as.f{color:var(--red)}
+  .as .exp{margin-left:auto;color:var(--mute);font-size:11px}
+</style>
+</head>
+<body>
+
+<h1>重画了一版</h1>
+<p class="lede">同一个页面,按 macOS 应用的样子收拾了一遍:矩阵 / 泳道两个视图共用顶部摘要条,选中的格子下方展开详情。</p>
+
+<div class="win">
+  <div class="titlebar">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <div class="title">battery-report.yaml — Buoy</div>
+    <button class="runbtn">重跑</button>
+  </div>
+
+  <div class="bar">
+    <div class="stat"><b>6</b><span>环境</span></div>
+    <div class="stat g"><b>3</b><span>通过</span></div>
+    <div class="stat r"><b>2</b><span>失败</span></div>
+    <div class="stat a"><b>1</b><span>超时</span></div>
+    <div class="stat"><b>5.4s</b><span>总耗时</span></div>
+    <div class="seg"><span class="on">矩阵</span><span>泳道</span></div>
+  </div>
+
+  <div class="grid">
+    <table>
+      <tr>
+        <th class="l">步骤</th>
+        <th colspan="2"><div class="region">🇨🇳 中国</div></th>
+        <th colspan="2"><div class="region">🇺🇸 美国</div></th>
+        <th colspan="2"><div class="region">🇪🇺 欧洲</div></th>
+      </tr>
+      <tr><th></th><th>prod</th><th>stg</th><th>prod</th><th>stg</th><th>prod</th><th>stg</th></tr>
+
+      <tr>
+        <td class="step">连接 broker<small>mqtts · 8883</small></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">42ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">38ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">186ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">191ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">233ms</span></div></td>
+        <td><div class="cell c-bad"><div class="ic">✕</div><span class="ms">拒绝</span></div></td>
+      </tr>
+      <tr>
+        <td class="step">上报 battery<small>devices/+/battery</small></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">61ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">55ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">210ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">204ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">267ms</span></div></td>
+        <td><div class="cell c-skip"><div class="ic">—</div></div></td>
+      </tr>
+      <tr>
+        <td class="step">等 config 下发<small>devices/+/config</small></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">133ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">128ms</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">388ms</span></div></td>
+        <td><div class="cell c-warn"><div class="ic">⏱</div><span class="ms">5.0s</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">451ms</span></div></td>
+        <td><div class="cell c-skip"><div class="ic">—</div></div></td>
+      </tr>
+      <tr>
+        <td class="step">断言 config<small>3 条断言</small></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">3/3</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">3/3</span></div></td>
+        <td><div class="cell c-ok"><div class="ic">✓</div><span class="ms">3/3</span></div></td>
+        <td><div class="cell c-skip"><div class="ic">—</div></div></td>
+        <td><div class="cell c-bad sel"><div class="ic">✕</div><span class="ms">2/3</span></div></td>
+        <td><div class="cell c-skip"><div class="ic">—</div></div></td>
+      </tr>
+    </table>
+  </div>
+
+  <div class="detail">
+    <div class="dhead">
+      <span class="pill">断言失败</span>
+      <span class="who">🇪🇺 欧洲 · prod — 断言 config</span>
+      <span class="when">451ms</span>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <div class="k">发出 <em>…/battery</em></div>
+        <pre><span class="tok-k">"soc"</span>: <span class="tok-n">82</span>,
+<span class="tok-k">"volt"</span>: <span class="tok-n">36.4</span>,
+<span class="tok-k">"ts"</span>: <span class="tok-n">1730180400</span></pre>
+      </div>
+      <div class="col">
+        <div class="k">收到 <em>…/config</em></div>
+        <pre><span class="tok-k">"cmd"</span>: <span class="tok-s">"config"</span>,
+<span class="tok-k">"ttl"</span>: <span class="hl">600</span>,
+<span class="tok-k">"interval"</span>: <span class="tok-n">60</span></pre>
+      </div>
+      <div class="col">
+        <div class="k">断言</div>
+        <div class="as p"><span class="m">✓</span><span>cmd == "config"</span></div>
+        <div class="as f"><span class="m">✕</span><span>ttl == 300</span><span class="exp">实际 600</span></div>
+        <div class="as p"><span class="m">✓</span><span>interval is number</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<p class="lede" style="margin-top:18px">这版的方向对吗?不对的话告诉我是哪里——配色、密度、还是信息组织。</p>
+
+</body>
+</html>

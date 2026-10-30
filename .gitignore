@@ -1,0 +1,15 @@
+# M0 spike —— 一次性验证产物,不入库
+spike-m0/
+
+# 构建输出
+build/
+dist/
+
+# 依赖
+node_modules/
+
+# SDD 工作区(git-ignored scratch)
+.superpowers/
+
+# macOS
+.DS_Store

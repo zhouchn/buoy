@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Buoy — 泳道</title>
+<style>
+  :root{
+    --bg:#f5f5f7; --panel:#fff; --ink:#1d1d1f; --mute:#86868b; --line:rgba(0,0,0,.08);
+    --accent:#007aff; --green:#2fa36b; --red:#e5484d; --amber:#e0952a;
+    --s1:#9ec7f5; --s2:#6ea8ec; --s3:#3f88dd; --s4:#2f6fb8;
+    --redbg:rgba(229,72,77,.10); --amberbg:rgba(224,149,42,.14); --grid:rgba(0,0,0,.055);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#1c1c1e;--panel:#242427;--ink:#f2f2f7;--mute:#8e8e93;--line:rgba(255,255,255,.10);
+      --s1:#2d4e75;--s2:#39699e;--s3:#4a8fd4;--s4:#6aa9ff;
+      --redbg:rgba(229,72,77,.18);--amberbg:rgba(224,149,42,.2);--grid:rgba(255,255,255,.06);}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:18px;background:var(--bg);color:var(--ink);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif}
+  h1{font-size:17px;font-weight:650;margin:0 0 4px;letter-spacing:-.01em}
+  .lede{color:var(--mute);font-size:12.5px;margin:0 0 16px}
+
+  .win{background:var(--panel);border-radius:12px;border:1px solid var(--line);
+    box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 28px rgba(0,0,0,.07);overflow:hidden;max-width:700px}
+  .titlebar{display:flex;align-items:center;gap:10px;padding:10px 13px;border-bottom:1px solid var(--line)}
+  .dots{display:flex;gap:6px} .dots i{width:11px;height:11px;border-radius:50%;display:block}
+  .dots i:nth-child(1){background:#ff5f57}.dots i:nth-child(2){background:#febc2e}.dots i:nth-child(3){background:#28c840}
+  .title{font-size:12px;font-weight:600;color:var(--mute)}
+  .runbtn{margin-left:auto;background:var(--accent);color:#fff;border:0;border-radius:6px;padding:4px 12px;font-size:12px;font-weight:600}
+
+  .bar{display:flex;align-items:center;gap:13px;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .stat{display:flex;align-items:baseline;gap:5px}
+  .stat b{font-size:16px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .stat span{font-size:11px;color:var(--mute);white-space:nowrap}
+  .stat.g b{color:var(--green)} .stat.r b{color:var(--red)} .stat.a b{color:var(--amber)}
+  .seg{margin-left:auto;display:flex;background:rgba(120,120,128,.12);border-radius:7px;padding:2px}
+  .seg span{padding:3px 11px;font-size:12px;border-radius:5px;color:var(--mute);white-space:nowrap}
+  .seg span.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.09)}
+
+  .chart{padding:12px 14px 14px}
+  .legend{display:flex;gap:13px;font-size:11px;color:var(--mute);margin-bottom:11px;flex-wrap:wrap}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+
+  .lane{display:flex;align-items:center;gap:9px;margin-bottom:7px}
+  .nm{width:78px;flex:0 0 78px;font-size:12px;font-weight:550;white-space:nowrap}
+  .nm small{color:var(--mute);font-weight:400}
+  .track{flex:1;position:relative;height:22px;background:
+    repeating-linear-gradient(to right,transparent,transparent calc(25% - 1px),var(--grid) calc(25% - 1px),var(--grid) 25%);
+    border-radius:4px}
+  .trow{position:absolute;inset:0;display:flex;align-items:stretch}
+  .sg{height:100%;border-radius:3px;margin-right:1.5px;display:flex;align-items:center;justify-content:center;
+    font-size:10px;color:#fff;font-variant-numeric:tabular-nums;overflow:hidden;white-space:nowrap}
+  .sg.a{background:var(--s1)} .sg.b{background:var(--s2)} .sg.c{background:var(--s3)} .sg.d{background:var(--s4)}
+  .sg.bad{background:var(--red)} .sg.to{background:repeating-linear-gradient(45deg,var(--amber),var(--amber) 5px,rgba(255,255,255,.35) 5px,rgba(255,255,255,.35) 10px)}
+  .sg.sel{box-shadow:0 0 0 2px var(--accent);position:relative;z-index:2}
+  .tail{font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap;width:76px;flex:0 0 76px}
+  .tail.r{color:var(--red)} .tail.a{color:var(--amber)}
+  .axis{display:flex;margin:3px 0 0 87px;padding-right:76px;font-size:10px;color:var(--mute);font-variant-numeric:tabular-nums}
+  .axis span{flex:1;text-align:right}
+
+  .detail{border-top:1px solid var(--line);padding:12px 14px 15px;background:rgba(120,120,128,.04)}
+  .dhead{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .pill{font-size:11px;font-weight:600;padding:2px 9px;border-radius:20px;background:var(--redbg);color:var(--red)}
+  .who{font-size:12px;font-weight:600}
+  .when{font-size:11px;color:var(--mute);margin-left:auto;font-variant-numeric:tabular-nums}
+  .cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  .k{font-size:10px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px}
+  .k em{font-style:normal;font-family:ui-monospace,Menlo,monospace;text-transform:none;letter-spacing:0;opacity:.8}
+  pre{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px 10px;
+    font:10.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto}
+  .tok-k{color:#8a6fd4}.tok-s{color:var(--green)}.tok-n{color:var(--accent)}
+  .hl{background:var(--redbg);border-radius:3px;padding:0 3px;color:var(--red);font-weight:600}
+  .as{display:flex;align-items:center;gap:6px;padding:4px 0;font:10.5px/1.4 ui-monospace,Menlo,monospace;border-bottom:1px solid var(--line)}
+  .as:last-child{border:0} .as .m{width:11px;text-align:center;font-weight:700}
+  .as.p .m{color:var(--green)} .as.f{color:var(--red)} .as.f .m{color:var(--red)}
+  .as .exp{margin-left:auto;color:var(--mute)}
+</style>
+</head>
+<body>
+
+<h1>泳道,画细了</h1>
+<p class="lede">横条按耗时分段:段的长度就是那一步花的时间,统一时间轴,跨区域的延迟差一眼看出来。点任意一段,下面展开详情。</p>
+
+<div class="win">
+  <div class="titlebar">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <div class="title">battery-report.yaml — Buoy</div>
+    <button class="runbtn">重跑</button>
+  </div>
+
+  <div class="bar">
+    <div class="stat"><b>6</b><span>环境</span></div>
+    <div class="stat g"><b>3</b><span>通过</span></div>
+    <div class="stat r"><b>2</b><span>失败</span></div>
+    <div class="stat a"><b>1</b><span>超时</span></div>
+    <div class="seg"><span>矩阵</span><span class="on">泳道</span></div>
+  </div>
+
+  <div class="chart">
+    <div class="legend">
+      <span><i style="background:var(--s1)"></i>连接</span>
+      <span><i style="background:var(--s2)"></i>上报 battery</span>
+      <span><i style="background:var(--s3)"></i>等 config 下发</span>
+      <span><i style="background:var(--s4)"></i>断言</span>
+    </div>
+
+    <div class="lane">
+      <div class="nm">🇨🇳 中国 <small>prod</small></div>
+      <div class="track"><div class="trow">
+        <div class="sg a" style="width:4.2%"></div>
+        <div class="sg b" style="width:6.1%"></div>
+        <div class="sg c" style="width:13.3%">133</div>
+        <div class="sg d" style="width:0.2%"></div>
+      </div></div>
+      <div class="tail">236ms</div>
+    </div>
+
+    <div class="lane">
+      <div class="nm">🇨🇳 中国 <small>stg</small></div>
+      <div class="track"><div class="trow">
+        <div class="sg a" style="width:3.8%"></div>
+        <div class="sg b" style="width:5.5%"></div>
+        <div class="sg c" style="width:12.8%">128</div>
+        <div class="sg d" style="width:0.2%"></div>
+      </div></div>
+      <div class="tail">221ms</div>
+    </div>
+
+    <div class="lane">
+      <div class="nm">🇺🇸 美国 <small>prod</small></div>
+      <div class="track"><div class="trow">
+        <div class="sg a" style="width:18.6%">186</div>
+        <div class="sg b" style="width:21.0%">210</div>
+        <div class="sg c" style="width:38.8%">388</div>
+        <div class="sg d" style="width:0.3%"></div>
+      </div></div>
+      <div class="tail">784ms</div>
+    </div>
+
+    <div class="lane">
+      <div class="nm">🇺🇸 美国 <small>stg</small></div>
+      <div class="track"><div class="trow">
+        <div class="sg a" style="width:19.1%">191</div>
+        <div class="sg b" style="width:20.4%">204</div>
+        <div class="sg to" style="width:60.5%"></div>
+      </div></div>
+      <div class="tail a">⏱ 5.0s 超时</div>
+    </div>
+
+    <div class="lane">
+      <div class="nm">🇪🇺 欧洲 <small>prod</small></div>
+      <div class="track"><div class="trow">
+        <div class="sg a" style="width:23.3%">233</div>
+        <div class="sg b" style="width:26.7%">267</div>
+        <div class="sg c" style="width:45.1%">451</div>
+        <div class="sg bad sel" style="width:2.4%"></div>
+      </div></div>
+      <div class="tail r">✕ 断言失败</div>
+    </div>
+
+    <div class="lane">
+      <div class="nm">🇪🇺 欧洲 <small>stg</small></div>
+      <div class="track"><div class="trow">
+        <div class="sg bad" style="width:3.0%"></div>
+      </div></div>
+      <div class="tail r">✕ 连接被拒绝</div>
+    </div>
+
+    <div class="axis"><span>250ms</span><span>500ms</span><span>750ms</span><span>1s</span></div>
+  </div>
+
+  <div class="detail">
+    <div class="dhead">
+      <span class="pill">断言失败</span>
+      <span class="who">🇪🇺 欧洲 · prod — 断言 config</span>
+      <span class="when">17:42:09.331</span>
+    </div>
+    <div class="cols">
+      <div>
+        <div class="k">发出 <em>…/battery</em></div>
+        <pre><span class="tok-k">"soc"</span>: <span class="tok-n">82</span>,
+<span class="tok-k">"volt"</span>: <span class="tok-n">36.4</span>,
+<span class="tok-k">"ts"</span>: <span class="tok-n">1730180400</span></pre>
+      </div>
+      <div>
+        <div class="k">收到 <em>…/config</em></div>
+        <pre><span class="tok-k">"cmd"</span>: <span class="tok-s">"config"</span>,
+<span class="tok-k">"ttl"</span>: <span class="hl">600</span>,
+<span class="tok-k">"interval"</span>: <span class="tok-n">60</span></pre>
+      </div>
+      <div>
+        <div class="k">断言</div>
+        <div class="as p"><span class="m">✓</span><span>cmd == "config"</span></div>
+        <div class="as f"><span class="m">✕</span><span>ttl == 300</span><span class="exp">600</span></div>
+        <div class="as p"><span class="m">✓</span><span>interval is num</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<p class="lede" style="margin-top:16px">矩阵视图我留在了切换器里,没删。这版怎么样?</p>
+</body>
+</html>
