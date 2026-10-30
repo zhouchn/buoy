@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +65,64 @@ func startEchoResponder(t *testing.T, host string, port int, reqTopic, resTopic,
 	}()
 }
 
+// startCorrelationResponder subscribes to reqTopic and echoes back on the
+// message's ResponseTopic with the same CorrelationData and payload + a
+// "status" field.
+func startCorrelationResponder(t *testing.T, host string, port int, reqTopic, protocol string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	c, err := mqttx.Dial(ctx, mqttx.Options{
+		Host: host, Port: port, Protocol: protocol,
+		ClientID: mqttx.NewClientID("echo-corr"),
+	})
+	if err != nil {
+		t.Fatalf("correlation responder: dial failed: %v", err)
+	}
+	t.Cleanup(func() { c.Close() })
+
+	if err := c.Subscribe(ctx, reqTopic, 0); err != nil {
+		t.Fatalf("correlation responder: subscribe failed: %v", err)
+	}
+
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg, ok := <-c.Incoming():
+				if !ok {
+					return
+				}
+				// We need to read ResponseTopic from the incoming message's
+				// properties. The mqttx layer exposes CorrelationData on
+				// message.Message but ResponseTopic comes via properties.
+				// For testing, we know the responder receives correlation data
+				// and needs to echo it back on the response topic.
+				// The v5 client stores ResponseTopic in properties if present.
+				respTopic := ""
+				if msg.Properties != nil {
+					respTopic = msg.Properties["ResponseTopic"]
+				}
+				if respTopic == "" {
+					continue
+				}
+				var body map[string]any
+				_ = json.Unmarshal(msg.Raw, &body)
+				body["status"] = "ok"
+				out, _ := json.Marshal(body)
+				_ = c.Publish(ctx, mqttx.PublishMsg{
+					Topic:           respTopic,
+					Payload:         out,
+					QoS:             0,
+					CorrelationData: msg.CorrelationData,
+				})
+			}
+		}
+	}()
+}
+
 // intPtr is a helper to create *int.
 func intPtr(v int) *int { return &v }
 
@@ -71,6 +131,18 @@ type noopCreds struct{}
 
 func (noopCreds) Resolve(alias string) (creds.Credential, error) {
 	return creds.Credential{}, &creds.NotFoundError{Alias: alias}
+}
+
+// deadPort returns a port guaranteed to have nothing listening.
+func deadPort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("deadPort: %v", err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	return port
 }
 
 // --------------------------------------------------------------------------
@@ -163,7 +235,6 @@ func TestVariableFlowsBetweenSteps(t *testing.T) {
 				if !ok {
 					return
 				}
-				// Parse and add a token.
 				var body map[string]any
 				_ = json.Unmarshal(msg.Raw, &body)
 				body["token"] = "abc123"
@@ -214,7 +285,6 @@ func TestVariableFlowsBetweenSteps(t *testing.T) {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
 			result.Connection.Error, stepErrors(result.Steps))
 	}
-	// Verify the second step's sent payload actually contains the token.
 	if result.Steps[1].Sent == nil {
 		t.Fatal("step 2 sent is nil")
 	}
@@ -264,6 +334,50 @@ func TestInputsRenderIntoPayload(t *testing.T) {
 	}
 	if result.Steps[0].Sent.Topic != baseTopic+"/SN001" {
 		t.Errorf("expected topic %s/SN001, got %s", baseTopic, result.Steps[0].Sent.Topic)
+	}
+}
+
+func TestWaitTopicRendersTemplate(t *testing.T) {
+	host, port := testbroker.Start(t)
+
+	// The echo responder listens on the fully rendered topics.
+	reqTopic := "test/req/dev42"
+	resTopic := "test/res/dev42"
+	startEchoResponder(t, host, port, reqTopic, resTopic, "5")
+
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Target{
+		ID:     "local",
+		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID:   "wait-topic-render",
+		Name: "Wait Topic Render",
+		Inputs: []suite.Input{
+			{Name: "device", Label: "Device ID", Required: true},
+		},
+		Steps: []suite.Step{
+			{
+				Name:    "send",
+				Publish: suite.Publish{Topic: "test/req/{{inputs.device}}", Payload: `{"ok":true}`, Codec: "json"},
+				Wait: suite.Wait{
+					Mode:      "subscribe",
+					Topic:     "test/res/{{inputs.device}}",
+					TimeoutMS: intPtr(3000),
+				},
+				Assertions: []assert.Assertion{
+					{Path: "body.ok", Kind: assert.Equals, Expected: "true"},
+				},
+			},
+		},
+	}
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, map[string]string{"device": "dev42"})
+
+	if result.Status != Pass {
+		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
+			result.Connection.Error, stepErrors(result.Steps))
 	}
 }
 
@@ -357,15 +471,19 @@ func TestStepTimeoutMarksCaseTimeout(t *testing.T) {
 	if result.Steps[0].Status != Timeout {
 		t.Errorf("step 1: expected Timeout, got %s", result.Steps[0].Status)
 	}
+	// Timeout step should have an informative error message.
+	if result.Steps[0].Error == "" {
+		t.Error("step 1: timeout should have an error message")
+	}
+	if !strings.Contains(result.Steps[0].Error, "超时") {
+		t.Errorf("step 1: error should mention 超时, got: %s", result.Steps[0].Error)
+	}
 	if result.Steps[1].Status != Skipped {
 		t.Errorf("step 2: expected Skipped, got %s", result.Steps[1].Status)
 	}
 }
 
 func TestTimeoutPrecedence(t *testing.T) {
-	// This test verifies the three-level timeout override:
-	// Step.Wait.TimeoutMS > Target.TimeoutMS > Config.DefaultTimeoutMS
-
 	t.Run("default_only", func(t *testing.T) {
 		w := suite.Wait{}
 		tgt := config.Target{}
@@ -395,11 +513,13 @@ func TestTimeoutPrecedence(t *testing.T) {
 }
 
 func TestConnectionFailureIsErrorNotTimeout(t *testing.T) {
-	// Point to a port with no broker — connection must fail.
+	// Bind then close to guarantee the port is dead.
+	port := deadPort(t)
+
 	cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
 	target := config.Target{
 		ID:     "dead",
-		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: 19999, Protocol: "5"},
+		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "conn-fail",
@@ -416,27 +536,21 @@ func TestConnectionFailureIsErrorNotTimeout(t *testing.T) {
 	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
 	result := runner.RunCase(context.Background(), target, tc, nil)
 
-	// Connection layer: must be Error, not Timeout.
 	if result.Connection.Status != Error {
 		t.Errorf("connection: expected Error, got %s", result.Connection.Status)
 	}
 	if result.Connection.Connected {
 		t.Error("expected Connected=false")
 	}
-
-	// Case level: Error, not Timeout.
 	if result.Status != Error {
 		t.Fatalf("case: expected Error, got %s", result.Status)
 	}
-
-	// Steps must be empty — we never reached the business layer.
 	if len(result.Steps) != 0 {
 		t.Errorf("expected 0 steps, got %d", len(result.Steps))
 	}
 }
 
 func TestSubscribeDeniedIsConnectionLayer(t *testing.T) {
-	// Start a broker that denies subscribe on a specific topic.
 	deniedTopic := "secret/data"
 	host, port := testbroker.StartWithAuth(t, "user", "pass", []string{deniedTopic})
 
@@ -462,14 +576,12 @@ func TestSubscribeDeniedIsConnectionLayer(t *testing.T) {
 		},
 	}
 
-	// Provide credentials that match the broker auth.
 	store := &staticCreds{creds: map[string]creds.Credential{
 		"broker-cred": {Username: "user", Password: "pass"},
 	}}
 	runner := &Runner{Cfg: cfg, Creds: store}
 	result := runner.RunCase(context.Background(), target, tc, nil)
 
-	// Connection layer: connected but subscribe denied.
 	if !result.Connection.Connected {
 		t.Error("expected Connected=true (auth OK)")
 	}
@@ -479,8 +591,6 @@ func TestSubscribeDeniedIsConnectionLayer(t *testing.T) {
 	if result.Connection.Status != Error {
 		t.Errorf("connection: expected Error, got %s", result.Connection.Status)
 	}
-
-	// Case level: Error, NOT Timeout.
 	if result.Status != Error {
 		t.Fatalf("case: expected Error, got %s", result.Status)
 	}
@@ -490,12 +600,13 @@ func TestSubscribeDeniedIsConnectionLayer(t *testing.T) {
 }
 
 func TestProtocolPrecheckCorrelationOn311(t *testing.T) {
-	// correlation mode + 3.1.1 protocol should fail fast at connection layer
-	// without even attempting to dial.
+	// Use a dead port to prove the precheck fires BEFORE dialing.
+	port := deadPort(t)
+
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
 	target := config.Target{
 		ID:     "v311",
-		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: 1883, Protocol: "3.1.1"},
+		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: port, Protocol: "3.1.1"},
 	}
 	tc := suite.Case{
 		ID:   "proto-check",
@@ -504,13 +615,15 @@ func TestProtocolPrecheckCorrelationOn311(t *testing.T) {
 			{
 				Name:    "corr-step",
 				Publish: suite.Publish{Topic: "req", Payload: `{}`, Codec: "json"},
-				Wait:    suite.Wait{Mode: "correlation", TimeoutMS: intPtr(500)},
+				Wait:    suite.Wait{Mode: "correlation", Topic: "res", TimeoutMS: intPtr(500)},
 			},
 		},
 	}
 
 	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	start := time.Now()
 	result := runner.RunCase(context.Background(), target, tc, nil)
+	elapsed := time.Since(start)
 
 	if result.Status != Error {
 		t.Fatalf("expected Error, got %s", result.Status)
@@ -526,6 +639,282 @@ func TestProtocolPrecheckCorrelationOn311(t *testing.T) {
 	}
 	if !strings.Contains(result.Connection.Error, "3.1.1") {
 		t.Errorf("error should mention 3.1.1, got: %s", result.Connection.Error)
+	}
+	// Must complete near-instantly — no dial attempt.
+	if elapsed > 500*time.Millisecond {
+		t.Errorf("precheck should be instant, took %v (likely attempted dial)", elapsed)
+	}
+}
+
+func TestCorrelationModeRoundTrip(t *testing.T) {
+	host, port := testbroker.Start(t)
+
+	reqTopic := "test/req/correlation"
+	resTopic := "test/res/correlation"
+	startCorrelationResponder(t, host, port, reqTopic, "5")
+
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Target{
+		ID:     "local",
+		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID:   "corr-roundtrip",
+		Name: "Correlation Round Trip",
+		Steps: []suite.Step{
+			{
+				Name:    "corr-step",
+				Publish: suite.Publish{Topic: reqTopic, Payload: `{"data":"test"}`, Codec: "json"},
+				Wait:    suite.Wait{Mode: "correlation", Topic: resTopic, TimeoutMS: intPtr(3000)},
+				Assertions: []assert.Assertion{
+					{Path: "body.status", Kind: assert.Equals, Expected: "ok"},
+					{Path: "body.data", Kind: assert.Equals, Expected: "test"},
+				},
+			},
+		},
+	}
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+
+	if result.Status != Pass {
+		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
+			result.Connection.Error, stepErrors(result.Steps))
+	}
+	// Verify the sent message carried correlation data.
+	if result.Steps[0].Sent == nil {
+		t.Fatal("sent is nil")
+	}
+	if len(result.Steps[0].Sent.CorrelationData) == 0 {
+		t.Error("sent should carry correlation data")
+	}
+	// Verify the received message echoed the same correlation data.
+	if result.Steps[0].Received == nil {
+		t.Fatal("received is nil")
+	}
+	if !bytes.Equal(result.Steps[0].Sent.CorrelationData, result.Steps[0].Received.CorrelationData) {
+		t.Error("received correlation data should match sent")
+	}
+}
+
+func TestExpectNoneAutoAssertion(t *testing.T) {
+	host, port := testbroker.Start(t)
+
+	// No echo responder — nothing will reply. expectNone should pass.
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Target{
+		ID:     "local",
+		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID:   "expect-none",
+		Name: "Expect None",
+		Steps: []suite.Step{
+			{
+				Name:    "no-reply",
+				Publish: suite.Publish{Topic: "test/req/none", Payload: `{}`, Codec: "json"},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/none", TimeoutMS: intPtr(200), ExpectNone: true},
+			},
+		},
+	}
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+
+	if result.Status != Pass {
+		t.Fatalf("expected Pass, got %s (step errors: %v)", result.Status, stepErrors(result.Steps))
+	}
+	if len(result.Steps[0].Assertions) != 1 {
+		t.Fatalf("expected 1 auto-generated assertion, got %d", len(result.Steps[0].Assertions))
+	}
+	a := result.Steps[0].Assertions[0]
+	if a.Assertion.Kind != assert.NoMessage {
+		t.Errorf("expected NoMessage assertion kind, got %s", a.Assertion.Kind)
+	}
+	if !a.Passed {
+		t.Error("NoMessage assertion should have passed")
+	}
+}
+
+func TestExpectNoneCtxCancelIsNotPass(t *testing.T) {
+	host, port := testbroker.Start(t)
+
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Target{
+		ID:     "local",
+		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID:   "expect-none-cancel",
+		Name: "Expect None Cancel",
+		Steps: []suite.Step{
+			{
+				Name:    "no-reply",
+				Publish: suite.Publish{Topic: "test/req/cancel", Payload: `{}`, Codec: "json"},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/cancel", TimeoutMS: intPtr(5000), ExpectNone: true},
+			},
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	// Cancel immediately after a brief delay to simulate Ctrl-C.
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+	}()
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(ctx, target, tc, nil)
+
+	// Must NOT be Pass — ctx was cancelled.
+	if result.Status == Pass {
+		t.Fatal("expected non-Pass status when ctx is cancelled during expectNone")
+	}
+}
+
+func TestInputResolveFailure(t *testing.T) {
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Target{
+		ID:     "local",
+		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: 1883, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID:   "missing-input",
+		Name: "Missing Input",
+		Inputs: []suite.Input{
+			{Name: "sn", Label: "设备编号", Required: true},
+		},
+		Steps: []suite.Step{
+			{
+				Name:    "step-1",
+				Publish: suite.Publish{Topic: "t", Payload: `{}`, Codec: "json"},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: "t/res", TimeoutMS: intPtr(500)},
+			},
+		},
+	}
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+
+	if result.Status != Error {
+		t.Fatalf("expected Error, got %s", result.Status)
+	}
+	if len(result.Steps) != 0 {
+		t.Errorf("expected 0 steps (pre-dial failure), got %d", len(result.Steps))
+	}
+	if !strings.Contains(result.Connection.Error, "设备编号") {
+		t.Errorf("error should contain the input Label '设备编号', got: %s", result.Connection.Error)
+	}
+}
+
+func TestSkippedUndecodablePropagated(t *testing.T) {
+	host, port := testbroker.Start(t)
+
+	reqTopic := "test/req/undecodable"
+	resTopic := "test/res/undecodable"
+
+	// Custom responder: sends a garbage message first, then a valid one.
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ec, err := mqttx.Dial(ctx, mqttx.Options{
+		Host: host, Port: port, Protocol: "5",
+		ClientID: mqttx.NewClientID("echo-garbage"),
+	})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { ec.Close() })
+	if err := ec.Subscribe(ctx, reqTopic, 0); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case _, ok := <-ec.Incoming():
+				if !ok {
+					return
+				}
+				// Send an undecodable message first.
+				_ = ec.Publish(ctx, mqttx.PublishMsg{
+					Topic:   resTopic,
+					Payload: []byte("not-valid-json{{{"),
+					QoS:     0,
+				})
+				// Then send the valid response.
+				_ = ec.Publish(ctx, mqttx.PublishMsg{
+					Topic:   resTopic,
+					Payload: []byte(`{"ok":true}`),
+					QoS:     0,
+				})
+			}
+		}
+	}()
+
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Target{
+		ID:     "local",
+		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID:   "undecodable",
+		Name: "Undecodable",
+		Steps: []suite.Step{
+			{
+				Name:    "step-1",
+				Publish: suite.Publish{Topic: reqTopic, Payload: `{"x":1}`, Codec: "json"},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: resTopic, TimeoutMS: intPtr(3000)},
+				Assertions: []assert.Assertion{
+					{Path: "body.ok", Kind: assert.Equals, Expected: "true"},
+				},
+			},
+		},
+	}
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+
+	if result.Status != Pass {
+		t.Fatalf("expected Pass, got %s (step errors: %v)", result.Status, stepErrors(result.Steps))
+	}
+	if result.Steps[0].SkippedUndecodable < 1 {
+		t.Errorf("expected SkippedUndecodable >= 1, got %d", result.Steps[0].SkippedUndecodable)
+	}
+}
+
+func TestEnvVariablesResolve(t *testing.T) {
+	t.Setenv("BUOY_TEST_VALUE", "hello_from_env")
+
+	host, port := testbroker.Start(t)
+	startEchoResponder(t, host, port, "test/req/env", "test/res/env", "5")
+
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Target{
+		ID:     "local",
+		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID:   "env-resolve",
+		Name: "Env Resolve",
+		Steps: []suite.Step{
+			{
+				Name:    "step-1",
+				Publish: suite.Publish{Topic: "test/req/env", Payload: `{"val":"{{env.BUOY_TEST_VALUE}}"}`, Codec: "json"},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/env", TimeoutMS: intPtr(3000)},
+				Assertions: []assert.Assertion{
+					{Path: "body.val", Kind: assert.Equals, Expected: "hello_from_env"},
+				},
+			},
+		},
+	}
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+
+	if result.Status != Pass {
+		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
+			result.Connection.Error, stepErrors(result.Steps))
 	}
 }
 

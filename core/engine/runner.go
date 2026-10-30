@@ -2,8 +2,12 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/morn/buoy/core/assert"
@@ -68,6 +72,25 @@ func msgGetCodec(caseID, stepName string, err error) string {
 	return fmt.Sprintf("用例 %s 步骤 %q 获取编解码器失败: %v", caseID, stepName, err)
 }
 
+func msgRenderWaitTopic(caseID, stepName string, err error) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 渲染 wait.topic 失败: %v", caseID, stepName, err)
+}
+
+func msgAssert(caseID, stepName string, err error) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 断言求值失败: %v", caseID, stepName, err)
+}
+
+func msgTimeout(caseID, stepName, targetID, topic string, timeout time.Duration) string {
+	return fmt.Sprintf(
+		"用例 %s 步骤 %q 在目标 %s 上等待 %s 的响应超时（%v）",
+		caseID, stepName, targetID, topic, timeout,
+	)
+}
+
+func msgInputResolve(caseID string, err error) string {
+	return fmt.Sprintf("用例 %s 参数校验失败: %v", caseID, err)
+}
+
 // Runner executes test cases against MQTT targets.
 type Runner struct {
 	Cfg   *config.Config
@@ -83,27 +106,42 @@ func resolveTimeout(w suite.Wait, t config.Target, def time.Duration) time.Durat
 	return t.Timeout(def)
 }
 
+// connError builds a CaseRun with a connection-layer error and empty Steps.
+func connError(targetID, caseID string, start time.Time, errMsg string) CaseRun {
+	return CaseRun{
+		TargetID: targetID,
+		CaseID:   caseID,
+		Connection: ConnResult{
+			TargetID: targetID,
+			Status:   Error,
+			Elapsed:  time.Since(start),
+			Error:    errMsg,
+		},
+		Status:  Error,
+		Elapsed: time.Since(start),
+	}
+}
+
 // RunCase executes a single case against a target and returns the structured result.
 func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inputs map[string]string) CaseRun {
 	start := time.Now()
 	defaultTimeout := time.Duration(r.Cfg.DefaultTimeoutMS) * time.Millisecond
 
-	result := CaseRun{
-		TargetID: t.ID,
-		CaseID:   c.ID,
-	}
-
 	// --- Protocol pre-check (cheapest, earliest fail) ---
 	if err := protocolPrecheck(c, t); err != nil {
-		result.Connection = ConnResult{
-			TargetID: t.ID,
-			Status:   Error,
-			Elapsed:  time.Since(start),
-			Error:    err.Error(),
-		}
-		result.Status = Error
-		result.Elapsed = time.Since(start)
-		return result
+		return connError(t.ID, c.ID, start, err.Error())
+	}
+
+	// --- Resolve inputs (pre-dial check: fail fast with user-facing message) ---
+	resolvedInputs, err := c.ResolveInputs(inputs)
+	if err != nil {
+		return connError(t.ID, c.ID, start, msgInputResolve(c.ID, err))
+	}
+
+	// --- Build scope (needed before pre-subscribe for wait topic rendering) ---
+	scope := vars.Scope{
+		Inputs: resolvedInputs,
+		Env:    envMap(),
 	}
 
 	// --- Resolve credentials ---
@@ -111,18 +149,16 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 	if t.Broker.CredentialRef != "" {
 		cred, err := r.Creds.Resolve(t.Broker.CredentialRef)
 		if err != nil {
-			result.Connection = ConnResult{
-				TargetID: t.ID,
-				Status:   Error,
-				Elapsed:  time.Since(start),
-				Error:    msgCredResolve(t.ID, t.Broker.CredentialRef, err),
-			}
-			result.Status = Error
-			result.Elapsed = time.Since(start)
-			return result
+			return connError(t.ID, c.ID, start, msgCredResolve(t.ID, t.Broker.CredentialRef, err))
 		}
 		username = cred.Username
 		password = cred.Password
+	}
+
+	// --- Render and collect all wait topics that need pre-subscription ---
+	subTopics, err := renderSubscribeTopics(c, scope)
+	if err != nil {
+		return connError(t.ID, c.ID, start, err.Error())
 	}
 
 	// --- Dial ---
@@ -137,68 +173,59 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 		Password: password,
 	})
 	if err != nil {
-		result.Connection = ConnResult{
-			TargetID: t.ID,
-			Status:   Error,
-			Elapsed:  time.Since(connStart),
-			Error:    msgDial(t.ID, err),
-		}
-		result.Status = Error
-		result.Elapsed = time.Since(start)
-		return result
+		cr := connError(t.ID, c.ID, start, msgDial(t.ID, err))
+		cr.Connection.Elapsed = time.Since(connStart)
+		return cr
 	}
 	defer client.Close()
 
-	result.Connection = ConnResult{
+	conn := ConnResult{
 		TargetID:  t.ID,
 		Connected: true,
 	}
 
-	// --- Pre-subscribe all "subscribe" mode topics ---
-	subscribeTopics := collectSubscribeTopics(c)
-	for _, topic := range subscribeTopics {
+	// --- Pre-subscribe all rendered topics ---
+	for _, topic := range subTopics {
 		if err := client.Subscribe(ctx, topic, 0); err != nil {
-			errMsg := msgSubscribe(t.ID, topic, err)
-			result.Connection.Subscribed = false
-			result.Connection.Status = Error
-			result.Connection.Elapsed = time.Since(connStart)
-			result.Connection.Error = errMsg
-			result.Status = Error
-			result.Elapsed = time.Since(start)
-			return result
+			conn.Subscribed = false
+			conn.Status = Error
+			conn.Elapsed = time.Since(connStart)
+			conn.Error = msgSubscribe(t.ID, topic, err)
+			return CaseRun{
+				TargetID:   t.ID,
+				CaseID:     c.ID,
+				Connection: conn,
+				Status:     Error,
+				Elapsed:    time.Since(start),
+			}
 		}
 	}
 
-	result.Connection.Subscribed = true
-	result.Connection.Status = Pass
-	result.Connection.Elapsed = time.Since(connStart)
-
-	// --- Build scope ---
-	resolvedInputs, err := c.ResolveInputs(inputs)
-	if err != nil {
-		resolvedInputs = inputs
-	}
-	scope := vars.Scope{
-		Inputs: resolvedInputs,
-		Env:    envMap(),
-	}
+	conn.Subscribed = true
+	conn.Status = Pass
+	conn.Elapsed = time.Since(connStart)
 
 	// --- Execute steps ---
-	result.Steps = make([]StepRun, len(c.Steps))
+	steps := make([]StepRun, len(c.Steps))
 	failed := false
 	for i, step := range c.Steps {
 		if failed {
-			result.Steps[i] = StepRun{Name: step.Name, Status: Skipped}
+			steps[i] = StepRun{Name: step.Name, Status: Skipped}
 			continue
 		}
 		sr := r.executeStep(ctx, client, step, c, t, defaultTimeout, &scope)
-		result.Steps[i] = sr
+		steps[i] = sr
 		if sr.Status != Pass {
 			failed = true
 		}
 	}
 
-	// --- Derive CaseRun.Status ---
+	result := CaseRun{
+		TargetID:   t.ID,
+		CaseID:     c.ID,
+		Connection: conn,
+		Steps:      steps,
+	}
 	result.Status = deriveCaseStatus(result)
 	result.Elapsed = time.Since(start)
 	return result
@@ -211,26 +238,41 @@ func protocolPrecheck(c suite.Case, t config.Target) error {
 	}
 	for _, step := range c.Steps {
 		if step.Wait.Mode == "correlation" {
-			return fmt.Errorf("%s", msgProtocolPrecheck(c.ID, step.Name, t.ID))
+			return errors.New(msgProtocolPrecheck(c.ID, step.Name, t.ID))
 		}
 	}
 	return nil
 }
 
-// collectSubscribeTopics returns the deduplicated list of topics that need
-// pre-subscription (subscribe-mode steps only).
-func collectSubscribeTopics(c suite.Case) []string {
+// renderSubscribeTopics renders all wait topics through the template engine
+// and returns a deduplicated list. Both subscribe and correlation mode steps
+// need their wait topic subscribed.
+func renderSubscribeTopics(c suite.Case, scope vars.Scope) ([]string, error) {
 	seen := map[string]bool{}
 	var topics []string
 	for _, step := range c.Steps {
-		if step.Wait.Mode == "subscribe" && step.Wait.Topic != "" {
-			if !seen[step.Wait.Topic] {
-				seen[step.Wait.Topic] = true
-				topics = append(topics, step.Wait.Topic)
-			}
+		if step.Wait.Topic == "" {
+			continue
+		}
+		rendered, err := vars.Render(step.Wait.Topic, scope)
+		if err != nil {
+			return nil, fmt.Errorf("%s", msgRenderWaitTopic(c.ID, step.Name, err))
+		}
+		if !seen[rendered] {
+			seen[rendered] = true
+			topics = append(topics, rendered)
 		}
 	}
-	return topics
+	return topics, nil
+}
+
+// generateCorrelation creates 8 random bytes for correlation-data.
+func generateCorrelation() ([]byte, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return nil, fmt.Errorf("生成 correlation-data 失败: %w", err)
+	}
+	return b, nil
 }
 
 // executeStep runs one publish-wait-assert cycle.
@@ -246,11 +288,20 @@ func (r *Runner) executeStep(
 	stepStart := time.Now()
 	sr := StepRun{Name: step.Name}
 
-	// --- Render topic ---
+	// --- Render publish topic ---
 	topic, err := vars.Render(step.Publish.Topic, *scope)
 	if err != nil {
 		sr.Status = Error
 		sr.Error = msgRenderTopic(c.ID, step.Name, err)
+		sr.Elapsed = time.Since(stepStart)
+		return sr
+	}
+
+	// --- Render wait topic (for correlation mode: used as ResponseTopic) ---
+	waitTopic, err := vars.Render(step.Wait.Topic, *scope)
+	if err != nil {
+		sr.Status = Error
+		sr.Error = msgRenderWaitTopic(c.ID, step.Name, err)
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
@@ -272,11 +323,14 @@ func (r *Runner) executeStep(
 		return sr
 	}
 
-	// Decode the rendered payload string as JSON, then re-encode through
-	// the configured codec to get canonical wire bytes.
+	// Parse the rendered payload as JSON to get a structured value, then
+	// re-encode through the configured codec to produce canonical wire bytes.
+	// NOTE: non-JSON payloads with a json codec will be JSON-encoded as a
+	// string scalar (e.g. "hello" becomes `"hello"`). This is intentional —
+	// the codec contract is "encode this Go value", and a plain string is a
+	// valid Go value. Use a non-json codec for binary/text payloads.
 	var structured any
 	if jsonErr := json.Unmarshal([]byte(payloadStr), &structured); jsonErr != nil {
-		// Not valid JSON — send as raw string.
 		structured = payloadStr
 	}
 	payloadBytes, err := enc.Encode(structured)
@@ -296,13 +350,31 @@ func (r *Runner) executeStep(
 	}
 	sr.Sent = sentMsg
 
-	// --- Publish ---
-	if err := client.Publish(ctx, mqttx.PublishMsg{
+	// --- Build PublishMsg ---
+	pubMsg := mqttx.PublishMsg{
 		Topic:   topic,
 		Payload: payloadBytes,
 		QoS:     step.Publish.QoS,
 		Retain:  step.Publish.Retain,
-	}); err != nil {
+	}
+
+	// --- Correlation mode: generate correlation-data, set ResponseTopic ---
+	var correlation []byte
+	if step.Wait.Mode == "correlation" {
+		correlation, err = generateCorrelation()
+		if err != nil {
+			sr.Status = Error
+			sr.Error = err.Error()
+			sr.Elapsed = time.Since(stepStart)
+			return sr
+		}
+		pubMsg.ResponseTopic = waitTopic
+		pubMsg.CorrelationData = correlation
+		sentMsg.CorrelationData = correlation
+	}
+
+	// --- Publish ---
+	if err := client.Publish(ctx, pubMsg); err != nil {
 		sr.Status = Error
 		sr.Error = msgPublish(c.ID, step.Name, err)
 		sr.Elapsed = time.Since(stepStart)
@@ -320,10 +392,11 @@ func (r *Runner) executeStep(
 
 	timeout := resolveTimeout(step.Wait, t, defaultTimeout)
 	outcome, err := v.Verify(ctx, verify.Request{
-		Client:  client,
-		Wait:    step.Wait,
-		Scope:   *scope,
-		Timeout: timeout,
+		Client:      client,
+		Wait:        step.Wait,
+		Correlation: correlation,
+		Scope:       *scope,
+		Timeout:     timeout,
 	})
 	if err != nil {
 		sr.Status = Error
@@ -337,11 +410,19 @@ func (r *Runner) executeStep(
 
 	// --- Handle expectNone (R1: engine auto-generates no_message assertion) ---
 	if step.Wait.ExpectNone {
+		// If ctx was cancelled, do not report a false Pass.
+		if outcome.TimedOut && ctx.Err() != nil {
+			sr.Status = Error
+			sr.Error = ctx.Err().Error()
+			scope.Steps = append(scope.Steps, vars.StepData{Request: sentMsg})
+			sr.Elapsed = time.Since(stepStart)
+			return sr
+		}
 		noMsgAssertion := assert.Assertion{Kind: assert.NoMessage}
 		res, aErr := assert.Evaluate(noMsgAssertion, outcome.Message, *scope)
 		if aErr != nil {
 			sr.Status = Error
-			sr.Error = aErr.Error()
+			sr.Error = msgAssert(c.ID, step.Name, aErr)
 		} else {
 			sr.Assertions = []assert.Result{res}
 			if res.Passed {
@@ -361,6 +442,7 @@ func (r *Runner) executeStep(
 	// --- Timeout ---
 	if outcome.TimedOut {
 		sr.Status = Timeout
+		sr.Error = msgTimeout(c.ID, step.Name, t.ID, waitTopic, timeout)
 		scope.Steps = append(scope.Steps, vars.StepData{Request: sentMsg})
 		sr.Elapsed = time.Since(stepStart)
 		return sr
@@ -372,7 +454,7 @@ func (r *Runner) executeStep(
 		res, aErr := assert.Evaluate(a, outcome.Message, *scope)
 		if aErr != nil {
 			sr.Status = Error
-			sr.Error = aErr.Error()
+			sr.Error = msgAssert(c.ID, step.Name, aErr)
 			scope.Steps = append(scope.Steps, vars.StepData{
 				Request:  sentMsg,
 				Response: outcome.Message,
@@ -423,8 +505,14 @@ func deriveCaseStatus(cr CaseRun) Status {
 	return Pass
 }
 
-// envMap returns current environment variables as a map.
-// Placeholder — full env support added later.
+// envMap returns current environment variables as a string map.
 func envMap() map[string]string {
-	return map[string]string{}
+	env := os.Environ()
+	m := make(map[string]string, len(env))
+	for _, e := range env {
+		if k, v, ok := strings.Cut(e, "="); ok {
+			m[k] = v
+		}
+	}
+	return m
 }

@@ -51,13 +51,22 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 				}
 				if pr.Packet.Properties != nil {
 					msg.CorrelationData = pr.Packet.Properties.CorrelationData
+					// Build properties map from user properties and standard properties
+					// that callers may need (ResponseTopic for correlation responders).
+					var props map[string]string
 					if len(pr.Packet.Properties.User) > 0 {
-						props := make(map[string]string, len(pr.Packet.Properties.User))
+						props = make(map[string]string, len(pr.Packet.Properties.User)+1)
 						for _, up := range pr.Packet.Properties.User {
 							props[up.Key] = up.Value
 						}
-						msg.Properties = props
 					}
+					if pr.Packet.Properties.ResponseTopic != "" {
+						if props == nil {
+							props = make(map[string]string, 1)
+						}
+						props["ResponseTopic"] = pr.Packet.Properties.ResponseTopic
+					}
+					msg.Properties = props
 				}
 				inc.push(msg)
 				return true, nil
