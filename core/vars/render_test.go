@@ -1,0 +1,259 @@
+package vars
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/morn/buoy/core/message"
+)
+
+func TestRenderInput(t *testing.T) {
+	s := Scope{
+		Inputs: map[string]string{"sn": "SN123"},
+	}
+	got, err := Render("{{inputs.sn}}", s)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "SN123" {
+		t.Fatalf("got %q, want %q", got, "SN123")
+	}
+}
+
+func TestRenderNestedStepResponse(t *testing.T) {
+	s := Scope{
+		Steps: []StepData{
+			{
+				Response: &message.Message{
+					Body: map[string]any{
+						"orderId": "ORD-42",
+					},
+				},
+			},
+		},
+	}
+	got, err := Render("{{steps.1.response.body.orderId}}", s)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "ORD-42" {
+		t.Fatalf("got %q, want %q", got, "ORD-42")
+	}
+}
+
+func TestRenderEnvVar(t *testing.T) {
+	s := Scope{
+		Env: map[string]string{"expected_ttl": "30"},
+	}
+	got, err := Render("{{env.expected_ttl}}", s)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "30" {
+		t.Fatalf("got %q, want %q", got, "30")
+	}
+}
+
+func TestRenderBuiltins(t *testing.T) {
+	s := Scope{}
+
+	// uuid() produces different values each time
+	u1, err := Render("{{uuid()}}", s)
+	if err != nil {
+		t.Fatalf("uuid() error: %v", err)
+	}
+	u2, err := Render("{{uuid()}}", s)
+	if err != nil {
+		t.Fatalf("uuid() error: %v", err)
+	}
+	if u1 == u2 {
+		t.Fatalf("uuid() returned same value twice: %s", u1)
+	}
+
+	// now() is RFC3339
+	n, err := Render("{{now()}}", s)
+	if err != nil {
+		t.Fatalf("now() error: %v", err)
+	}
+	if _, parseErr := time.Parse(time.RFC3339, n); parseErr != nil {
+		t.Fatalf("now() not RFC3339: %q", n)
+	}
+
+	// nowms() is a numeric millisecond timestamp
+	ms, err := Render("{{nowms()}}", s)
+	if err != nil {
+		t.Fatalf("nowms() error: %v", err)
+	}
+	if _, parseErr := strconv.ParseInt(ms, 10, 64); parseErr != nil {
+		t.Fatalf("nowms() not a number: %q", ms)
+	}
+
+	// randint(1,10)
+	r, err := Render("{{randint(1,10)}}", s)
+	if err != nil {
+		t.Fatalf("randint() error: %v", err)
+	}
+	ri, parseErr := strconv.Atoi(r)
+	if parseErr != nil {
+		t.Fatalf("randint() not an integer: %q", r)
+	}
+	if ri < 1 || ri > 10 {
+		t.Fatalf("randint(1,10) = %d, out of range", ri)
+	}
+}
+
+func TestMissingStepIsAnError(t *testing.T) {
+	// Scope has only 1 step, template references step 2
+	s := Scope{
+		Steps: []StepData{
+			{
+				Response: &message.Message{
+					Body: map[string]any{"x": "ok"},
+				},
+			},
+		},
+	}
+	got, err := Render("{{steps.2.response.body.x}}", s)
+	if err == nil {
+		t.Fatalf("expected error for missing step 2, got value %q", got)
+	}
+	var pe *PathError
+	if !errors.As(err, &pe) {
+		t.Fatalf("expected *PathError, got %T: %v", err, err)
+	}
+	if !strings.Contains(pe.Error(), "steps.2") {
+		t.Fatalf("error should mention full path, got: %s", pe.Error())
+	}
+}
+
+func TestMissingFieldIsAnError(t *testing.T) {
+	// Step 1 has a response but body lacks orderId
+	s := Scope{
+		Steps: []StepData{
+			{
+				Response: &message.Message{
+					Body: map[string]any{"other": "val"},
+				},
+			},
+		},
+	}
+	got, err := Render("{{steps.1.response.body.orderId}}", s)
+	if err == nil {
+		t.Fatalf("expected error for missing field, got value %q", got)
+	}
+	var pe *PathError
+	if !errors.As(err, &pe) {
+		t.Fatalf("expected *PathError, got %T: %v", err, err)
+	}
+	if !strings.Contains(pe.Error(), "orderId") {
+		t.Fatalf("error should mention missing field, got: %s", pe.Error())
+	}
+}
+
+func TestRenderPlainText(t *testing.T) {
+	got, err := Render("no templates here", Scope{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "no templates here" {
+		t.Fatalf("got %q, want %q", got, "no templates here")
+	}
+}
+
+func TestRenderMultipleTemplates(t *testing.T) {
+	s := Scope{
+		Inputs: map[string]string{"a": "X", "b": "Y"},
+	}
+	got, err := Render("{{inputs.a}}-{{inputs.b}}", s)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "X-Y" {
+		t.Fatalf("got %q, want %q", got, "X-Y")
+	}
+}
+
+func TestRenderArrayIndex(t *testing.T) {
+	s := Scope{
+		Steps: []StepData{
+			{
+				Response: &message.Message{
+					Body: map[string]any{
+						"items": []any{
+							map[string]any{"id": "first"},
+							map[string]any{"id": "second"},
+						},
+					},
+				},
+			},
+		},
+	}
+	got, err := Render("{{steps.1.response.body.items.0.id}}", s)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "first" {
+		t.Fatalf("got %q, want %q", got, "first")
+	}
+}
+
+func TestRenderStepRequest(t *testing.T) {
+	s := Scope{
+		Steps: []StepData{
+			{
+				Request: &message.Message{
+					Topic: "device/cmd",
+				},
+			},
+		},
+	}
+	got, err := Render("{{steps.1.request.topic}}", s)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "device/cmd" {
+		t.Fatalf("got %q, want %q", got, "device/cmd")
+	}
+}
+
+func TestLookupInputs(t *testing.T) {
+	s := Scope{Inputs: map[string]string{"sn": "SN999"}}
+	v, err := Lookup("inputs.sn", s)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v != "SN999" {
+		t.Fatalf("got %v, want SN999", v)
+	}
+}
+
+func TestLookupMissingInput(t *testing.T) {
+	s := Scope{Inputs: map[string]string{}}
+	_, err := Lookup("inputs.nosuch", s)
+	if err == nil {
+		t.Fatal("expected error for missing input")
+	}
+	var pe *PathError
+	if !errors.As(err, &pe) {
+		t.Fatalf("expected *PathError, got %T: %v", err, err)
+	}
+}
+
+func TestRenderNilResponseIsAnError(t *testing.T) {
+	s := Scope{
+		Steps: []StepData{
+			{Request: &message.Message{Topic: "t"}},
+		},
+	}
+	_, err := Render("{{steps.1.response.body.x}}", s)
+	if err == nil {
+		t.Fatal("expected error when response is nil")
+	}
+	var pe *PathError
+	if !errors.As(err, &pe) {
+		t.Fatalf("expected *PathError, got %T: %v", err, err)
+	}
+}
