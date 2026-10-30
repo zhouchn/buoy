@@ -91,6 +91,26 @@ func msgInputResolve(caseID string, err error) string {
 	return fmt.Sprintf("用例 %s 参数校验失败: %v", caseID, err)
 }
 
+func msgTargetNotFound(id string) string {
+	return fmt.Sprintf("目标 %s 未在配置中找到", id)
+}
+
+func msgTargetBlocked(targetID, caseID string) string {
+	return fmt.Sprintf("目标 %s 受保护，用例 %s 被跳过（如需执行请使用 --unlock）", targetID, caseID)
+}
+
+func msgCheckDial(targetID string, err error) string {
+	return fmt.Sprintf("目标 %s 健康检查连接失败: %v", targetID, err)
+}
+
+func msgCheckCredResolve(targetID, alias string, err error) string {
+	return fmt.Sprintf("目标 %s 健康检查解析凭证 %q 失败: %v", targetID, alias, err)
+}
+
+func msgTargetPanic(targetID string, rv any) string {
+	return fmt.Sprintf("目标 %s 执行时发生内部错误: %v", targetID, rv)
+}
+
 // Runner executes test cases against MQTT targets.
 type Runner struct {
 	Cfg   *config.Config

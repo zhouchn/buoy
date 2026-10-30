@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
@@ -10,26 +9,6 @@ import (
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/suite"
 )
-
-// ---------------------------------------------------------------------------
-// User-facing message templates (centralized; see also runner.go)
-// ---------------------------------------------------------------------------
-
-func msgTargetNotFound(id string) string {
-	return fmt.Sprintf("目标 %s 未在配置中找到", id)
-}
-
-func msgTargetBlocked(targetID, caseID string) string {
-	return fmt.Sprintf("目标 %s 受保护，用例 %s 被跳过（如需执行请使用 --unlock）", targetID, caseID)
-}
-
-func msgCheckDial(targetID string, err error) string {
-	return fmt.Sprintf("目标 %s 健康检查连接失败: %v", targetID, err)
-}
-
-func msgCheckCredResolve(targetID, alias string, err error) string {
-	return fmt.Sprintf("目标 %s 健康检查解析凭证 %q 失败: %v", targetID, alias, err)
-}
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -70,8 +49,22 @@ type RunReport struct {
 func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunReport {
 	start := time.Now()
 
-	targets := r.resolveTargets(o.TargetIDs)
+	targets, missing := r.resolveTargets(o.TargetIDs)
 	cases := s.FilterByTags(o.Tags)
+
+	// Produce error entries for unknown target IDs (user-facing: typo feedback).
+	var missingRuns []CaseRun
+	for _, id := range missing {
+		missingRuns = append(missingRuns, CaseRun{
+			TargetID: id,
+			Connection: ConnResult{
+				TargetID: id,
+				Status:   Error,
+				Error:    msgTargetNotFound(id),
+			},
+			Status: Error,
+		})
+	}
 
 	// Pre-allocate per-target result slices; merge after all complete.
 	type targetResult struct {
@@ -83,7 +76,20 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 	for i, tgt := range targets {
 		wg.Add(1)
 		go func(idx int, t config.Target) {
-			defer wg.Done()
+			defer func() {
+				if rv := recover(); rv != nil {
+					results[idx] = targetResult{runs: []CaseRun{{
+						TargetID: t.ID,
+						Connection: ConnResult{
+							TargetID: t.ID,
+							Status:   Error,
+							Error:    msgTargetPanic(t.ID, rv),
+						},
+						Status: Error,
+					}}}
+				}
+				wg.Done()
+			}()
 			var runs []CaseRun
 			for _, c := range cases {
 				// Protection lock: short-circuit before dial.
@@ -101,6 +107,7 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 
 	// Merge results.
 	var allRuns []CaseRun
+	allRuns = append(allRuns, missingRuns...)
 	for _, tr := range results {
 		allRuns = append(allRuns, tr.runs...)
 	}
@@ -116,6 +123,8 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 
 // blockedRun produces a CaseRun for a protected target that was not unlocked.
 // No network I/O occurs — this is the pre-dial short-circuit.
+// The explanation goes into Note (not ConnResult.Error) because this is a
+// safe, expected outcome, not an error.
 func blockedRun(targetID, caseID string) CaseRun {
 	return CaseRun{
 		TargetID: targetID,
@@ -123,9 +132,9 @@ func blockedRun(targetID, caseID string) CaseRun {
 		Connection: ConnResult{
 			TargetID: targetID,
 			Status:   Blocked,
-			Error:    msgTargetBlocked(targetID, caseID),
 		},
 		Status: Blocked,
+		Note:   msgTargetBlocked(targetID, caseID),
 	}
 }
 
@@ -145,26 +154,29 @@ func summarize(runs []CaseRun) Summary {
 			s.Errored++
 		case Blocked:
 			s.Blocked++
+		default:
+			// Skipped or any future status: count toward Total but not
+			// into a named bucket. This keeps Total == sum of all buckets
+			// as an enforced invariant rather than a coincidence.
 		}
 	}
 	return s
 }
 
 // resolveTargets returns the subset of configured targets matching the given
-// IDs. Empty IDs means all targets.
-func (r *Runner) resolveTargets(ids []string) []config.Target {
+// IDs, plus the list of IDs that were not found. Empty IDs means all targets.
+func (r *Runner) resolveTargets(ids []string) (targets []config.Target, missing []string) {
 	if len(ids) == 0 {
-		return r.Cfg.Targets
+		return r.Cfg.Targets, nil
 	}
-	var targets []config.Target
 	for _, id := range ids {
 		if t, ok := r.Cfg.Target(id); ok {
 			targets = append(targets, t)
+		} else {
+			missing = append(missing, id)
 		}
-		// Silently skip unknown IDs — they produce no CaseRun.
-		// The caller can detect this via Summary.Total being less than expected.
 	}
-	return targets
+	return targets, missing
 }
 
 // ---------------------------------------------------------------------------
@@ -175,7 +187,17 @@ func (r *Runner) resolveTargets(ids []string) []config.Target {
 // empty). It connects and immediately disconnects — no messages are published,
 // even for protected targets.
 func (r *Runner) Check(ctx context.Context, targetIDs []string) []ConnResult {
-	targets := r.resolveTargets(targetIDs)
+	targets, missing := r.resolveTargets(targetIDs)
+
+	// Produce error entries for unknown target IDs.
+	var missingResults []ConnResult
+	for _, id := range missing {
+		missingResults = append(missingResults, ConnResult{
+			TargetID: id,
+			Status:   Error,
+			Error:    msgTargetNotFound(id),
+		})
+	}
 
 	results := make([]ConnResult, len(targets))
 	var wg sync.WaitGroup
@@ -183,13 +205,22 @@ func (r *Runner) Check(ctx context.Context, targetIDs []string) []ConnResult {
 	for i, tgt := range targets {
 		wg.Add(1)
 		go func(idx int, t config.Target) {
-			defer wg.Done()
+			defer func() {
+				if rv := recover(); rv != nil {
+					results[idx] = ConnResult{
+						TargetID: t.ID,
+						Status:   Error,
+						Error:    msgTargetPanic(t.ID, rv),
+					}
+				}
+				wg.Done()
+			}()
 			results[idx] = r.probeTarget(ctx, t)
 		}(i, tgt)
 	}
 	wg.Wait()
 
-	return results
+	return append(missingResults, results...)
 }
 
 // probeTarget dials the target's broker and immediately closes the connection.

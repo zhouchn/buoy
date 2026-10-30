@@ -74,6 +74,9 @@ func barrierEcho(t *testing.T, host string, port int, reqTopic, resTopic, protoc
 		t.Fatalf("barrier echo: subscribe failed: %v", err)
 	}
 
+	// sync.Once protects against duplicate deliveries: a second message
+	// calling barrier.Done() again would panic (negative WaitGroup counter).
+	var once sync.Once
 	go func() {
 		for {
 			select {
@@ -83,8 +86,10 @@ func barrierEcho(t *testing.T, host string, port int, reqTopic, resTopic, protoc
 				if !ok {
 					return
 				}
-				barrier.Done()
-				barrier.Wait()
+				once.Do(func() {
+					barrier.Done()
+					barrier.Wait()
+				})
 				_ = c.Publish(ctx, mqttx.PublishMsg{
 					Topic: resTopic, Payload: msg.Raw, QoS: 0,
 				})
@@ -224,7 +229,7 @@ func TestProtectedTargetIsBlocked(t *testing.T) {
 }
 
 func TestProtectedTargetRunsWhenUnlocked(t *testing.T) {
-	h, p := testbroker.Start(t)
+	h, p, counter := testbroker.StartWithCounter(t)
 	reqTopic := "test/unlock-req"
 	resTopic := "test/unlock-res"
 	startEchoForRun(t, h, p, reqTopic, resTopic, "5")
@@ -244,6 +249,15 @@ func TestProtectedTargetRunsWhenUnlocked(t *testing.T) {
 	if report.Summary.Passed != 1 {
 		t.Fatalf("expected 1 passed, got %d (blocked=%d errored=%d)",
 			report.Summary.Passed, report.Summary.Blocked, report.Summary.Errored)
+	}
+	// Positive control: unlocked run MUST produce publishes, proving the
+	// counter works. Without this, the 0-publish assertions in
+	// TestProtectedTargetIsBlocked and TestCheckProbesConnectionOnly
+	// would pass even if the hook were broken.
+	if n := counter.Count(); n == 0 {
+		t.Fatal("expected counter > 0 for unlocked run, got 0 (counter hook may be broken)")
+	} else {
+		t.Logf("positive control: broker received %d publish(es)", n)
 	}
 }
 

@@ -49,6 +49,7 @@ type StepRun struct {
 //   - Connection.Status == Error → CaseRun.Status = Error, Steps is empty
 //   - Any step Timeout           → CaseRun.Status = Timeout
 //   - Any step Fail              → CaseRun.Status = Fail
+//   - Status == Blocked          → target was protected and not unlocked
 //   - Otherwise                  → CaseRun.Status = Pass
 type CaseRun struct {
 	TargetID   string
@@ -57,4 +58,5 @@ type CaseRun struct {
 	Steps      []StepRun
 	Status     Status
 	Elapsed    time.Duration
+	Note       string // 非错误的说明文字（如受保护目标被跳过的原因）
 }

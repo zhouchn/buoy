@@ -18,16 +18,16 @@ import (
 // Start 启动一个允许所有连接的进程内 MQTT broker。
 // 端口动态分配，t.Cleanup 自动关闭。
 func Start(t *testing.T) (string, int) {
-	return startBroker(t, true, "", "", nil)
+	return startBroker(t, true, "", "", nil, nil)
 }
 
 // StartWithAuth 启动一个需要身份验证的进程内 broker。
 // denySubscribe 列出需要拒绝订阅的 topic。
 func StartWithAuth(t *testing.T, username, password string, denySubscribe []string) (string, int) {
-	return startBroker(t, false, username, password, denySubscribe)
+	return startBroker(t, false, username, password, denySubscribe, nil)
 }
 
-func startBroker(t *testing.T, allowAll bool, username, password string, denySubscribe []string) (string, int) {
+func startBroker(t *testing.T, allowAll bool, username, password string, denySubscribe []string, counter *PublishCounter) (string, int) {
 	t.Helper()
 
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -57,6 +57,13 @@ func startBroker(t *testing.T, allowAll bool, username, password string, denySub
 		if err := server.AddHook(hook, nil); err != nil {
 			l.Close()
 			t.Fatalf("testbroker: 添加认证钩子失败: %v", err)
+		}
+	}
+
+	if counter != nil {
+		if err := server.AddHook(&publishCountHook{counter: counter}, nil); err != nil {
+			l.Close()
+			t.Fatalf("testbroker: 添加计数钩子失败: %v", err)
 		}
 	}
 
@@ -116,50 +123,9 @@ func (h *publishCountHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packet
 // 用于统计 broker 侧收到的 PUBLISH 消息数量。
 func StartWithCounter(t *testing.T) (string, int, *PublishCounter) {
 	t.Helper()
-
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("testbroker: 监听失败: %v", err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-
-	server := mqtt.New(&mqtt.Options{
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-
-	if err := server.AddHook(new(auth.AllowHook), nil); err != nil {
-		l.Close()
-		t.Fatalf("testbroker: 添加认证钩子失败: %v", err)
-	}
-
 	counter := &PublishCounter{}
-	if err := server.AddHook(&publishCountHook{counter: counter}, nil); err != nil {
-		l.Close()
-		t.Fatalf("testbroker: 添加计数钩子失败: %v", err)
-	}
-
-	nl := listeners.NewNet("test", l)
-	if err := server.AddListener(nl); err != nil {
-		l.Close()
-		t.Fatalf("testbroker: 添加监听器失败: %v", err)
-	}
-
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- server.Serve() }()
-
-	t.Cleanup(func() {
-		_ = server.Close()
-		select {
-		case err := <-serveErr:
-			if err != nil {
-				t.Errorf("testbroker: broker 异常退出: %v", err)
-			}
-		case <-time.After(3 * time.Second):
-			t.Error("testbroker: broker 关闭超时")
-		}
-	})
-
-	return "127.0.0.1", port, counter
+	h, p := startBroker(t, true, "", "", nil, counter)
+	return h, p, counter
 }
 
 // testAuthHook 实现测试用 MQTT broker 的认证和 ACL 检查。
