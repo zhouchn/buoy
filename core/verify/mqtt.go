@@ -36,7 +36,7 @@ func (m *MQTT) Verify(ctx context.Context, r Request) (Outcome, error) {
 	// Wait has no Codec field; response decoding defaults to json.
 	c, err := codec.Get("")
 	if err != nil {
-		return Outcome{}, fmt.Errorf("%s: %w", msgCodecNotFound("json", err), err)
+		return Outcome{}, fmt.Errorf("%s: %w", msgCodecNotFound("json"), err)
 	}
 
 	start := time.Now()
@@ -48,34 +48,39 @@ func (m *MQTT) Verify(ctx context.Context, r Request) (Outcome, error) {
 	// For ExpectNone we collect the first claimable message but keep
 	// waiting until timeout. We don't need more than one.
 	var claimed *message.Message
+	var skipped int
 
 	for {
 		select {
 		case <-ctx.Done():
 			return Outcome{
-				TimedOut: true,
-				Elapsed:  time.Since(start),
+				TimedOut:           true,
+				Elapsed:            time.Since(start),
+				SkippedUndecodable: skipped,
 			}, nil
 
 		case <-timer.C:
 			elapsed := time.Since(start)
 			if r.Wait.ExpectNone {
 				return Outcome{
-					Message: claimed,
-					Elapsed: elapsed,
+					Message:            claimed,
+					Elapsed:            elapsed,
+					SkippedUndecodable: skipped,
 				}, nil
 			}
 			return Outcome{
-				TimedOut: true,
-				Elapsed:  elapsed,
+				TimedOut:           true,
+				Elapsed:            elapsed,
+				SkippedUndecodable: skipped,
 			}, nil
 
 		case msg, ok := <-incoming:
 			if !ok {
 				// Channel closed unexpectedly — treat as timeout.
 				return Outcome{
-					TimedOut: true,
-					Elapsed:  time.Since(start),
+					TimedOut:           true,
+					Elapsed:            time.Since(start),
+					SkippedUndecodable: skipped,
 				}, nil
 			}
 
@@ -85,6 +90,7 @@ func (m *MQTT) Verify(ctx context.Context, r Request) (Outcome, error) {
 				// This is intentional: a malformed payload from another
 				// test case sharing the same topic tree must not crash
 				// this step. The message simply cannot be claimed.
+				skipped++
 				continue
 			}
 
@@ -101,8 +107,9 @@ func (m *MQTT) Verify(ctx context.Context, r Request) (Outcome, error) {
 			}
 
 			return Outcome{
-				Message: msg,
-				Elapsed: time.Since(start),
+				Message:            msg,
+				Elapsed:            time.Since(start),
+				SkippedUndecodable: skipped,
 			}, nil
 		}
 	}

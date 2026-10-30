@@ -22,8 +22,8 @@ func msgUnknownVerifier(name string) string {
 	return fmt.Sprintf("未知的验证器 %q，仅支持: %s", name, registeredNames())
 }
 
-func msgCodecNotFound(name string, err error) string {
-	return fmt.Sprintf("获取编解码器 %q 失败: %v", name, err)
+func msgCodecNotFound(name string) string {
+	return fmt.Sprintf("获取编解码器 %q 失败", name)
 }
 
 // Request carries everything a Verifier needs to claim a response message.
@@ -37,9 +37,10 @@ type Request struct {
 
 // Outcome is the result of a Verify call.
 type Outcome struct {
-	Message *message.Message
-	TimedOut bool
-	Elapsed  time.Duration
+	Message            *message.Message
+	TimedOut           bool
+	Elapsed            time.Duration
+	SkippedUndecodable int // 等待期间跳过的无法解码的消息数量
 }
 
 // Verifier claims a response message from a stream.

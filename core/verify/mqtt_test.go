@@ -38,8 +38,7 @@ func (f *fakeClient) send(m *message.Message) { f.incoming <- m }
 // helpers
 // ---------------------------------------------------------------------------
 
-// jsonMsg creates a message with JSON-encoded raw payload.
-func jsonMsg(topic string, raw []byte, correlation []byte) *message.Message {
+func newMsg(topic string, raw []byte, correlation []byte) *message.Message {
 	return &message.Message{
 		Topic:           topic,
 		Raw:             raw,
@@ -48,8 +47,6 @@ func jsonMsg(topic string, raw []byte, correlation []byte) *message.Message {
 	}
 }
 
-func mustJSON(v string) []byte { return []byte(v) }
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -57,11 +54,7 @@ func mustJSON(v string) []byte { return []byte(v) }
 func TestCorrelationModeClaimsMatchingMessage(t *testing.T) {
 	fc := newFakeClient()
 	corr := []byte("step-1-corr")
-	// Send matching message after a tiny delay so Verify is already reading.
-	go func() {
-		time.Sleep(5 * time.Millisecond)
-		fc.send(jsonMsg("reply/topic", mustJSON(`{"status":"ok"}`), corr))
-	}()
+	fc.send(newMsg("reply/topic", []byte(`{"status":"ok"}`), corr))
 
 	v := &MQTT{}
 	out, err := v.Verify(context.Background(), Request{
@@ -82,7 +75,6 @@ func TestCorrelationModeClaimsMatchingMessage(t *testing.T) {
 	if !bytes.Equal(out.Message.CorrelationData, corr) {
 		t.Fatalf("correlation mismatch: got %x, want %x", out.Message.CorrelationData, corr)
 	}
-	// Body should be decoded (correlation mode also decodes before returning).
 	if out.Message.Body == nil {
 		t.Fatal("expected decoded Body, got nil")
 	}
@@ -93,14 +85,9 @@ func TestCorrelationModeIgnoresOtherCorrelation(t *testing.T) {
 	myCorr := []byte("my-step")
 	otherCorr := []byte("other-step")
 
-	go func() {
-		time.Sleep(5 * time.Millisecond)
-		// First: wrong correlation — must be ignored.
-		fc.send(jsonMsg("reply/topic", mustJSON(`{"who":"other"}`), otherCorr))
-		time.Sleep(5 * time.Millisecond)
-		// Second: matching correlation — must be claimed.
-		fc.send(jsonMsg("reply/topic", mustJSON(`{"who":"me"}`), myCorr))
-	}()
+	// Wrong correlation first, then correct one.
+	fc.send(newMsg("reply/topic", []byte(`{"who":"other"}`), otherCorr))
+	fc.send(newMsg("reply/topic", []byte(`{"who":"me"}`), myCorr))
 
 	v := &MQTT{}
 	out, err := v.Verify(context.Background(), Request{
@@ -118,7 +105,6 @@ func TestCorrelationModeIgnoresOtherCorrelation(t *testing.T) {
 	if out.Message == nil {
 		t.Fatal("expected non-nil message")
 	}
-	// Verify the claimed message is the right one.
 	body, ok := out.Message.Body.(map[string]any)
 	if !ok {
 		t.Fatalf("expected map body, got %T", out.Message.Body)
@@ -130,11 +116,7 @@ func TestCorrelationModeIgnoresOtherCorrelation(t *testing.T) {
 
 func TestSubscribeModeClaimsByMatchAssertions(t *testing.T) {
 	fc := newFakeClient()
-
-	go func() {
-		time.Sleep(5 * time.Millisecond)
-		fc.send(jsonMsg("device/status", mustJSON(`{"device_id":"dev-1","online":true}`), nil))
-	}()
+	fc.send(newMsg("device/status", []byte(`{"device_id":"dev-1","online":true}`), nil))
 
 	v := &MQTT{}
 	out, err := v.Verify(context.Background(), Request{
@@ -170,14 +152,9 @@ func TestSubscribeModeClaimsByMatchAssertions(t *testing.T) {
 func TestSubscribeModeIgnoresCrosstalk(t *testing.T) {
 	fc := newFakeClient()
 
-	go func() {
-		time.Sleep(5 * time.Millisecond)
-		// Crosstalk: different device — Match won't pass, must be ignored.
-		fc.send(jsonMsg("device/status", mustJSON(`{"device_id":"dev-other","online":false}`), nil))
-		time.Sleep(5 * time.Millisecond)
-		// Correct message: Match passes.
-		fc.send(jsonMsg("device/status", mustJSON(`{"device_id":"dev-1","online":true}`), nil))
-	}()
+	// Crosstalk first, then correct message.
+	fc.send(newMsg("device/status", []byte(`{"device_id":"dev-other","online":false}`), nil))
+	fc.send(newMsg("device/status", []byte(`{"device_id":"dev-1","online":true}`), nil))
 
 	v := &MQTT{}
 	out, err := v.Verify(context.Background(), Request{
@@ -212,7 +189,6 @@ func TestSubscribeModeIgnoresCrosstalk(t *testing.T) {
 
 func TestTimeoutProducesTimedOut(t *testing.T) {
 	fc := newFakeClient()
-	// No messages sent — should time out.
 
 	v := &MQTT{}
 	out, err := v.Verify(context.Background(), Request{
@@ -237,7 +213,6 @@ func TestTimeoutProducesTimedOut(t *testing.T) {
 
 func TestExpectNoneReturnsNilOnSilence(t *testing.T) {
 	fc := newFakeClient()
-	// No messages — ExpectNone should succeed with nil Message.
 
 	v := &MQTT{}
 	out, err := v.Verify(context.Background(), Request{
@@ -263,12 +238,9 @@ func TestExpectNoneReturnsNilOnSilence(t *testing.T) {
 func TestExpectNoneReturnsMessageWhenOneArrives(t *testing.T) {
 	fc := newFakeClient()
 	corr := []byte("expect-none-corr")
+	fc.send(newMsg("reply/topic", []byte(`{"bad":"surprise"}`), corr))
 
-	go func() {
-		time.Sleep(5 * time.Millisecond)
-		fc.send(jsonMsg("reply/topic", mustJSON(`{"bad":"surprise"}`), corr))
-	}()
-
+	timeout := 100 * time.Millisecond
 	v := &MQTT{}
 	out, err := v.Verify(context.Background(), Request{
 		Client: fc,
@@ -277,16 +249,56 @@ func TestExpectNoneReturnsMessageWhenOneArrives(t *testing.T) {
 			ExpectNone: true,
 		},
 		Correlation: corr,
-		Timeout:     200 * time.Millisecond,
+		Timeout:     timeout,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	// Should return the message so the upper layer can judge failure.
 	if out.Message == nil {
 		t.Fatal("expected non-nil message when one arrives during ExpectNone")
 	}
 	if out.TimedOut {
 		t.Fatal("should not report TimedOut when a message was claimed")
+	}
+	// ExpectNone must wait the full timeout even after claiming a message.
+	if out.Elapsed < timeout {
+		t.Fatalf("ExpectNone returned early: Elapsed %v < timeout %v", out.Elapsed, timeout)
+	}
+}
+
+func TestDecodeFailureSkipsMessage(t *testing.T) {
+	fc := newFakeClient()
+	corr := []byte("decode-test")
+
+	// First message: invalid payload (not JSON) — must be skipped.
+	fc.send(newMsg("reply/topic", []byte{0xFF, 0xFE, 0x00, 0x01}, corr))
+	// Second message: valid JSON — must be claimed.
+	fc.send(newMsg("reply/topic", []byte(`{"status":"ok"}`), corr))
+
+	v := &MQTT{}
+	out, err := v.Verify(context.Background(), Request{
+		Client:      fc,
+		Wait:        suite.Wait{Mode: "correlation"},
+		Correlation: corr,
+		Timeout:     500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out.TimedOut {
+		t.Fatal("decode failure should not cause timeout; valid message should be claimed")
+	}
+	if out.Message == nil {
+		t.Fatal("expected non-nil message")
+	}
+	body, ok := out.Message.Body.(map[string]any)
+	if !ok {
+		t.Fatalf("expected map body, got %T", out.Message.Body)
+	}
+	if body["status"] != "ok" {
+		t.Fatalf("claimed wrong message: status = %v, want \"ok\"", body["status"])
+	}
+	if out.SkippedUndecodable != 1 {
+		t.Fatalf("SkippedUndecodable = %d, want 1", out.SkippedUndecodable)
 	}
 }
