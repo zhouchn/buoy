@@ -14,12 +14,14 @@ import (
 
 type clientV311 struct {
 	client pahov3.Client
-	ch     chan *message.Message
+	inc    *incomingChan
+	host   string
+	port   int
 	once   sync.Once
 }
 
 func dialV311(ctx context.Context, o Options) (Client, error) {
-	ch := make(chan *message.Message, incomingCap)
+	inc := newIncoming()
 
 	opts := pahov3.NewClientOptions()
 
@@ -49,7 +51,7 @@ func dialV311(ctx context.Context, o Options) (Client, error) {
 			Raw:   m.Payload(),
 			At:    time.Now(),
 		}
-		pushIncoming(ch, msg)
+		inc.push(msg)
 	})
 
 	c := pahov3.NewClient(opts)
@@ -64,20 +66,27 @@ func dialV311(ctx context.Context, o Options) (Client, error) {
 	select {
 	case <-done:
 		if err := token.Error(); err != nil {
-			return nil, fmt.Errorf("%s", msgConnectFailed(o.Host, o.Port, err))
+			return nil, fmt.Errorf("%s: %w", msgConnectFailed(o.Host, o.Port), err)
 		}
 	case <-ctx.Done():
-		return nil, fmt.Errorf("%s", msgConnectFailed(o.Host, o.Port, ctx.Err()))
+		// ctx 取消但 paho 连接可能随后成功，必须断开以释放资源。
+		go func() {
+			<-done
+			if token.Error() == nil {
+				c.Disconnect(0)
+			}
+		}()
+		return nil, fmt.Errorf("%s: %w", msgConnectFailed(o.Host, o.Port), ctx.Err())
 	}
 
-	return &clientV311{client: c, ch: ch}, nil
+	return &clientV311{client: c, inc: inc, host: o.Host, port: o.Port}, nil
 }
 
 func (c *clientV311) Subscribe(ctx context.Context, topic string, qos byte) error {
 	token := c.client.Subscribe(topic, qos, nil)
 
 	if err := waitToken(ctx, token); err != nil {
-		return fmt.Errorf("%s", msgSubscribeFailed(topic, err))
+		return fmt.Errorf("%s: %w", msgSubscribeFailed(c.host, c.port, topic), err)
 	}
 
 	// 检查 SUBACK 返回的 QoS：0x80 表示订阅被拒
@@ -86,7 +95,7 @@ func (c *clientV311) Subscribe(ctx context.Context, topic string, qos byte) erro
 			if granted, exists := r[topic]; exists && granted == 0x80 {
 				return &SubscribeError{
 					Topic:  topic,
-					Reason: "broker 拒绝订阅",
+					Reason: msgSubscribeDenied(c.host, c.port, topic, "broker 拒绝订阅"),
 				}
 			}
 		}
@@ -95,15 +104,21 @@ func (c *clientV311) Subscribe(ctx context.Context, topic string, qos byte) erro
 }
 
 func (c *clientV311) Publish(ctx context.Context, m PublishMsg) error {
+	// MQTT 3.1.1 不支持 ResponseTopic 和 CorrelationData。
+	// 静默丢弃会导致跨协议用例产生"绿色的假象"，必须显式报错。
+	if m.ResponseTopic != "" || m.CorrelationData != nil {
+		return fmt.Errorf("%s", msgV311NoProperties(c.host, c.port, m.Topic))
+	}
+
 	token := c.client.Publish(m.Topic, m.QoS, m.Retain, m.Payload)
 	if err := waitToken(ctx, token); err != nil {
-		return fmt.Errorf("%s", msgPublishFailed(m.Topic, err))
+		return fmt.Errorf("%s: %w", msgPublishFailed(c.host, c.port, m.Topic), err)
 	}
 	return nil
 }
 
 func (c *clientV311) Incoming() <-chan *message.Message {
-	return c.ch
+	return c.inc.C()
 }
 
 func (c *clientV311) Close() error {

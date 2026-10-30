@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"sync"
 
 	"github.com/morn/buoy/core/message"
 )
@@ -18,23 +19,56 @@ import (
 func msgUnsupportedProtocol(p string) string {
 	return fmt.Sprintf("不支持的 MQTT 协议版本 %q，仅支持 \"5\" 和 \"3.1.1\"", p)
 }
-func msgDialFailed(host string, port int, err error) string {
-	return fmt.Sprintf("连接 %s:%d 失败: %v", host, port, err)
+func msgDialFailed(host string, port int) string {
+	return fmt.Sprintf("连接 %s:%d 失败", host, port)
 }
-func msgConnectFailed(host string, port int, err error) string {
-	return fmt.Sprintf("MQTT 握手 %s:%d 失败: %v", host, port, err)
+func msgConnectFailed(host string, port int) string {
+	return fmt.Sprintf("MQTT 握手 %s:%d 失败", host, port)
 }
-func msgSubscribeDenied(topic, reason string) string {
-	return fmt.Sprintf("订阅 %s 被拒绝: %s", topic, reason)
+func msgConnectReasonCode(host string, port int, code byte) string {
+	return fmt.Sprintf("MQTT 握手 %s:%d 失败: reason code %d", host, port, code)
 }
-func msgSubscribeFailed(topic string, err error) string {
-	return fmt.Sprintf("订阅 %s 失败: %v", topic, err)
+func msgSubscribeDenied(host string, port int, topic, reason string) string {
+	return fmt.Sprintf("%s:%d 订阅 %s 被拒绝: %s", host, port, topic, reason)
 }
-func msgPublishFailed(topic string, err error) string {
-	return fmt.Sprintf("发布到 %s 失败: %v", topic, err)
+func msgSubscribeFailed(host string, port int, topic string) string {
+	return fmt.Sprintf("%s:%d 订阅 %s 失败", host, port, topic)
+}
+func msgPublishFailed(host string, port int, topic string) string {
+	return fmt.Sprintf("%s:%d 发布到 %s 失败", host, port, topic)
 }
 func msgIncomingFull() string {
 	return "消息通道已满，丢弃了最旧的消息"
+}
+func msgV311NoProperties(host string, port int, topic string) string {
+	return fmt.Sprintf("%s:%d 发布到 %s 失败: 消息包含 ResponseTopic 或 CorrelationData，"+
+		"但 MQTT 3.1.1 不支持这些字段，该步骤需要 MQTT 5 目标", host, port, topic)
+}
+
+// msgSubackReason 把 MQTT 5 SUBACK reason code 翻译成人能读懂的中文。
+func msgSubackReason(code byte) string {
+	switch code {
+	case 0x80:
+		return "未指定错误"
+	case 0x83:
+		return "实现特定错误"
+	case 0x87:
+		return "无权限"
+	case 0x8F:
+		return "主题过滤器无效"
+	case 0x91:
+		return "报文标识符已被使用"
+	case 0x97:
+		return "配额超限"
+	case 0x9E:
+		return "不支持共享订阅"
+	case 0xA1:
+		return "不支持订阅标识符"
+	case 0xA2:
+		return "不支持通配符订阅"
+	default:
+		return fmt.Sprintf("reason code 0x%02X", code)
+	}
 }
 
 // Options 配置一个 MQTT 连接。
@@ -62,7 +96,12 @@ type PublishMsg struct {
 type Client interface {
 	Subscribe(ctx context.Context, topic string, qos byte) error
 	Publish(ctx context.Context, m PublishMsg) error
+
+	// Incoming 返回接收消息的只读通道。
+	// 该通道不会被 Close 关闭；调用方应通过 ctx 或自身逻辑终止读取，
+	// 不要用 for m := range c.Incoming()，否则会永久阻塞。
 	Incoming() <-chan *message.Message
+
 	Close() error
 }
 
@@ -74,7 +113,7 @@ type SubscribeError struct {
 }
 
 func (e *SubscribeError) Error() string {
-	return msgSubscribeDenied(e.Topic, e.Reason)
+	return fmt.Sprintf("订阅 %s 被拒绝: %s", e.Topic, e.Reason)
 }
 
 // Dial 建立 MQTT 连接并返回已连接的 Client。
@@ -100,21 +139,41 @@ func NewClientID(prefix string) string {
 
 const incomingCap = 256
 
-// pushIncoming 向消息通道推送消息。通道满时丢弃最旧的消息，绝不阻塞。
-func pushIncoming(ch chan *message.Message, msg *message.Message) {
+// incomingChan 是带互斥锁的消息通道，保证 drop-oldest 逻辑在并发下正确。
+// 当前每个 client 只有一个生产者 goroutine，但 mutex 使其在未来
+// 增加生产者时也不会出错。
+type incomingChan struct {
+	mu sync.Mutex
+	ch chan *message.Message
+}
+
+func newIncoming() *incomingChan {
+	return &incomingChan{ch: make(chan *message.Message, incomingCap)}
+}
+
+// push 向通道推送消息。通道满时丢弃最旧的消息，绝不阻塞。
+func (ic *incomingChan) push(msg *message.Message) {
+	ic.mu.Lock()
+	defer ic.mu.Unlock()
+
 	select {
-	case ch <- msg:
+	case ic.ch <- msg:
 		return
 	default:
 	}
 	// 通道满，丢弃最旧
 	select {
-	case <-ch:
+	case <-ic.ch:
 	default:
 	}
 	select {
-	case ch <- msg:
+	case ic.ch <- msg:
 	default:
 	}
 	log.Print(msgIncomingFull())
+}
+
+// C 返回只读通道。
+func (ic *incomingChan) C() <-chan *message.Message {
+	return ic.ch
 }

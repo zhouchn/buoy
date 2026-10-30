@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"testing"
+	"time"
 
 	mqtt "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/hooks/auth"
@@ -64,9 +65,20 @@ func startBroker(t *testing.T, allowAll bool, username, password string, denySub
 		t.Fatalf("testbroker: 添加监听器失败: %v", err)
 	}
 
-	go func() { _ = server.Serve() }()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve() }()
 
-	t.Cleanup(func() { _ = server.Close() })
+	t.Cleanup(func() {
+		_ = server.Close()
+		select {
+		case err := <-serveErr:
+			if err != nil {
+				t.Errorf("testbroker: broker 异常退出: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("testbroker: broker 关闭超时")
+		}
+	})
 
 	return "127.0.0.1", port
 }

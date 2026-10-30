@@ -16,7 +16,9 @@ import (
 type clientV5 struct {
 	client *paho.Client
 	conn   net.Conn
-	ch     chan *message.Message
+	inc    *incomingChan
+	host   string
+	port   int
 	once   sync.Once
 }
 
@@ -26,16 +28,16 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 	var conn net.Conn
 	var err error
 	if o.TLS {
-		conn, err = tls.Dial("tcp", addr, &tls.Config{MinVersion: tls.VersionTLS12})
+		conn, err = (&tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12}}).DialContext(ctx, "tcp", addr)
 	} else {
 		var d net.Dialer
 		conn, err = d.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s", msgDialFailed(o.Host, o.Port, err))
+		return nil, fmt.Errorf("%s: %w", msgDialFailed(o.Host, o.Port), err)
 	}
 
-	ch := make(chan *message.Message, incomingCap)
+	inc := newIncoming()
 
 	cfg := paho.ClientConfig{
 		Conn:     conn,
@@ -57,7 +59,7 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 						msg.Properties = props
 					}
 				}
-				pushIncoming(ch, msg)
+				inc.push(msg)
 				return true, nil
 			},
 		},
@@ -82,15 +84,14 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 	ca, err := c.Connect(ctx, cp)
 	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("%s", msgConnectFailed(o.Host, o.Port, err))
+		return nil, fmt.Errorf("%s: %w", msgConnectFailed(o.Host, o.Port), err)
 	}
 	if ca.ReasonCode != 0 {
 		conn.Close()
-		return nil, fmt.Errorf("%s", msgConnectFailed(o.Host, o.Port,
-			fmt.Errorf("reason code %d", ca.ReasonCode)))
+		return nil, fmt.Errorf("%s", msgConnectReasonCode(o.Host, o.Port, ca.ReasonCode))
 	}
 
-	return &clientV5{client: c, conn: conn, ch: ch}, nil
+	return &clientV5{client: c, conn: conn, inc: inc, host: o.Host, port: o.Port}, nil
 }
 
 func (c *clientV5) Subscribe(ctx context.Context, topic string, qos byte) error {
@@ -99,16 +100,17 @@ func (c *clientV5) Subscribe(ctx context.Context, topic string, qos byte) error 
 			{Topic: topic, QoS: qos},
 		},
 	})
-	if err != nil {
-		// paho v5 在 SUBACK reason >= 0x80 时同时返回 Suback 和 error。
-		// 检查 Suback 以判断是否为订阅被拒。
-		if sa != nil && len(sa.Reasons) > 0 && sa.Reasons[0] >= 0x80 {
-			return &SubscribeError{
-				Topic:  topic,
-				Reason: fmt.Sprintf("reason code 0x%02X", sa.Reasons[0]),
-			}
+
+	// 先无条件检查 Suback reason codes，不依赖 err 是否为 nil。
+	// 这样即使未来 paho 库改成「拒绝时 err=nil」也不会漏掉拒绝。
+	if sa != nil && len(sa.Reasons) > 0 && sa.Reasons[0] >= 0x80 {
+		return &SubscribeError{
+			Topic:  topic,
+			Reason: msgSubscribeDenied(c.host, c.port, topic, msgSubackReason(sa.Reasons[0])),
 		}
-		return fmt.Errorf("%s", msgSubscribeFailed(topic, err))
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", msgSubscribeFailed(c.host, c.port, topic), err)
 	}
 	return nil
 }
@@ -128,24 +130,21 @@ func (c *clientV5) Publish(ctx context.Context, m PublishMsg) error {
 	}
 	_, err := c.client.Publish(ctx, pub)
 	if err != nil {
-		return fmt.Errorf("%s", msgPublishFailed(m.Topic, err))
+		return fmt.Errorf("%s: %w", msgPublishFailed(c.host, c.port, m.Topic), err)
 	}
 	return nil
 }
 
 func (c *clientV5) Incoming() <-chan *message.Message {
-	return c.ch
+	return c.inc.C()
 }
 
 func (c *clientV5) Close() error {
-	var closeErr error
 	c.once.Do(func() {
 		if c.client != nil {
+			// Disconnect 内部已关闭 conn，不再重复 Close。
 			_ = c.client.Disconnect(&paho.Disconnect{ReasonCode: 0})
 		}
-		if c.conn != nil {
-			closeErr = c.conn.Close()
-		}
 	})
-	return closeErr
+	return nil
 }
