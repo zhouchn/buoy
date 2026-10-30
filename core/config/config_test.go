@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -101,23 +102,11 @@ func TestRejectsInvalidProtocol(t *testing.T) {
 		t.Fatal("expected error for invalid protocol, got nil")
 	}
 	errMsg := err.Error()
-	if !containsSubstring(errMsg, "protocol") {
+	if !strings.Contains(errMsg, "protocol") {
 		t.Errorf("error should mention 'protocol', got: %s", errMsg)
 	}
-	if !containsSubstring(errMsg, "tgt-bad") {
+	if !strings.Contains(errMsg, "tgt-bad") {
 		t.Errorf("error should mention target ID 'tgt-bad', got: %s", errMsg)
 	}
 }
 
-func containsSubstring(s, substr string) bool {
-	return len(s) >= len(substr) && searchSubstring(s, substr)
-}
-
-func searchSubstring(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
-}
