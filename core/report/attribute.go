@@ -25,13 +25,26 @@ type Divergence struct {
 // ---------------------------------------------------------------------------
 
 func msgStepDivergence(failedList, detail, passedList string) string {
-	return fmt.Sprintf("%s 失败（%s），同一时刻 %s 正常 → 仅失败目标环境不一致",
-		failedList, detail, passedList)
+	return fmt.Sprintf("%s 失败（%s），同一时刻 %s 正常 → 仅 %s 不一致",
+		failedList, detail, passedList, failedList)
 }
 
 func msgConnDivergence(failedList, passedList string) string {
-	return fmt.Sprintf("%s 连接失败，同一时刻 %s 连接正常 → 仅失败目标环境不一致",
-		failedList, passedList)
+	return fmt.Sprintf("%s 连接失败，同一时刻 %s 连接正常 → 仅 %s 不一致",
+		failedList, passedList, failedList)
+}
+
+func msgStatusFallback(s engine.Status) string {
+	switch s {
+	case engine.Fail:
+		return "断言失败"
+	case engine.Timeout:
+		return "等待超时"
+	case engine.Error:
+		return "执行出错"
+	default:
+		return "状态异常"
+	}
 }
 
 // groupKey identifies a unique attribution point.
@@ -166,7 +179,7 @@ func firstFailedMessage(step engine.StepRun) string {
 	if step.Error != "" {
 		return step.Error
 	}
-	return string(step.Status)
+	return msgStatusFallback(step.Status)
 }
 
 // joinTargets formats target IDs for human-readable output.
