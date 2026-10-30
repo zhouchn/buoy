@@ -1,0 +1,28 @@
+defaultTimeoutMs: 5000
+clientIdPrefix: "buoy-test"
+
+targets:
+  - id: tgt-a
+    labels:
+      region: r1
+      env: e1
+    broker:
+      host: broker-a.example.com
+      port: 1883
+      tls: false
+      protocol: "3.1.1"
+      credentialRef: cred-a
+    protected: false
+
+  - id: tgt-b
+    labels:
+      region: r2
+      env: e2
+    broker:
+      host: broker-b.example.com
+      port: 8883
+      tls: true
+      protocol: "5"
+      credentialRef: cred-b
+    protected: true
+    timeoutMs: 9000

@@ -1,0 +1,15 @@
+defaultTimeoutMs: 5000
+clientIdPrefix: "buoy-test"
+
+targets:
+  - id: tgt-bad
+    labels:
+      region: r1
+      env: e1
+    broker:
+      host: broker.example.com
+      port: 1883
+      tls: false
+      protocol: "4"
+      credentialRef: cred-x
+    protected: false
