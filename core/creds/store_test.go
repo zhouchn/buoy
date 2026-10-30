@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,10 +18,10 @@ func TestEnvStoreResolves(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if cred.Username != "alice" {
-		t.Errorf("Username = %q, want %q", cred.Username, "alice")
+		t.Errorf("Username mismatch: got %q, want %q", cred.Username, "alice")
 	}
 	if cred.Password != "s3cret" {
-		t.Errorf("Password = %q, want %q", cred.Password, "s3cret")
+		t.Error("Password mismatch")
 	}
 }
 
@@ -30,6 +31,34 @@ func TestEnvStoreNotFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for missing env vars")
 	}
+}
+
+func TestEnvStorePartialVars(t *testing.T) {
+	t.Run("only username set", func(t *testing.T) {
+		t.Setenv("PARTIAL_TEST_FOO_USERNAME", "alice")
+		s := NewEnvStore("PARTIAL_TEST")
+		_, err := s.Resolve("foo")
+		if err == nil {
+			t.Fatal("expected error when only USERNAME is set")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "PARTIAL_TEST_FOO_PASSWORD") {
+			t.Errorf("error should name missing var, got: %v", err)
+		}
+	})
+
+	t.Run("only password set", func(t *testing.T) {
+		t.Setenv("PARTIAL_TEST_BAR_PASSWORD", "secret")
+		s := NewEnvStore("PARTIAL_TEST")
+		_, err := s.Resolve("bar")
+		if err == nil {
+			t.Fatal("expected error when only PASSWORD is set")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "PARTIAL_TEST_BAR_USERNAME") {
+			t.Errorf("error should name missing var, got: %v", err)
+		}
+	})
 }
 
 func TestFileStoreResolves(t *testing.T) {
@@ -53,10 +82,10 @@ staging:
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if cred.Username != "bob" {
-		t.Errorf("Username = %q, want %q", cred.Username, "bob")
+		t.Errorf("Username mismatch: got %q, want %q", cred.Username, "bob")
 	}
 	if cred.Password != "hunter2" {
-		t.Errorf("Password = %q, want %q", cred.Password, "hunter2")
+		t.Error("Password mismatch")
 	}
 }
 
@@ -108,10 +137,10 @@ prod:
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if cred.Username != "carol" {
-		t.Errorf("Username = %q, want %q", cred.Username, "carol")
+		t.Errorf("Username mismatch: got %q, want %q", cred.Username, "carol")
 	}
 	if cred.Password != "p4ssw0rd" {
-		t.Errorf("Password = %q, want %q", cred.Password, "p4ssw0rd")
+		t.Error("Password mismatch")
 	}
 }
 
@@ -132,7 +161,7 @@ func TestNotFoundNamesAlias(t *testing.T) {
 	}
 
 	msg := err.Error()
-	if !contains(msg, "missing-alias") {
+	if !strings.Contains(msg, "missing-alias") {
 		t.Errorf("error message %q does not contain alias", msg)
 	}
 
@@ -158,27 +187,14 @@ func TestNotFoundNamesAlias(t *testing.T) {
 	}
 
 	msg = err.Error()
-	if !contains(msg, "missing-alias") {
+	if !strings.Contains(msg, "missing-alias") {
 		t.Errorf("error message %q does not contain alias", msg)
 	}
 	// Must mention the backend names that were tried
-	if !contains(msg, "env") {
+	if !strings.Contains(msg, "env") {
 		t.Errorf("error message %q does not mention env backend", msg)
 	}
-	if !contains(msg, "file") {
+	if !strings.Contains(msg, "file") {
 		t.Errorf("error message %q does not mention file backend", msg)
 	}
-}
-
-func contains(s, sub string) bool {
-	return len(s) >= len(sub) && searchString(s, sub)
-}
-
-func searchString(s, sub string) bool {
-	for i := 0; i <= len(s)-len(sub); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }

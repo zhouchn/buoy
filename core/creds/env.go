@@ -30,10 +30,17 @@ func (s *envStore) Resolve(alias string) (Credential, error) {
 	uEnv := fmt.Sprintf("%s_%s_USERNAME", s.prefix, key)
 	pEnv := fmt.Sprintf("%s_%s_PASSWORD", s.prefix, key)
 
-	u := os.Getenv(uEnv)
-	p := os.Getenv(pEnv)
-	if u == "" && p == "" {
+	u, uSet := os.LookupEnv(uEnv)
+	p, pSet := os.LookupEnv(pEnv)
+
+	if !uSet && !pSet {
 		return Credential{}, fmt.Errorf("env: alias %q not found", alias)
+	}
+	if !uSet {
+		return Credential{}, fmt.Errorf("env: 别名 %q 的 %s 未设置", alias, uEnv)
+	}
+	if !pSet {
+		return Credential{}, fmt.Errorf("env: 别名 %q 的 %s 未设置", alias, pEnv)
 	}
 
 	return Credential{Username: u, Password: p}, nil
