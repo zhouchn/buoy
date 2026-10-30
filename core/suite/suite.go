@@ -2,6 +2,7 @@
 package suite
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/morn/buoy/core/assert"
@@ -13,6 +14,10 @@ import (
 
 func msgNoSteps(caseID string) string {
 	return fmt.Sprintf("用例 %s: 至少需要一个步骤", caseID)
+}
+
+func msgMissingWaitMode(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q: wait.mode 为必填，请填写 subscribe 或 correlation", caseID, stepName)
 }
 
 func msgUnknownWaitMode(caseID, stepName, mode string) string {
@@ -94,20 +99,23 @@ type Suite struct {
 // Validate checks that a case is well-formed.
 func (c Case) Validate() error {
 	if len(c.Steps) == 0 {
-		return fmt.Errorf("%s", msgNoSteps(c.ID))
+		return errors.New(msgNoSteps(c.ID))
 	}
 
 	for _, step := range c.Steps {
-		// Validate wait mode
+		// Validate wait mode (required)
 		mode := step.Wait.Mode
-		if mode != "" && mode != "subscribe" && mode != "correlation" {
-			return fmt.Errorf("%s", msgUnknownWaitMode(c.ID, step.Name, mode))
+		if mode == "" {
+			return errors.New(msgMissingWaitMode(c.ID, step.Name))
+		}
+		if mode != "subscribe" && mode != "correlation" {
+			return errors.New(msgUnknownWaitMode(c.ID, step.Name, mode))
 		}
 
 		// Reject hand-written no_message assertions
 		for _, a := range step.Assertions {
 			if a.Kind == assert.NoMessage {
-				return fmt.Errorf("%s", msgHandwrittenNoMessage(c.ID, step.Name))
+				return errors.New(msgHandwrittenNoMessage(c.ID, step.Name))
 			}
 		}
 	}
@@ -129,7 +137,7 @@ func (c Case) ResolveInputs(given map[string]string) (map[string]string, error) 
 			continue
 		}
 		if inp.Required {
-			return nil, fmt.Errorf("%s", msgMissingInput(inp.Label))
+			return nil, errors.New(msgMissingInput(inp.Label))
 		}
 	}
 

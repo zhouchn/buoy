@@ -1,7 +1,7 @@
 package suite
 
 import (
-	"fmt"
+	"errors"
 	"os"
 
 	goyaml "github.com/goccy/go-yaml"
@@ -11,17 +11,17 @@ import (
 func Load(path string) (*Suite, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("%s", msgLoadRead(path, err))
+		return nil, errors.New(msgLoadRead(path, err))
 	}
 
 	var s Suite
 	if err := goyaml.Unmarshal(data, &s); err != nil {
-		return nil, fmt.Errorf("%s", msgLoadParse(path, err))
+		return nil, errors.New(msgLoadParse(path, err))
 	}
 
 	for _, c := range s.Cases {
 		if err := c.Validate(); err != nil {
-			return nil, fmt.Errorf("%s", msgLoadValidate(path, c.ID, err))
+			return nil, errors.New(msgLoadValidate(path, c.ID, err))
 		}
 	}
 

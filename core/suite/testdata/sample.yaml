@@ -18,12 +18,12 @@ cases:
     steps:
       - name: 发送上报指令
         publish:
-          topic: "cmd/{{.input.sn}}/report"
-          payload: '{"action":"report","version":"{{.input.firmware}}"}'
+          topic: "cmd/{{inputs.sn}}/report"
+          payload: '{"action":"report","version":"{{inputs.firmware}}"}'
           qos: 1
         wait:
           mode: subscribe
-          topic: "data/{{.input.sn}}/status"
+          topic: "data/{{inputs.sn}}/status"
           timeoutMs: 3000
         assertions:
           - path: body.action
@@ -33,12 +33,12 @@ cases:
             kind: exists
       - name: 验证状态字段
         publish:
-          topic: "cmd/{{.input.sn}}/query"
+          topic: "cmd/{{inputs.sn}}/query"
           payload: '{"action":"query"}'
           qos: 0
         wait:
           mode: correlation
-          topic: "reply/{{.input.sn}}/query"
+          topic: "reply/{{inputs.sn}}/query"
           timeoutMs: 5000
         assertions:
           - path: body.status
@@ -46,11 +46,11 @@ cases:
             expected: online
       - name: 确认无异常消息
         publish:
-          topic: "cmd/{{.input.sn}}/noop"
+          topic: "cmd/{{inputs.sn}}/noop"
           payload: '{}'
           qos: 0
         wait:
           mode: subscribe
-          topic: "error/{{.input.sn}}/#"
+          topic: "error/{{inputs.sn}}/#"
           timeoutMs: 2000
           expectNone: true

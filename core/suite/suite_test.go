@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/morn/buoy/core/assert"
+	"github.com/morn/buoy/core/vars"
 )
 
 func testdataPath(name string) string {
@@ -198,6 +199,33 @@ func TestResolveInputsRequiresRequired(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsMissingWaitMode(t *testing.T) {
+	c := Case{
+		ID:   "no-mode",
+		Name: "test",
+		Steps: []Step{
+			{
+				Name: "step1",
+				Wait: Wait{Topic: "t"},
+			},
+		},
+	}
+	err := c.Validate()
+	if err == nil {
+		t.Fatal("expected error for missing wait mode")
+	}
+	errMsg := err.Error()
+	if !strings.Contains(errMsg, "no-mode") {
+		t.Errorf("error should contain case ID 'no-mode', got: %v", err)
+	}
+	if !strings.Contains(errMsg, "step1") {
+		t.Errorf("error should contain step name 'step1', got: %v", err)
+	}
+	if !strings.Contains(errMsg, "subscribe") || !strings.Contains(errMsg, "correlation") {
+		t.Errorf("error should mention valid modes, got: %v", err)
+	}
+}
+
 func TestCaseLookup(t *testing.T) {
 	s, err := Load(testdataPath("sample.yaml"))
 	if err != nil {
@@ -215,5 +243,55 @@ func TestCaseLookup(t *testing.T) {
 	_, ok = s.Case("nonexistent")
 	if ok {
 		t.Error("Case('nonexistent') should not be found")
+	}
+}
+
+func TestSampleTemplatesRender(t *testing.T) {
+	s, err := Load(testdataPath("sample.yaml"))
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	for _, c := range s.Cases {
+		// Build scope from case inputs (use defaults or test values)
+		resolved, err := c.ResolveInputs(map[string]string{"sn": "TEST-SN-001"})
+		if err != nil {
+			t.Fatalf("case %s: ResolveInputs failed: %v", c.ID, err)
+		}
+		scope := vars.Scope{Inputs: resolved}
+
+		for _, step := range c.Steps {
+			templates := []struct {
+				field string
+				tmpl  string
+			}{
+				{"publish.topic", step.Publish.Topic},
+				{"publish.payload", step.Publish.Payload},
+				{"wait.topic", step.Wait.Topic},
+			}
+			for _, a := range step.Assertions {
+				if a.Expected != "" {
+					templates = append(templates, struct {
+						field string
+						tmpl  string
+					}{"assertion.expected", a.Expected})
+				}
+			}
+
+			for _, tt := range templates {
+				if tt.tmpl == "" {
+					continue
+				}
+				result, err := vars.Render(tt.tmpl, scope)
+				if err != nil {
+					t.Errorf("case %s step %q %s: vars.Render(%q) failed: %v",
+						c.ID, step.Name, tt.field, tt.tmpl, err)
+				}
+				if strings.Contains(result, "{{") {
+					t.Errorf("case %s step %q %s: unresolved template in %q",
+						c.ID, step.Name, tt.field, result)
+				}
+			}
+		}
 	}
 }
