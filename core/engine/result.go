@@ -1,0 +1,60 @@
+// Package engine executes a single test case against one target and produces
+// structured, two-layer results: connection layer + business layer.
+package engine
+
+import (
+	"time"
+
+	"github.com/morn/buoy/core/assert"
+	"github.com/morn/buoy/core/message"
+)
+
+// Status is the outcome status for a connection, step, or case.
+type Status string
+
+const (
+	Pass    Status = "pass"
+	Fail    Status = "fail"
+	Timeout Status = "timeout"
+	Error   Status = "error"
+	Blocked Status = "blocked"
+	Skipped Status = "skipped"
+)
+
+// ConnResult captures the connection-layer outcome: can we reach the broker,
+// complete TLS/auth, and subscribe to the required topics?
+type ConnResult struct {
+	TargetID   string
+	Connected  bool
+	Subscribed bool
+	Elapsed    time.Duration
+	Status     Status
+	Error      string
+}
+
+// StepRun captures one publish-wait-assert cycle in the business layer.
+type StepRun struct {
+	Name               string
+	Sent               *message.Message
+	Received           *message.Message
+	Assertions         []assert.Result
+	Elapsed            time.Duration
+	Status             Status
+	Error              string
+	SkippedUndecodable int // 等待期间跳过的无法解码的消息数量
+}
+
+// CaseRun is the complete result of running one case against one target.
+// Status derivation:
+//   - Connection.Status == Error → CaseRun.Status = Error, Steps is empty
+//   - Any step Timeout           → CaseRun.Status = Timeout
+//   - Any step Fail              → CaseRun.Status = Fail
+//   - Otherwise                  → CaseRun.Status = Pass
+type CaseRun struct {
+	TargetID   string
+	CaseID     string
+	Connection ConnResult
+	Steps      []StepRun
+	Status     Status
+	Elapsed    time.Duration
+}
