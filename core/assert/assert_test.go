@@ -282,4 +282,84 @@ func TestFailureMessageIsHumanReadable(t *testing.T) {
 	if strings.Contains(lower, "assertion failed") {
 		t.Errorf("message should not contain 'assertion failed': %s", r.Message)
 	}
+	// Must be Chinese (contains 期望 and 实际)
+	if !strings.Contains(r.Message, "期望") {
+		t.Errorf("message should be in Chinese (contain '期望'): %s", r.Message)
+	}
+	if !strings.Contains(r.Message, "实际") {
+		t.Errorf("message should be in Chinese (contain '实际'): %s", r.Message)
+	}
+}
+
+// --- String length counts runes, not bytes ---
+
+func TestLengthCountsRunesNotBytes(t *testing.T) {
+	m := msg(map[string]any{"name": "你好"}) // 2 runes, 6 bytes
+
+	r, err := Evaluate(Assertion{Path: "body.name", Kind: Length, Expected: "2"}, m, scope())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !r.Passed {
+		t.Fatalf("'你好' should have rune length 2, not byte length: %s", r.Message)
+	}
+
+	// Explicitly check that byte length (6) does NOT pass
+	r, err = Evaluate(Assertion{Path: "body.name", Kind: Length, Expected: "6"}, m, scope())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r.Passed {
+		t.Fatal("'你好' rune length is 2, not byte length 6")
+	}
+}
+
+// --- InRange with only Min or only Max ---
+
+func TestInRangeMinOnly(t *testing.T) {
+	m := msg(map[string]any{"ttl": float64(300)})
+	min := 100.0
+
+	// 300 >= 100 → pass
+	r, err := Evaluate(Assertion{Path: "body.ttl", Kind: InRange, Min: &min}, m, scope())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !r.Passed {
+		t.Fatalf("300 should be >= 100 (min only): %s", r.Message)
+	}
+
+	// 300 >= 500 → fail
+	high := 500.0
+	r, err = Evaluate(Assertion{Path: "body.ttl", Kind: InRange, Min: &high}, m, scope())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r.Passed {
+		t.Fatal("300 should not be >= 500 (min only)")
+	}
+}
+
+func TestInRangeMaxOnly(t *testing.T) {
+	m := msg(map[string]any{"ttl": float64(300)})
+	max := 500.0
+
+	// 300 <= 500 → pass
+	r, err := Evaluate(Assertion{Path: "body.ttl", Kind: InRange, Max: &max}, m, scope())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !r.Passed {
+		t.Fatalf("300 should be <= 500 (max only): %s", r.Message)
+	}
+
+	// 300 <= 200 → fail
+	low := 200.0
+	r, err = Evaluate(Assertion{Path: "body.ttl", Kind: InRange, Max: &low}, m, scope())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r.Passed {
+		t.Fatal("300 should not be <= 200 (max only)")
+	}
 }

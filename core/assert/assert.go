@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/morn/buoy/core/message"
 	"github.com/morn/buoy/core/vars"
@@ -40,6 +41,28 @@ type Result struct {
 	Message          string // human-readable, non-technical conclusion
 }
 
+// ---------------------------------------------------------------------------
+// User-facing message templates (centralized for future i18n)
+// ---------------------------------------------------------------------------
+
+func msgNoMessagePass() string                    { return "未收到消息，符合预期" }
+func msgNoMessageFail(topic string) string         { return fmt.Sprintf("预期无消息，但收到了 topic %s 的消息", topic) }
+func msgNoMessage(path string) string              { return fmt.Sprintf("未收到消息，无法检查 %s", path) }
+func msgNotFound(field string) string              { return fmt.Sprintf("%s 在消息中不存在", field) }
+func msgEqualsPass(field, val string) string        { return fmt.Sprintf("%s 等于 %s", field, val) }
+func msgEqualsFail(field, exp, act string) string   { return fmt.Sprintf("%s 期望 %s，实际 %s", field, exp, act) }
+func msgExistsPass(field string) string             { return fmt.Sprintf("%s 存在", field) }
+func msgTypePass(field, typ string) string          { return fmt.Sprintf("%s 类型为 %s", field, typ) }
+func msgTypeFail(field, exp, act string) string     { return fmt.Sprintf("%s 期望类型 %s，实际类型 %s", field, exp, act) }
+func msgNotNumber(field string) string              { return fmt.Sprintf("%s 不是数字，无法检查范围", field) }
+func msgRangePass(field, val, rng string) string    { return fmt.Sprintf("%s 值 %s 在范围 %s 内", field, val, rng) }
+func msgRangeFail(field, val, rng string) string    { return fmt.Sprintf("%s 值 %s 不在范围 %s 内", field, val, rng) }
+func msgMatchPass(field, pat string) string         { return fmt.Sprintf("%s 匹配模式 %s", field, pat) }
+func msgMatchFail(field, val, pat string) string    { return fmt.Sprintf("%s 值 %q 不匹配模式 %s", field, val, pat) }
+func msgLenPass(field string, n int) string         { return fmt.Sprintf("%s 长度为 %d", field, n) }
+func msgLenFail(field string, exp, act int) string  { return fmt.Sprintf("%s 期望长度 %d，实际长度 %d", field, exp, act) }
+func msgNoLength(field string, typ any) string      { return fmt.Sprintf("%s 是 %T，没有长度", field, typ) }
+
 // Evaluate runs one assertion against a message in the given scope.
 func Evaluate(a Assertion, m *message.Message, s vars.Scope) (Result, error) {
 	if a.Kind == NoMessage {
@@ -48,16 +71,16 @@ func Evaluate(a Assertion, m *message.Message, s vars.Scope) (Result, error) {
 
 	// All other kinds require a non-nil message.
 	if m == nil {
-		return Result{}, fmt.Errorf("no message received, cannot evaluate %s assertion on %s", a.Kind, a.Path)
+		return Result{}, fmt.Errorf("%s", msgNoMessage(a.Path))
 	}
 
-	// Resolve the actual value via vars.Lookup using the message.
+	// Resolve the actual value via lookup against the message.
 	actual, lookupErr := lookupInMessage(a.Path, m)
 
 	// Render the expected template.
 	expected, err := vars.Render(a.Expected, s)
 	if err != nil {
-		return Result{}, fmt.Errorf("rendering expected value template: %w", err)
+		return Result{}, fmt.Errorf("渲染期望值模板失败: %w", err)
 	}
 
 	switch a.Kind {
@@ -74,7 +97,7 @@ func Evaluate(a Assertion, m *message.Message, s vars.Scope) (Result, error) {
 	case Length:
 		return evalLength(a, expected, actual, lookupErr)
 	default:
-		return Result{}, fmt.Errorf("unknown assertion kind %q", a.Kind)
+		return Result{}, fmt.Errorf("未知的断言类型 %q", a.Kind)
 	}
 }
 
@@ -159,25 +182,26 @@ func evalNoMessage(a Assertion, m *message.Message) (Result, error) {
 		return Result{
 			Assertion: a,
 			Passed:    true,
-			Message:   "no message received, as expected",
+			Message:   msgNoMessagePass(),
 		}, nil
 	}
 	return Result{
 		Assertion: a,
 		Passed:    false,
 		Actual:    m.Topic,
-		Message:   fmt.Sprintf("expected no message, but received one on topic %s", m.Topic),
+		Message:   msgNoMessageFail(m.Topic),
 	}, nil
 }
 
 func evalEquals(a Assertion, expected string, actual any, lookupErr error) (Result, error) {
+	field := fieldName(a.Path)
 	if lookupErr != nil {
 		return Result{
 			Assertion: a,
 			Passed:    false,
 			Expected:  expected,
 			Actual:    "(not found)",
-			Message:   fmt.Sprintf("%s not found in message", fieldName(a.Path)),
+			Message:   msgNotFound(field),
 		}, nil
 	}
 
@@ -203,38 +227,40 @@ func evalEquals(a Assertion, expected string, actual any, lookupErr error) (Resu
 		Actual:    actualStr,
 	}
 	if passed {
-		r.Message = fmt.Sprintf("%s equals %s", fieldName(a.Path), expected)
+		r.Message = msgEqualsPass(field, expected)
 	} else {
-		r.Message = fmt.Sprintf("%s expected %s, actual %s", fieldName(a.Path), expected, actualStr)
+		r.Message = msgEqualsFail(field, expected, actualStr)
 	}
 	return r, nil
 }
 
 func evalExists(a Assertion, actual any, lookupErr error) (Result, error) {
+	field := fieldName(a.Path)
 	if lookupErr != nil {
 		return Result{
 			Assertion: a,
 			Passed:    false,
 			Actual:    "(not found)",
-			Message:   fmt.Sprintf("%s not found in message", fieldName(a.Path)),
+			Message:   msgNotFound(field),
 		}, nil
 	}
 	return Result{
 		Assertion: a,
 		Passed:    true,
 		Actual:    formatValue(actual),
-		Message:   fmt.Sprintf("%s exists", fieldName(a.Path)),
+		Message:   msgExistsPass(field),
 	}, nil
 }
 
 func evalIsType(a Assertion, expected string, actual any, lookupErr error) (Result, error) {
+	field := fieldName(a.Path)
 	if lookupErr != nil {
 		return Result{
 			Assertion: a,
 			Passed:    false,
 			Expected:  expected,
 			Actual:    "(not found)",
-			Message:   fmt.Sprintf("%s not found in message", fieldName(a.Path)),
+			Message:   msgNotFound(field),
 		}, nil
 	}
 
@@ -248,9 +274,9 @@ func evalIsType(a Assertion, expected string, actual any, lookupErr error) (Resu
 		Actual:    actualType,
 	}
 	if passed {
-		r.Message = fmt.Sprintf("%s is %s", fieldName(a.Path), expected)
+		r.Message = msgTypePass(field, expected)
 	} else {
-		r.Message = fmt.Sprintf("%s expected type %s, actual type %s", fieldName(a.Path), expected, actualType)
+		r.Message = msgTypeFail(field, expected, actualType)
 	}
 	return r, nil
 }
@@ -275,11 +301,12 @@ func goTypeToName(v any) string {
 }
 
 func evalInRange(a Assertion, actual any, lookupErr error) (Result, error) {
+	field := fieldName(a.Path)
 	if lookupErr != nil {
 		return Result{
 			Assertion: a,
 			Passed:    false,
-			Message:   fmt.Sprintf("%s not found in message", fieldName(a.Path)),
+			Message:   msgNotFound(field),
 		}, nil
 	}
 
@@ -289,7 +316,7 @@ func evalInRange(a Assertion, actual any, lookupErr error) (Result, error) {
 			Assertion: a,
 			Passed:    false,
 			Actual:    formatValue(actual),
-			Message:   fmt.Sprintf("%s is not a number, cannot check range", fieldName(a.Path)),
+			Message:   msgNotNumber(field),
 		}, nil
 	}
 
@@ -311,9 +338,9 @@ func evalInRange(a Assertion, actual any, lookupErr error) (Result, error) {
 		Actual:    actualStr,
 	}
 	if passed {
-		r.Message = fmt.Sprintf("%s value %s is within %s", fieldName(a.Path), actualStr, rangeStr)
+		r.Message = msgRangePass(field, actualStr, rangeStr)
 	} else {
-		r.Message = fmt.Sprintf("%s value %s is outside %s", fieldName(a.Path), actualStr, rangeStr)
+		r.Message = msgRangeFail(field, actualStr, rangeStr)
 	}
 	return r, nil
 }
@@ -331,20 +358,21 @@ func formatRange(min, max *float64) string {
 }
 
 func evalMatches(a Assertion, expected string, actual any, lookupErr error) (Result, error) {
+	field := fieldName(a.Path)
 	if lookupErr != nil {
 		return Result{
 			Assertion: a,
 			Passed:    false,
 			Expected:  expected,
 			Actual:    "(not found)",
-			Message:   fmt.Sprintf("%s not found in message", fieldName(a.Path)),
+			Message:   msgNotFound(field),
 		}, nil
 	}
 
 	actualStr := formatValue(actual)
 	re, err := regexp.Compile(expected)
 	if err != nil {
-		return Result{}, fmt.Errorf("invalid regex %q: %w", expected, err)
+		return Result{}, fmt.Errorf("正则表达式 %q 无效: %w", expected, err)
 	}
 
 	passed := re.MatchString(actualStr)
@@ -355,27 +383,28 @@ func evalMatches(a Assertion, expected string, actual any, lookupErr error) (Res
 		Actual:    actualStr,
 	}
 	if passed {
-		r.Message = fmt.Sprintf("%s matches pattern %s", fieldName(a.Path), expected)
+		r.Message = msgMatchPass(field, expected)
 	} else {
-		r.Message = fmt.Sprintf("%s value %q does not match pattern %s", fieldName(a.Path), actualStr, expected)
+		r.Message = msgMatchFail(field, actualStr, expected)
 	}
 	return r, nil
 }
 
 func evalLength(a Assertion, expected string, actual any, lookupErr error) (Result, error) {
+	field := fieldName(a.Path)
 	if lookupErr != nil {
 		return Result{
 			Assertion: a,
 			Passed:    false,
 			Expected:  expected,
 			Actual:    "(not found)",
-			Message:   fmt.Sprintf("%s not found in message", fieldName(a.Path)),
+			Message:   msgNotFound(field),
 		}, nil
 	}
 
 	expectedLen, err := strconv.Atoi(expected)
 	if err != nil {
-		return Result{}, fmt.Errorf("expected length %q is not a number", expected)
+		return Result{}, fmt.Errorf("期望长度 %q 不是数字", expected)
 	}
 
 	var actualLen int
@@ -383,7 +412,7 @@ func evalLength(a Assertion, expected string, actual any, lookupErr error) (Resu
 	case []any:
 		actualLen = len(c)
 	case string:
-		actualLen = len(c)
+		actualLen = utf8.RuneCountInString(c)
 	case map[string]any:
 		actualLen = len(c)
 	default:
@@ -392,7 +421,7 @@ func evalLength(a Assertion, expected string, actual any, lookupErr error) (Resu
 			Passed:    false,
 			Expected:  expected,
 			Actual:    fmt.Sprintf("%T", actual),
-			Message:   fmt.Sprintf("%s is %T, has no length", fieldName(a.Path), actual),
+			Message:   msgNoLength(field, actual),
 		}, nil
 	}
 
@@ -406,9 +435,9 @@ func evalLength(a Assertion, expected string, actual any, lookupErr error) (Resu
 		Actual:    actualStr,
 	}
 	if passed {
-		r.Message = fmt.Sprintf("%s length is %d", fieldName(a.Path), actualLen)
+		r.Message = msgLenPass(field, actualLen)
 	} else {
-		r.Message = fmt.Sprintf("%s expected length %d, actual length %d", fieldName(a.Path), expectedLen, actualLen)
+		r.Message = msgLenFail(field, expectedLen, actualLen)
 	}
 	return r, nil
 }
