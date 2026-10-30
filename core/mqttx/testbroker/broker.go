@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,6 +82,84 @@ func startBroker(t *testing.T, allowAll bool, username, password string, denySub
 	})
 
 	return "127.0.0.1", port
+}
+
+// PublishCounter 统计 broker 收到的 PUBLISH 消息数量。
+// 通过 StartWithCounter 返回，调用 Count() 获取当前计数。
+type PublishCounter struct {
+	n atomic.Int64
+}
+
+// Count 返回 broker 收到的 PUBLISH 消息总数。
+func (c *PublishCounter) Count() int64 {
+	return c.n.Load()
+}
+
+// publishCountHook 在每次收到 PUBLISH 时递增计数器。
+type publishCountHook struct {
+	mqtt.HookBase
+	counter *PublishCounter
+}
+
+func (h *publishCountHook) ID() string { return "publish-counter" }
+
+func (h *publishCountHook) Provides(b byte) bool {
+	return b == mqtt.OnPublish
+}
+
+func (h *publishCountHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet, error) {
+	h.counter.n.Add(1)
+	return pk, nil
+}
+
+// StartWithCounter 启动一个允许所有连接的进程内 broker，并返回一个 PublishCounter
+// 用于统计 broker 侧收到的 PUBLISH 消息数量。
+func StartWithCounter(t *testing.T) (string, int, *PublishCounter) {
+	t.Helper()
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("testbroker: 监听失败: %v", err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+
+	server := mqtt.New(&mqtt.Options{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+
+	if err := server.AddHook(new(auth.AllowHook), nil); err != nil {
+		l.Close()
+		t.Fatalf("testbroker: 添加认证钩子失败: %v", err)
+	}
+
+	counter := &PublishCounter{}
+	if err := server.AddHook(&publishCountHook{counter: counter}, nil); err != nil {
+		l.Close()
+		t.Fatalf("testbroker: 添加计数钩子失败: %v", err)
+	}
+
+	nl := listeners.NewNet("test", l)
+	if err := server.AddListener(nl); err != nil {
+		l.Close()
+		t.Fatalf("testbroker: 添加监听器失败: %v", err)
+	}
+
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve() }()
+
+	t.Cleanup(func() {
+		_ = server.Close()
+		select {
+		case err := <-serveErr:
+			if err != nil {
+				t.Errorf("testbroker: broker 异常退出: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("testbroker: broker 关闭超时")
+		}
+	})
+
+	return "127.0.0.1", port, counter
 }
 
 // testAuthHook 实现测试用 MQTT broker 的认证和 ACL 检查。
