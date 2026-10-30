@@ -1,0 +1,148 @@
+package verify
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/morn/buoy/core/assert"
+	"github.com/morn/buoy/core/codec"
+	"github.com/morn/buoy/core/message"
+)
+
+func init() {
+	Register(&MQTT{})
+}
+
+// MQTT claims a response message from an mqttx.Client's incoming stream.
+type MQTT struct{}
+
+// Name returns "mqtt".
+func (m *MQTT) Name() string { return "mqtt" }
+
+// Verify reads from Client.Incoming() until a message is claimed or the timeout
+// expires. In correlation mode it matches on CorrelationData; in subscribe mode
+// it decodes the payload and runs Wait.Match assertions — all must pass.
+//
+// Messages that don't match are silently discarded and the loop continues.
+// Decode failures are treated as "not claimable" — the message is skipped.
+//
+// When ExpectNone is set, Verify waits the full timeout. If a claimable message
+// arrives, it is returned (Message != nil) so the upper layer can judge failure.
+// If nothing arrives, Message is nil and TimedOut is false.
+func (m *MQTT) Verify(ctx context.Context, r Request) (Outcome, error) {
+	// Resolve codec upfront so we fail fast on a misconfigured codec.
+	// Wait has no Codec field; response decoding defaults to json.
+	c, err := codec.Get("")
+	if err != nil {
+		return Outcome{}, fmt.Errorf("%s: %w", msgCodecNotFound("json", err), err)
+	}
+
+	start := time.Now()
+	timer := time.NewTimer(r.Timeout)
+	defer timer.Stop()
+
+	incoming := r.Client.Incoming()
+
+	// For ExpectNone we collect the first claimable message but keep
+	// waiting until timeout. We don't need more than one.
+	var claimed *message.Message
+
+	for {
+		select {
+		case <-ctx.Done():
+			return Outcome{
+				TimedOut: true,
+				Elapsed:  time.Since(start),
+			}, nil
+
+		case <-timer.C:
+			elapsed := time.Since(start)
+			if r.Wait.ExpectNone {
+				return Outcome{
+					Message: claimed,
+					Elapsed: elapsed,
+				}, nil
+			}
+			return Outcome{
+				TimedOut: true,
+				Elapsed:  elapsed,
+			}, nil
+
+		case msg, ok := <-incoming:
+			if !ok {
+				// Channel closed unexpectedly — treat as timeout.
+				return Outcome{
+					TimedOut: true,
+					Elapsed:  time.Since(start),
+				}, nil
+			}
+
+			// Decode the payload into Body. mqttx delivers Raw only.
+			if err := decodeBody(msg, c); err != nil {
+				// Decode failure → skip this message, continue waiting.
+				// This is intentional: a malformed payload from another
+				// test case sharing the same topic tree must not crash
+				// this step. The message simply cannot be claimed.
+				continue
+			}
+
+			if !matches(r, msg) {
+				continue
+			}
+
+			// Message claimed.
+			if r.Wait.ExpectNone {
+				if claimed == nil {
+					claimed = msg
+				}
+				continue
+			}
+
+			return Outcome{
+				Message: msg,
+				Elapsed: time.Since(start),
+			}, nil
+		}
+	}
+}
+
+// decodeBody decodes msg.Raw into msg.Body using the given codec.
+func decodeBody(msg *message.Message, c codec.Codec) error {
+	if len(msg.Raw) == 0 {
+		return nil
+	}
+	body, err := c.Decode(msg.Raw)
+	if err != nil {
+		return err
+	}
+	msg.Body = body
+	return nil
+}
+
+// matches checks if msg satisfies the request's claim criteria.
+func matches(r Request, msg *message.Message) bool {
+	switch r.Wait.Mode {
+	case "correlation":
+		return bytes.Equal(msg.CorrelationData, r.Correlation)
+	case "subscribe":
+		return matchAllAssertions(r, msg)
+	default:
+		return false
+	}
+}
+
+// matchAllAssertions runs all Wait.Match assertions; all must pass.
+func matchAllAssertions(r Request, msg *message.Message) bool {
+	for _, a := range r.Wait.Match {
+		result, err := assert.Evaluate(a, msg, r.Scope)
+		if err != nil {
+			return false
+		}
+		if !result.Passed {
+			return false
+		}
+	}
+	return true
+}
