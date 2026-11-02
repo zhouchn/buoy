@@ -257,3 +257,39 @@ func TestRenderNilResponseIsAnError(t *testing.T) {
 		t.Fatalf("expected *PathError, got %T: %v", err, err)
 	}
 }
+
+// --------------------------------------------------------------------------
+// C1: Render must not mangle JSON numbers, and must render containers as JSON.
+// --------------------------------------------------------------------------
+
+func TestRenderCanonicalValues(t *testing.T) {
+	body := map[string]any{
+		"ts":     float64(1762070400000),
+		"serial": float64(1.2345678901234567e19),
+		"ratio":  2.5,
+		"name":   "abc",
+		"ok":     true,
+		"obj":    map[string]any{"a": float64(1), "b": "x"},
+		"arr":    []any{float64(1), "two"},
+	}
+	s := Scope{Steps: []StepData{{Response: &message.Message{Topic: "t", Body: body}}}}
+
+	cases := []struct{ tmpl, want string }{
+		{"{{steps.1.response.body.ts}}", "1762070400000"},
+		{"{{steps.1.response.body.serial}}", "12345678901234567000"},
+		{"{{steps.1.response.body.ratio}}", "2.5"},
+		{"{{steps.1.response.body.name}}", "abc"},
+		{"{{steps.1.response.body.ok}}", "true"},
+		{"{{steps.1.response.body.obj}}", `{"a":1,"b":"x"}`},
+		{"{{steps.1.response.body.arr}}", `[1,"two"]`},
+	}
+	for _, c := range cases {
+		got, err := Render(c.tmpl, s)
+		if err != nil {
+			t.Fatalf("Render(%s) 返回错误: %v", c.tmpl, err)
+		}
+		if got != c.want {
+			t.Errorf("Render(%s) = %q, 期望 %q", c.tmpl, got, c.want)
+		}
+	}
+}

@@ -3,8 +3,6 @@
 package vars
 
 import (
-	"fmt"
-
 	"github.com/morn/buoy/core/message"
 )
 
@@ -28,5 +26,5 @@ type PathError struct {
 }
 
 func (e *PathError) Error() string {
-	return fmt.Sprintf("variable path %q: %s", e.Path, e.Reason)
+	return msgPathError(e.Path, e.Reason)
 }

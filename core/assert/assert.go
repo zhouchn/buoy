@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/morn/buoy/core/internal/valpath"
 	"github.com/morn/buoy/core/message"
 	"github.com/morn/buoy/core/vars"
 )
@@ -27,7 +28,7 @@ const (
 
 // Assertion is a single check to run against a message.
 type Assertion struct {
-	Path     string   // e.g. "body.ttl"; empty for NoMessage
+	Path     string // e.g. "body.ttl"; empty for NoMessage
 	Kind     Kind
 	Expected string   // template — rendered via vars.Render before comparison
 	Min, Max *float64 // for InRange
@@ -45,23 +46,41 @@ type Result struct {
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgNoMessagePass() string                    { return "未收到消息，符合预期" }
-func msgNoMessageFail(topic string) string         { return fmt.Sprintf("预期无消息，但收到了 topic %s 的消息", topic) }
-func msgNoMessage(path string) string              { return fmt.Sprintf("未收到消息，无法检查 %s", path) }
-func msgNotFound(field string) string              { return fmt.Sprintf("%s 在消息中不存在", field) }
-func msgEqualsPass(field, val string) string        { return fmt.Sprintf("%s 等于 %s", field, val) }
-func msgEqualsFail(field, exp, act string) string   { return fmt.Sprintf("%s 期望 %s，实际 %s", field, exp, act) }
-func msgExistsPass(field string) string             { return fmt.Sprintf("%s 存在", field) }
-func msgTypePass(field, typ string) string          { return fmt.Sprintf("%s 类型为 %s", field, typ) }
-func msgTypeFail(field, exp, act string) string     { return fmt.Sprintf("%s 期望类型 %s，实际类型 %s", field, exp, act) }
-func msgNotNumber(field string) string              { return fmt.Sprintf("%s 不是数字，无法检查范围", field) }
-func msgRangePass(field, val, rng string) string    { return fmt.Sprintf("%s 值 %s 在范围 %s 内", field, val, rng) }
-func msgRangeFail(field, val, rng string) string    { return fmt.Sprintf("%s 值 %s 不在范围 %s 内", field, val, rng) }
-func msgMatchPass(field, pat string) string         { return fmt.Sprintf("%s 匹配模式 %s", field, pat) }
-func msgMatchFail(field, val, pat string) string    { return fmt.Sprintf("%s 值 %q 不匹配模式 %s", field, val, pat) }
-func msgLenPass(field string, n int) string         { return fmt.Sprintf("%s 长度为 %d", field, n) }
-func msgLenFail(field string, exp, act int) string  { return fmt.Sprintf("%s 期望长度 %d，实际长度 %d", field, exp, act) }
-func msgNoLength(field string, typ any) string      { return fmt.Sprintf("%s 是 %T，没有长度", field, typ) }
+func msgNoMessagePass() string { return "未收到消息，符合预期" }
+func msgNoMessageFail(topic string) string {
+	return fmt.Sprintf("预期无消息，但收到了 topic %s 的消息", topic)
+}
+func msgNoMessage(path string) string        { return fmt.Sprintf("未收到消息，无法检查 %s", path) }
+func msgNotFound(field string) string        { return fmt.Sprintf("%s 在消息中不存在", field) }
+func msgEqualsPass(field, val string) string { return fmt.Sprintf("%s 等于 %s", field, val) }
+func msgEqualsFail(field, exp, act string) string {
+	return fmt.Sprintf("%s 期望 %s，实际 %s", field, exp, act)
+}
+func msgExistsPass(field string) string    { return fmt.Sprintf("%s 存在", field) }
+func msgTypePass(field, typ string) string { return fmt.Sprintf("%s 类型为 %s", field, typ) }
+func msgTypeFail(field, exp, act string) string {
+	return fmt.Sprintf("%s 期望类型 %s，实际类型 %s", field, exp, act)
+}
+func msgNotNumber(field string) string {
+	return fmt.Sprintf("%s 不是数字，无法检查范围", field)
+}
+func msgRangePass(field, val, rng string) string {
+	return fmt.Sprintf("%s 值 %s 在范围 %s 内", field, val, rng)
+}
+func msgRangeFail(field, val, rng string) string {
+	return fmt.Sprintf("%s 值 %s 不在范围 %s 内", field, val, rng)
+}
+func msgMatchPass(field, pat string) string { return fmt.Sprintf("%s 匹配模式 %s", field, pat) }
+func msgMatchFail(field, val, pat string) string {
+	return fmt.Sprintf("%s 值 %q 不匹配模式 %s", field, val, pat)
+}
+func msgLenPass(field string, n int) string { return fmt.Sprintf("%s 长度为 %d", field, n) }
+func msgLenFail(field string, exp, act int) string {
+	return fmt.Sprintf("%s 期望长度 %d，实际长度 %d", field, exp, act)
+}
+func msgNoLength(field string, typ any) string {
+	return fmt.Sprintf("%s 是 %T，没有长度", field, typ)
+}
 
 // Evaluate runs one assertion against a message in the given scope.
 func Evaluate(a Assertion, m *message.Message, s vars.Scope) (Result, error) {
@@ -107,74 +126,16 @@ func fieldName(path string) string {
 	return parts[len(parts)-1]
 }
 
-// formatValue renders a value for display in human-readable messages.
-// For float64 values that are whole numbers, it omits the decimal point.
+// formatValue renders a value for display using the one canonical formatter
+// shared with core/vars. 两边必须是同一份，否则模板里的 Expected 和消息里的
+// Actual 会是同一个值的两种写法，断言会比较错东西。
 func formatValue(v any) string {
-	if f, ok := v.(float64); ok {
-		if f == float64(int64(f)) {
-			return strconv.FormatInt(int64(f), 10)
-		}
-		return strconv.FormatFloat(f, 'f', -1, 64)
-	}
-	return fmt.Sprintf("%v", v)
+	return valpath.Format(v)
 }
 
 // lookupInMessage resolves a dot-path against a message's body/topic/properties.
 func lookupInMessage(path string, m *message.Message) (any, error) {
-	parts := strings.SplitN(path, ".", 2)
-	switch parts[0] {
-	case "body":
-		if len(parts) == 1 {
-			return m.Body, nil
-		}
-		return traverseAny(parts[1], m.Body)
-	case "topic":
-		return m.Topic, nil
-	case "properties":
-		if len(parts) < 2 {
-			return nil, fmt.Errorf("properties requires a key name")
-		}
-		if m.Properties == nil {
-			return nil, fmt.Errorf("message has no properties")
-		}
-		v, ok := m.Properties[parts[1]]
-		if !ok {
-			return nil, fmt.Errorf("property %q not found", parts[1])
-		}
-		return v, nil
-	default:
-		return nil, fmt.Errorf("unknown field %q (expected body, topic, or properties)", parts[0])
-	}
-}
-
-// traverseAny walks into nested map[string]any / []any.
-func traverseAny(path string, current any) (any, error) {
-	parts := strings.Split(path, ".")
-	for _, seg := range parts {
-		if current == nil {
-			return nil, fmt.Errorf("field %q not found", seg)
-		}
-		switch c := current.(type) {
-		case map[string]any:
-			v, ok := c[seg]
-			if !ok {
-				return nil, fmt.Errorf("field %q not found", seg)
-			}
-			current = v
-		case []any:
-			idx, err := strconv.Atoi(seg)
-			if err != nil {
-				return nil, fmt.Errorf("array index %q is not a number", seg)
-			}
-			if idx < 0 || idx >= len(c) {
-				return nil, fmt.Errorf("array index %d out of range (length %d)", idx, len(c))
-			}
-			current = c[idx]
-		default:
-			return nil, fmt.Errorf("cannot descend into %T at %q", current, seg)
-		}
-	}
-	return current, nil
+	return valpath.LookupMessage(strings.Split(path, "."), m)
 }
 
 func evalNoMessage(a Assertion, m *message.Message) (Result, error) {

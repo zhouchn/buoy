@@ -363,3 +363,53 @@ func TestInRangeMaxOnly(t *testing.T) {
 		t.Fatal("300 should not be <= 200 (max only)")
 	}
 }
+
+// --------------------------------------------------------------------------
+// C1 / I6: vars.Render and the assertion formatter must agree on the same
+// value. If they diverge, an `equals` assertion whose Expected is a template
+// compares two spellings of the same number and reports a bogus failure.
+// --------------------------------------------------------------------------
+
+func TestFormatterAgreesWithVarsRender(t *testing.T) {
+	values := map[string]any{
+		"ts":     float64(1762070400000),
+		"serial": float64(1.2345678901234567e19),
+		"ratio":  2.5,
+		"name":   "abc",
+		"ok":     true,
+		"obj":    map[string]any{"a": float64(1), "b": "x"},
+		"arr":    []any{float64(1), "two"},
+	}
+	msg := &message.Message{Topic: "t", Body: values}
+	scope := vars.Scope{Steps: []vars.StepData{{Response: msg}}}
+
+	for key, val := range values {
+		rendered, err := vars.Render("{{steps.1.response.body."+key+"}}", scope)
+		if err != nil {
+			t.Fatalf("Render %s 失败: %v", key, err)
+		}
+		if got := formatValue(val); got != rendered {
+			t.Errorf("字段 %s: assert 格式化为 %q，vars 渲染为 %q，两者必须一致", key, got, rendered)
+		}
+	}
+}
+
+// An equals assertion whose Expected carries a value forward from a previous
+// step must pass when the value is unchanged.
+func TestEqualsWithTemplateExpectedOnLargeNumber(t *testing.T) {
+	prev := &message.Message{Topic: "a", Body: map[string]any{"ts": float64(1762070400000)}}
+	cur := &message.Message{Topic: "b", Body: map[string]any{"ts": float64(1762070400000)}}
+	scope := vars.Scope{Steps: []vars.StepData{{Response: prev}}}
+
+	r, err := Evaluate(Assertion{
+		Path:     "body.ts",
+		Kind:     Equals,
+		Expected: "{{steps.1.response.body.ts}}",
+	}, cur, scope)
+	if err != nil {
+		t.Fatalf("Evaluate 返回错误: %v", err)
+	}
+	if !r.Passed {
+		t.Errorf("期望断言通过，实际失败: %s", r.Message)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/morn/buoy/core/internal/valpath"
 	"github.com/morn/buoy/core/message"
 )
 
@@ -17,6 +18,78 @@ var templateRe = regexp.MustCompile(`\{\{(.+?)\}\}`)
 // builtinRe matches function-call syntax: name(args)
 var builtinRe = regexp.MustCompile(`^(\w+)\((.*)\)$`)
 
+// ---------------------------------------------------------------------------
+// User-facing message templates (centralized for future i18n)
+// ---------------------------------------------------------------------------
+
+func msgPathError(path, reason string) string {
+	return fmt.Sprintf("变量 {{%s}} 解析失败: %s", path, reason)
+}
+
+func msgPathTooShort() string {
+	return "变量路径至少要有两段（例如 inputs.sn）"
+}
+
+func msgUnknownRoot(root string) string {
+	return fmt.Sprintf("无法识别的变量来源 %q（可用: inputs、env、steps）", root)
+}
+
+func msgStepIndexRequired() string {
+	return "steps 后面需要步骤序号（例如 steps.1）"
+}
+
+func msgStepIndexNotNumber(seg string) string {
+	return fmt.Sprintf("步骤序号 %q 不是数字", seg)
+}
+
+func msgStepNotExist(idx, have int) string {
+	return fmt.Sprintf("第 %d 个步骤不存在（当前共有 %d 个步骤）", idx, have)
+}
+
+func msgStepFieldRequired() string {
+	return "步骤序号后面需要写 request 或 response"
+}
+
+func msgUnknownStepField(seg string) string {
+	return fmt.Sprintf("无法识别的步骤字段 %q（可用: request、response）", seg)
+}
+
+func msgStepNoMessage(idx int, field string) string {
+	return fmt.Sprintf("第 %d 个步骤没有 %s 消息", idx, field)
+}
+
+func msgMessageFieldRequired() string {
+	return "request/response 后面需要写 body、topic 或 properties"
+}
+
+func msgKeyRequired() string {
+	return "需要指定键名"
+}
+
+func msgKeyNotFound(key string) string {
+	return fmt.Sprintf("没有找到 %q", key)
+}
+
+func msgUnknownBuiltin(name string) string {
+	return fmt.Sprintf("无法识别的内置函数 %q（可用: uuid、now、nowms、randint）", name)
+}
+
+func msgRandintArgCount() string {
+	return "randint 需要两个参数，例如 randint(1,100)"
+}
+
+func msgRandintNotInt(which, arg string) string {
+	return fmt.Sprintf("randint 的%s个参数 %q 不是整数", which, arg)
+}
+
+func msgRandintRange(a, b int) string {
+	return fmt.Sprintf("randint 的最小值 %d 必须不大于最大值 %d", a, b)
+}
+
+func msgUUIDFailed() string { return "生成 UUID 失败" }
+
+func msgRandomFailed() string { return "生成随机数失败" }
+
 // Lookup resolves a dot-separated path against the Scope.
 // Paths start with "inputs.", "env.", or "steps." followed by field segments.
 // For steps, the index is 1-based: "steps.1" refers to Steps[0].
@@ -24,7 +97,7 @@ var builtinRe = regexp.MustCompile(`^(\w+)\((.*)\)$`)
 func Lookup(path string, s Scope) (any, error) {
 	parts := strings.Split(path, ".")
 	if len(parts) < 2 {
-		return nil, &PathError{Path: path, Reason: "path must have at least two segments (e.g. inputs.name)"}
+		return nil, &PathError{Path: path, Reason: msgPathTooShort()}
 	}
 
 	switch parts[0] {
@@ -35,32 +108,29 @@ func Lookup(path string, s Scope) (any, error) {
 	case "steps":
 		return lookupStep(path, parts[1:], s)
 	default:
-		return nil, &PathError{Path: path, Reason: fmt.Sprintf("unknown root %q (expected inputs, env, or steps)", parts[0])}
+		return nil, &PathError{Path: path, Reason: msgUnknownRoot(parts[0])}
 	}
 }
 
 func lookupStep(fullPath string, parts []string, s Scope) (any, error) {
 	if len(parts) < 1 {
-		return nil, &PathError{Path: fullPath, Reason: "step index required after 'steps'"}
+		return nil, &PathError{Path: fullPath, Reason: msgStepIndexRequired()}
 	}
 
 	idx, err := strconv.Atoi(parts[0])
 	if err != nil {
-		return nil, &PathError{Path: fullPath, Reason: fmt.Sprintf("step index %q is not a number", parts[0])}
+		return nil, &PathError{Path: fullPath, Reason: msgStepIndexNotNumber(parts[0])}
 	}
 
 	// 1-based: steps.1 → Steps[0]
 	zeroIdx := idx - 1
 	if zeroIdx < 0 || zeroIdx >= len(s.Steps) {
-		return nil, &PathError{
-			Path:   fullPath,
-			Reason: fmt.Sprintf("step %d does not exist (have %d step(s))", idx, len(s.Steps)),
-		}
+		return nil, &PathError{Path: fullPath, Reason: msgStepNotExist(idx, len(s.Steps))}
 	}
 
 	step := s.Steps[zeroIdx]
 	if len(parts) < 2 {
-		return nil, &PathError{Path: fullPath, Reason: "need request or response after step index"}
+		return nil, &PathError{Path: fullPath, Reason: msgStepFieldRequired()}
 	}
 
 	var msg *message.Message
@@ -70,114 +140,42 @@ func lookupStep(fullPath string, parts []string, s Scope) (any, error) {
 	case "response":
 		msg = step.Response
 	default:
-		return nil, &PathError{
-			Path:   fullPath,
-			Reason: fmt.Sprintf("unknown step field %q (expected request or response)", parts[1]),
-		}
+		return nil, &PathError{Path: fullPath, Reason: msgUnknownStepField(parts[1])}
 	}
 
 	if msg == nil {
-		return nil, &PathError{
-			Path:   fullPath,
-			Reason: fmt.Sprintf("step %d has no %s", idx, parts[1]),
-		}
+		return nil, &PathError{Path: fullPath, Reason: msgStepNoMessage(idx, parts[1])}
 	}
 
 	remaining := parts[2:]
 	if len(remaining) == 0 {
-		return nil, &PathError{Path: fullPath, Reason: "need a field after request/response (e.g. body, topic)"}
+		return nil, &PathError{Path: fullPath, Reason: msgMessageFieldRequired()}
 	}
 
-	// Resolve the message field
-	return lookupMessage(fullPath, remaining, msg)
-}
-
-func lookupMessage(fullPath string, parts []string, msg *message.Message) (any, error) {
-	switch parts[0] {
-	case "topic":
-		if len(parts) > 1 {
-			return nil, &PathError{Path: fullPath, Reason: "topic is a scalar, cannot descend further"}
-		}
-		return msg.Topic, nil
-	case "body":
-		if len(parts) == 1 {
-			return msg.Body, nil
-		}
-		return traverseAny(fullPath, parts[1:], msg.Body)
-	case "properties":
-		if msg.Properties == nil {
-			return nil, &PathError{Path: fullPath, Reason: "message has no properties"}
-		}
-		return lookupMap(fullPath, parts[1:], toAnyMap(msg.Properties))
-	default:
-		return nil, &PathError{
-			Path:   fullPath,
-			Reason: fmt.Sprintf("unknown message field %q (expected topic, body, or properties)", parts[0]),
-		}
+	v, err := valpath.LookupMessage(remaining, msg)
+	if err != nil {
+		return nil, &PathError{Path: fullPath, Reason: err.Error()}
 	}
-}
-
-// traverseAny walks into map[string]any or []any containers.
-func traverseAny(fullPath string, parts []string, current any) (any, error) {
-	for i, seg := range parts {
-		if current == nil {
-			consumed := strings.Join(parts[:i], ".")
-			return nil, &PathError{
-				Path:   fullPath,
-				Reason: fmt.Sprintf("value at %q is nil, cannot look up %q", consumed, seg),
-			}
-		}
-		switch c := current.(type) {
-		case map[string]any:
-			v, ok := c[seg]
-			if !ok {
-				return nil, &PathError{
-					Path:   fullPath,
-					Reason: fmt.Sprintf("field %q not found in object", seg),
-				}
-			}
-			current = v
-		case []any:
-			idx, err := strconv.Atoi(seg)
-			if err != nil {
-				return nil, &PathError{
-					Path:   fullPath,
-					Reason: fmt.Sprintf("array index %q is not a number", seg),
-				}
-			}
-			if idx < 0 || idx >= len(c) {
-				return nil, &PathError{
-					Path:   fullPath,
-					Reason: fmt.Sprintf("array index %d out of range (length %d)", idx, len(c)),
-				}
-			}
-			current = c[idx]
-		default:
-			return nil, &PathError{
-				Path:   fullPath,
-				Reason: fmt.Sprintf("cannot descend into %T at segment %q", current, seg),
-			}
-		}
-	}
-	return current, nil
+	return v, nil
 }
 
 func lookupMap(fullPath string, parts []string, m map[string]any) (any, error) {
 	if len(parts) == 0 {
-		return nil, &PathError{Path: fullPath, Reason: "key name required"}
+		return nil, &PathError{Path: fullPath, Reason: msgKeyRequired()}
 	}
 	key := parts[0]
 	v, ok := m[key]
 	if !ok {
-		return nil, &PathError{
-			Path:   fullPath,
-			Reason: fmt.Sprintf("key %q not found", key),
-		}
+		return nil, &PathError{Path: fullPath, Reason: msgKeyNotFound(key)}
 	}
 	if len(parts) == 1 {
 		return v, nil
 	}
-	return traverseAny(fullPath, parts[1:], v)
+	rest, err := valpath.Traverse(parts[1:], v)
+	if err != nil {
+		return nil, &PathError{Path: fullPath, Reason: err.Error()}
+	}
+	return rest, nil
 }
 
 func toAnyMap(m map[string]string) map[string]any {
@@ -221,7 +219,7 @@ func Render(tmpl string, s Scope) (string, error) {
 			renderErr = err
 			return ""
 		}
-		return fmt.Sprintf("%v", val)
+		return valpath.Format(val)
 	})
 
 	if renderErr != nil {
@@ -243,7 +241,7 @@ func callBuiltin(name, args string) (string, error) {
 	default:
 		return "", &PathError{
 			Path:   name + "(" + args + ")",
-			Reason: fmt.Sprintf("unknown built-in function %q", name),
+			Reason: msgUnknownBuiltin(name),
 		}
 	}
 }
@@ -251,7 +249,7 @@ func callBuiltin(name, args string) (string, error) {
 func generateUUID() (string, error) {
 	var uuid [16]byte
 	if _, err := rand.Read(uuid[:]); err != nil {
-		return "", fmt.Errorf("generating UUID: %w", err)
+		return "", fmt.Errorf("%s: %w", msgUUIDFailed(), err)
 	}
 	// Set version 4 and variant bits
 	uuid[6] = (uuid[6] & 0x0f) | 0x40
@@ -265,34 +263,34 @@ func evalRandint(args string) (string, error) {
 	if len(parts) != 2 {
 		return "", &PathError{
 			Path:   "randint(" + args + ")",
-			Reason: "randint requires exactly 2 arguments: randint(min,max)",
+			Reason: msgRandintArgCount(),
 		}
 	}
 	a, err := strconv.Atoi(strings.TrimSpace(parts[0]))
 	if err != nil {
 		return "", &PathError{
 			Path:   "randint(" + args + ")",
-			Reason: fmt.Sprintf("first argument %q is not an integer", parts[0]),
+			Reason: msgRandintNotInt("第一", parts[0]),
 		}
 	}
 	b, err := strconv.Atoi(strings.TrimSpace(parts[1]))
 	if err != nil {
 		return "", &PathError{
 			Path:   "randint(" + args + ")",
-			Reason: fmt.Sprintf("second argument %q is not an integer", parts[1]),
+			Reason: msgRandintNotInt("第二", parts[1]),
 		}
 	}
 	if a > b {
 		return "", &PathError{
 			Path:   "randint(" + args + ")",
-			Reason: fmt.Sprintf("min (%d) must be <= max (%d)", a, b),
+			Reason: msgRandintRange(a, b),
 		}
 	}
 	// [a, b] inclusive
 	span := int64(b - a + 1)
 	n, err := rand.Int(rand.Reader, big.NewInt(span))
 	if err != nil {
-		return "", fmt.Errorf("generating random int: %w", err)
+		return "", fmt.Errorf("%s: %w", msgRandomFailed(), err)
 	}
 	return strconv.Itoa(a + int(n.Int64())), nil
 }
