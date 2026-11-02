@@ -244,13 +244,12 @@ func TestMissingRequiredInputNamesLabel(t *testing.T) {
 		"--target", "local",
 	}, &stdout, &stderr)
 
-	// Missing required input → engine produces Error status → exit code 2.
-	if code != 2 {
+	// Missing required input is a usage error → exit code 3 (pre-checked in CLI).
+	if code != 3 {
 		t.Fatalf("期望退出码 2，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
 	}
-	combined := stdout.String() + stderr.String()
-	if !strings.Contains(combined, "设备序列号") {
-		t.Fatalf("输出应包含参数标签「设备序列号」，实际:\n%s", combined)
+	if !strings.Contains(stderr.String(), "设备序列号") {
+		t.Fatalf("错误信息应包含参数标签「设备序列号」，实际:\n%s", stderr.String())
 	}
 }
 
@@ -290,6 +289,41 @@ func TestJSONFlagWritesReport(t *testing.T) {
 	}
 	if _, ok := rep["cases"]; !ok {
 		t.Fatal("JSON 报告缺少 cases 字段")
+	}
+}
+
+func TestExitCodeTwoPrioritizedOverOne(t *testing.T) {
+	// When both assertion failures (exit 1) and connection errors (exit 2) exist,
+	// exit code 2 must win — it signals infrastructure issues.
+	host, port := testbroker.Start(t)
+	reqTopic, resTopic := "test/req/prio", "test/res/prio"
+	startEcho(t, host, port, reqTopic, resTopic)
+
+	dir := t.TempDir()
+	// Two targets: one real (will fail assertion), one dead (connection error).
+	cfgContent := fmt.Sprintf(`defaultTimeoutMs: 2000
+clientIdPrefix: buoy-test
+targets:
+  - id: ok-target
+    broker:
+      host: %s
+      port: %d
+      protocol: "5"
+  - id: dead-target
+    broker:
+      host: 127.0.0.1
+      port: 19999
+      protocol: "5"
+`, host, port)
+	cfgPath := writeFile(t, dir, "buoy.yaml", cfgContent)
+	suitePath := writeFile(t, dir, "suite.yaml", suiteYAMLFailing(reqTopic, resTopic))
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"run", suitePath, "--config", cfgPath}, &stdout, &stderr)
+
+	if code != 2 {
+		t.Fatalf("期望退出码 2（错误优先于失败），实际 %d\nstdout:\n%s\nstderr:\n%s",
+			code, stdout.String(), stderr.String())
 	}
 }
 

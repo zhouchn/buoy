@@ -20,7 +20,7 @@ func msgCheckResult(targetID string, status engine.Status, elapsed string) strin
 	return fmt.Sprintf("  [%s] %s（%s）", msgStatusLabel(status), targetID, elapsed)
 }
 
-func msgCheckError(targetID, errMsg string) string {
+func msgCheckError(errMsg string) string {
 	return fmt.Sprintf("         %s", errMsg)
 }
 
@@ -76,7 +76,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		} else {
 			failCount++
 			if cr.Error != "" {
-				fmt.Fprintln(stdout, msgCheckError(cr.TargetID, cr.Error))
+				fmt.Fprintln(stdout, msgCheckError(cr.Error))
 			}
 		}
 	}

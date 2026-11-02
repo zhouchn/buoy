@@ -24,6 +24,10 @@ func msgMissingSuiteArg() string {
 	return "请指定用例文件路径，例如: buoy run suite.yaml"
 }
 
+func msgMissingInput(caseID string, err error) string {
+	return fmt.Sprintf("用例 %s: %v", caseID, err)
+}
+
 func msgRunHeader(suiteName string, targetCount, caseCount int) string {
 	return fmt.Sprintf("运行: %s（%d 个目标 × %d 条用例）", suiteName, targetCount, caseCount)
 }
@@ -141,6 +145,16 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		tags = strings.Split(*tagFlag, ",")
 	}
 
+	// Pre-check required inputs before dialing any broker. Missing inputs
+	// are a usage error (exit 3), not an infrastructure error (exit 2).
+	cases := s.FilterByTags(tags)
+	for _, c := range cases {
+		if _, err := c.ResolveInputs(inputs.m); err != nil {
+			fmt.Fprintln(stderr, msgMissingInput(c.ID, err))
+			return exitUsageError
+		}
+	}
+
 	// Build options.
 	opts := engine.RunOptions{
 		TargetIDs: parseTargets(*targetFlag, *allFlag),
@@ -200,19 +214,26 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 
 	// JSON report.
 	if *jsonFlag != "" {
-		f, err := os.Create(*jsonFlag)
-		if err != nil {
-			fmt.Fprintln(stderr, msgJSONWriteError(*jsonFlag, err))
-			return exitUsageError
-		}
-		defer f.Close()
-		if err := report.WriteJSON(f, rep, divs); err != nil {
+		if err := writeJSONReport(*jsonFlag, rep, divs); err != nil {
 			fmt.Fprintln(stderr, msgJSONWriteError(*jsonFlag, err))
 			return exitUsageError
 		}
 	}
 
 	return exitCodeFromSummary(rep.Summary)
+}
+
+// writeJSONReport creates the file, writes the report, and checks Close.
+func writeJSONReport(path string, rep engine.RunReport, divs []report.Divergence) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := report.WriteJSON(f, rep, divs); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // exitCodeFromSummary maps a run summary to an exit code.

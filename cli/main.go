@@ -132,6 +132,14 @@ func newContext() context.Context {
 // extractPositional removes the first non-flag argument from args and returns
 // it separately. This allows `buoy run <suite.yaml> --flag ...` to work with
 // the standard flag package, which stops parsing at the first non-flag arg.
+//
+// Limitation: a flag value that doesn't start with "-" (e.g. the "SN123" in
+// `--input sn=SN123`) won't be mistaken because it's attached with "=".
+// However, if the positional arg appears after a flag's separate value
+// (e.g. `buoy run --input sn=SN123 suite.yaml`), this still works because
+// "sn=SN123" starts with a letter, not "-", and would be picked as the
+// positional — producing a confusing "file not found: sn=SN123" error.
+// The documented usage puts the suite path first, which avoids this.
 func extractPositional(args []string) (positional string, rest []string) {
 	found := false
 	for _, a := range args {
