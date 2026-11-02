@@ -943,3 +943,118 @@ func stepErrors(steps []StepRun) []string {
 	}
 	return errs
 }
+
+// --------------------------------------------------------------------------
+// C2: 同一条用例的步骤之间不能串台
+//
+// 引擎在连接时就把本用例所有步骤的 wait topic 订阅到同一条连接上，全部汇入
+// 同一个 Incoming() 通道。两个步骤等在不同 topic 上、而且步骤 2 的响应先到
+// 时，topic 盲的验证器会让步骤 1 认领步骤 2 的响应。
+// --------------------------------------------------------------------------
+
+// startTwoTopicResponder 订阅 reqPrefix/+：
+// 收到 reqPrefix/1 时先发 res2 再发 res1（故意让步骤 2 的响应先到），
+// 收到 reqPrefix/2 时只发 res2。
+func startTwoTopicResponder(t *testing.T, host string, port int, reqPrefix, res1, res2 string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	c, err := mqttx.Dial(ctx, mqttx.Options{
+		Host: host, Port: port, Protocol: "5",
+		ClientID: mqttx.NewClientID("echo-two-topic"),
+	})
+	if err != nil {
+		t.Fatalf("two-topic responder: dial failed: %v", err)
+	}
+	t.Cleanup(func() { c.Close() })
+
+	if err := c.Subscribe(ctx, reqPrefix+"/+", 0); err != nil {
+		t.Fatalf("two-topic responder: subscribe failed: %v", err)
+	}
+
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg, ok := <-c.Incoming():
+				if !ok {
+					return
+				}
+				pub := func(topic, payload string) {
+					_ = c.Publish(ctx, mqttx.PublishMsg{Topic: topic, Payload: []byte(payload), QoS: 0})
+				}
+				switch msg.Topic {
+				case reqPrefix + "/1":
+					// 同一条连接、同样 QoS 0，broker 按发送顺序投递：
+					// 步骤 2 的响应确定先于步骤 1 的响应到达。
+					pub(res2, `{"which":"two"}`)
+					pub(res1, `{"which":"one"}`)
+				case reqPrefix + "/2":
+					pub(res2, `{"which":"two"}`)
+				}
+			}
+		}
+	}()
+}
+
+func TestStepsOnDifferentWaitTopicsDoNotCrosstalk(t *testing.T) {
+	host, port := testbroker.Start(t)
+
+	reqPrefix := "test/req/xtalk"
+	res1 := "test/res/xtalk/one"
+	res2 := "test/res/xtalk/two"
+	startTwoTopicResponder(t, host, port, reqPrefix, res1, res2)
+
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Target{
+		ID:     "local",
+		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	}
+	// wait.topic 里带模板，和真实用例一样：验证器拿到的必须是渲染后的 topic。
+	tc := suite.Case{
+		ID:     "crosstalk",
+		Name:   "两个步骤等在不同 topic 上",
+		Inputs: []suite.Input{{Name: "sn", Label: "设备编号", Default: "xtalk"}},
+		Steps: []suite.Step{
+			{
+				Name:    "step-1",
+				Publish: suite.Publish{Topic: reqPrefix + "/1", Payload: `{"n":1}`, Codec: "json"},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/{{inputs.sn}}/one", TimeoutMS: intPtr(3000)},
+				Assertions: []assert.Assertion{
+					{Path: "body.which", Kind: assert.Equals, Expected: "one"},
+				},
+			},
+			{
+				Name:    "step-2",
+				Publish: suite.Publish{Topic: reqPrefix + "/2", Payload: `{"n":2}`, Codec: "json"},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/{{inputs.sn}}/two", TimeoutMS: intPtr(3000)},
+				Assertions: []assert.Assertion{
+					{Path: "body.which", Kind: assert.Equals, Expected: "two"},
+				},
+			},
+		},
+	}
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+
+	if result.Status != Pass {
+		t.Fatalf("期望用例通过，实际 %s（连接错误: %q）", result.Status, result.Connection.Error)
+	}
+	for i, sr := range result.Steps {
+		if sr.Status != Pass {
+			t.Errorf("步骤 %d (%s): 期望通过，实际 %s（错误: %s）", i+1, sr.Name, sr.Status, sr.Error)
+		}
+		if sr.Received == nil {
+			t.Fatalf("步骤 %d: 没有收到消息", i+1)
+		}
+	}
+	if result.Steps[0].Received.Topic != res1 {
+		t.Errorf("步骤 1 认领了 %q，期望 %q", result.Steps[0].Received.Topic, res1)
+	}
+	if result.Steps[1].Received.Topic != res2 {
+		t.Errorf("步骤 2 认领了 %q，期望 %q", result.Steps[1].Received.Topic, res2)
+	}
+}

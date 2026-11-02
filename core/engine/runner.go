@@ -317,7 +317,10 @@ func (r *Runner) executeStep(
 		return sr
 	}
 
-	// --- Render wait topic (for correlation mode: used as ResponseTopic) ---
+	// --- Render wait topic ---
+	// 渲染后的 topic 必须替换回 Wait 里再交给验证器：验证器要用它把本步骤的
+	// 响应和同一条连接上其它步骤的响应分开（见 verify.topicMatch）。
+	// 只传模板原文等于让验证器 topic 盲。
 	waitTopic, err := vars.Render(step.Wait.Topic, *scope)
 	if err != nil {
 		sr.Status = Error
@@ -325,6 +328,8 @@ func (r *Runner) executeStep(
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
+	wait := step.Wait
+	wait.Topic = waitTopic
 
 	// --- Render and encode payload ---
 	payloadStr, err := vars.Render(step.Publish.Payload, *scope)
@@ -380,7 +385,7 @@ func (r *Runner) executeStep(
 
 	// --- Correlation mode: generate correlation-data, set ResponseTopic ---
 	var correlation []byte
-	if step.Wait.Mode == "correlation" {
+	if wait.Mode == "correlation" {
 		correlation, err = generateCorrelation()
 		if err != nil {
 			sr.Status = Error
@@ -402,7 +407,7 @@ func (r *Runner) executeStep(
 	}
 
 	// --- Verify (wait for response) ---
-	v, err := verify.Get(step.Wait.Verifier)
+	v, err := verify.Get(wait.Verifier)
 	if err != nil {
 		sr.Status = Error
 		sr.Error = msgGetVerifier(c.ID, step.Name, err)
@@ -410,10 +415,10 @@ func (r *Runner) executeStep(
 		return sr
 	}
 
-	timeout := resolveTimeout(step.Wait, t, defaultTimeout)
+	timeout := resolveTimeout(wait, t, defaultTimeout)
 	outcome, err := v.Verify(ctx, verify.Request{
 		Client:      client,
-		Wait:        step.Wait,
+		Wait:        wait,
 		Correlation: correlation,
 		Scope:       *scope,
 		Timeout:     timeout,
@@ -429,7 +434,7 @@ func (r *Runner) executeStep(
 	sr.SkippedUndecodable = outcome.SkippedUndecodable
 
 	// --- Handle expectNone (R1: engine auto-generates no_message assertion) ---
-	if step.Wait.ExpectNone {
+	if wait.ExpectNone {
 		// If ctx was cancelled, do not report a false Pass.
 		if outcome.TimedOut && ctx.Err() != nil {
 			sr.Status = Error

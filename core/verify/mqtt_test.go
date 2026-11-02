@@ -27,9 +27,9 @@ func newFakeClient() *fakeClient {
 }
 
 func (f *fakeClient) Subscribe(_ context.Context, _ string, _ byte) error { return nil }
-func (f *fakeClient) Publish(_ context.Context, _ mqttx.PublishMsg) error  { return nil }
-func (f *fakeClient) Incoming() <-chan *message.Message                    { return f.incoming }
-func (f *fakeClient) Close() error                                         { return nil }
+func (f *fakeClient) Publish(_ context.Context, _ mqttx.PublishMsg) error { return nil }
+func (f *fakeClient) Incoming() <-chan *message.Message                   { return f.incoming }
+func (f *fakeClient) Close() error                                        { return nil }
 
 // send pushes a message into the fake incoming channel.
 func (f *fakeClient) send(m *message.Message) { f.incoming <- m }
@@ -300,5 +300,93 @@ func TestDecodeFailureSkipsMessage(t *testing.T) {
 	}
 	if out.SkippedUndecodable != 1 {
 		t.Fatalf("SkippedUndecodable = %d, want 1", out.SkippedUndecodable)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// C2: topic 过滤
+// ---------------------------------------------------------------------------
+
+// 同一条连接上预订阅了多个 topic，subscribe 模式且没有 match 条件时，
+// 本步骤只能认领自己 wait.topic 上的消息。
+func TestSubscribeModeIgnoresOtherTopic(t *testing.T) {
+	fc := newFakeClient()
+	fc.send(newMsg("reply/SN1/query", []byte(`{"status":"online"}`), nil))
+	fc.send(newMsg("data/SN1/status", []byte(`{"action":"report"}`), nil))
+
+	v := &MQTT{}
+	out, err := v.Verify(context.Background(), Request{
+		Client:  fc,
+		Wait:    suite.Wait{Mode: "subscribe", Topic: "data/SN1/status"},
+		Timeout: 500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out.TimedOut || out.Message == nil {
+		t.Fatal("期望认领到 data/SN1/status 上的消息")
+	}
+	if out.Message.Topic != "data/SN1/status" {
+		t.Errorf("认领了 %q，期望 data/SN1/status", out.Message.Topic)
+	}
+}
+
+// wait.topic 带通配符时按 MQTT 语义匹配。
+func TestSubscribeModeMatchesWildcardTopic(t *testing.T) {
+	fc := newFakeClient()
+	fc.send(newMsg("data/SN1/status", []byte(`{"a":1}`), nil))
+	fc.send(newMsg("error/SN1/fatal/disk", []byte(`{"code":5}`), nil))
+
+	v := &MQTT{}
+	out, err := v.Verify(context.Background(), Request{
+		Client:  fc,
+		Wait:    suite.Wait{Mode: "subscribe", Topic: "error/SN1/#"},
+		Timeout: 500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out.Message == nil || out.Message.Topic != "error/SN1/fatal/disk" {
+		t.Fatalf("期望认领 error/SN1/fatal/disk，实际 %+v", out.Message)
+	}
+}
+
+// Gap 4: subscribe 模式的 expectNone（sample.yaml 用的就是这个组合，
+// 而且没有任何 match 过滤条件）。别的 topic 上的残留消息不能被认领，
+// 否则会报出一个归错 topic 的失败。
+func TestExpectNoneSubscribeModeIgnoresOtherTopic(t *testing.T) {
+	fc := newFakeClient()
+	fc.send(newMsg("data/SN1/status", []byte(`{"action":"report"}`), nil))
+
+	v := &MQTT{}
+	out, err := v.Verify(context.Background(), Request{
+		Client:  fc,
+		Wait:    suite.Wait{Mode: "subscribe", Topic: "error/SN1/#", ExpectNone: true},
+		Timeout: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out.Message != nil {
+		t.Errorf("期望没有认领任何消息，实际认领了 topic %q", out.Message.Topic)
+	}
+}
+
+// expectNone 下本 topic 上真的来了消息，必须被认领以便上层判失败。
+func TestExpectNoneSubscribeModeClaimsOwnTopic(t *testing.T) {
+	fc := newFakeClient()
+	fc.send(newMsg("error/SN1/fatal", []byte(`{"code":5}`), nil))
+
+	v := &MQTT{}
+	out, err := v.Verify(context.Background(), Request{
+		Client:  fc,
+		Wait:    suite.Wait{Mode: "subscribe", Topic: "error/SN1/#", ExpectNone: true},
+		Timeout: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out.Message == nil || out.Message.Topic != "error/SN1/fatal" {
+		t.Fatalf("期望认领 error/SN1/fatal，实际 %+v", out.Message)
 	}
 }

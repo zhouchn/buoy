@@ -1,0 +1,43 @@
+package verify
+
+import "strings"
+
+// topicMatch reports whether a received topic matches an MQTT topic filter.
+//
+// MQTT 通配语义：
+//   - "+" 匹配恰好一层（可以是空串那一层）
+//   - "#" 只能出现在最后一段，匹配剩下的零层或多层
+//   - 其余按层精确比较
+//
+// 空过滤器表示"本步骤没有声明 wait.topic"，不做过滤。
+//
+// 这里不引入第三方依赖：规则只有三条，自己写一份带测试的小函数比拉一个
+// 库更便宜，也更容易在报告里解释。
+func topicMatch(filter, topic string) bool {
+	if filter == "" {
+		return true
+	}
+	f := strings.Split(filter, "/")
+	t := strings.Split(topic, "/")
+
+	for i, seg := range f {
+		if seg == "#" {
+			// "#" 必须是最后一段，否则不是合法过滤器。
+			if i != len(f)-1 {
+				return false
+			}
+			// 匹配剩下的零层或多层。
+			return true
+		}
+		if i >= len(t) {
+			return false
+		}
+		if seg == "+" {
+			continue
+		}
+		if seg != t[i] {
+			return false
+		}
+	}
+	return len(f) == len(t)
+}

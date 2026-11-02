@@ -134,6 +134,13 @@ func matches(r Request, msg *message.Message) bool {
 	case "correlation":
 		return bytes.Equal(msg.CorrelationData, r.Correlation)
 	case "subscribe":
+		// 先比 topic，再跑 match 断言。引擎在连接时就把本用例所有步骤的
+		// wait topic 都订阅到同一条连接上，所有消息汇入同一个通道；不比
+		// topic 的话，一个没有 match 条件的步骤会认领任意一个 topic 上的
+		// 第一条消息——步骤之间互相串台，而且报告会把失败归到错的 topic 上。
+		if !topicMatch(r.Wait.Topic, msg.Topic) {
+			return false
+		}
 		return matchAllAssertions(r, msg)
 	default:
 		return false
