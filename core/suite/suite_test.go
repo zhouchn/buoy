@@ -64,8 +64,12 @@ func TestLoadSample(t *testing.T) {
 	if step1.Wait.TimeoutMS == nil || *step1.Wait.TimeoutMS != 3000 {
 		t.Errorf("step1 wait timeoutMs unexpected")
 	}
-	if len(step1.Assertions) != 2 {
-		t.Errorf("step1 assertions count = %d, want 2", len(step1.Assertions))
+	if len(step1.Assertions) != 3 {
+		t.Errorf("step1 assertions count = %d, want 3", len(step1.Assertions))
+	}
+	// 样例的 payload 是嵌套结构（主流形状），断言也要能穿进去。
+	if step1.Assertions[1].Path != "body.meta.version" {
+		t.Errorf("step1 第二条断言路径 = %q, want body.meta.version", step1.Assertions[1].Path)
 	}
 
 	// Check step 3 expectNone
@@ -311,7 +315,7 @@ func TestValidateRejectsMalformedTemplates(t *testing.T) {
 	}{
 		{"publish.topic 没闭合", Step{Name: "s", Publish: Publish{Topic: "cmd/{{inputs.sn}/report"}, Wait: Wait{Mode: "subscribe"}}},
 		{"payload 空表达式", Step{Name: "s", Publish: Publish{Payload: `{"v":"{{}}"}`}, Wait: Wait{Mode: "subscribe"}}},
-		{"wait.topic 多了右括号", Step{Name: "s", Wait: Wait{Mode: "subscribe", Topic: "data/x}}"}}},
+		{"wait.topic 没闭合", Step{Name: "s", Wait: Wait{Mode: "subscribe", Topic: "data/{{inputs.sn"}}},
 		{"断言期望值没闭合", Step{Name: "s", Wait: Wait{Mode: "subscribe"},
 			Assertions: []assert.Assertion{{Path: "body.ttl", Kind: assert.Equals, Expected: "{{env.expected_ttl"}}}},
 		{"match 条件没闭合", Step{Name: "s", Wait: Wait{Mode: "subscribe",
@@ -341,5 +345,58 @@ func TestValidateAcceptsWellFormedTemplates(t *testing.T) {
 	}}}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("合法模板不应报错: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 回归: 模板校验不能把嵌套 JSON 的 }} 当成「孤立的右括号」
+//
+// 第一版 templateFault 会从一个没有 {{ 配对的 }} 反推出错误，而 }} 正是
+// 普通嵌套 JSON 的收尾方式——任何发送嵌套 JSON 的用例根本加载不了，
+// buoy run 在拨号之前就退出。而嵌套 JSON 恰恰是这个工具最主流的 payload 形状。
+// 它能溜过守门检查，只是因为当时所有夹具的 payload 都是单层的。
+// ---------------------------------------------------------------------------
+
+func TestValidateAcceptsNestedJSONPayloads(t *testing.T) {
+	payloads := []string{
+		`{"cmd":"set","data":{"ttl":60}}`, // 纯嵌套 JSON，没有模板
+		`{"a":{"b":1}}`,                   // 最小嵌套
+		`{"a":{"b":"{{inputs.sn}}"}}`,     // 合法模板嵌在对象里
+		`{"cmd":"set","data":{"sn":"{{inputs.sn}}","ttl":{{env.expected_ttl}}}}`, // 两个模板 + 嵌套收尾
+		`{"list":[{"id":1},{"id":2}]}`,                                           // 数组里嵌对象
+	}
+	for _, p := range payloads {
+		t.Run(p, func(t *testing.T) {
+			c := Case{ID: "c1", Steps: []Step{{
+				Name:    "s",
+				Publish: Publish{Topic: "cmd/x", Payload: p},
+				Wait:    Wait{Mode: "subscribe", Topic: "data/x"},
+			}}}
+			if err := c.Validate(); err != nil {
+				t.Fatalf("嵌套 JSON 的 payload 不应被拒: %v", err)
+			}
+		})
+	}
+}
+
+// 真正未闭合的 {{ 仍然必须被拒——这才是这条校验原本要堵的洞。
+func TestValidateStillRejectsUnclosedTemplates(t *testing.T) {
+	bad := []string{
+		`{"v":"{{}}"}`,       // 空表达式
+		`cmd/{{inputs.sn}/x`, // 没闭合
+		`{{a{{b}}`,           // 嵌套的 {{
+		`{"a":{"b":"{{sn"}`,  // 嵌套 JSON 里有一个始终没闭合的模板
+	}
+	for _, p := range bad {
+		t.Run(p, func(t *testing.T) {
+			c := Case{ID: "c1", Steps: []Step{{
+				Name:    "s",
+				Publish: Publish{Topic: "cmd/x", Payload: p},
+				Wait:    Wait{Mode: "subscribe", Topic: "data/x"},
+			}}}
+			if err := c.Validate(); err == nil {
+				t.Fatal("期望校验失败")
+			}
+		})
 	}
 }

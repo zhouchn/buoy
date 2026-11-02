@@ -37,10 +37,6 @@ func msgUnclosedTemplate() string {
 	return "有 {{ 没有对应的 }}"
 }
 
-func msgUnopenedTemplate() string {
-	return "有 }} 没有对应的 {{"
-}
-
 func msgEmptyTemplate() string {
 	return "{{}} 里面是空的"
 }
@@ -162,18 +158,15 @@ func (c Case) Validate() error {
 }
 
 // templateFault reports why a template string is malformed, or "" if it is fine.
+//
+// 只检测真正未闭合的 {{，绝不从一个「孤立的」}} 反推错误：}} 正是普通嵌套
+// JSON 的收尾方式（`{"data":{"ttl":60}}`），而嵌套 JSON 是这个工具最主流的
+// payload 形状。反推一次就会让这类用例根本加载不了。
 func templateFault(s string) string {
 	for i := 0; i < len(s); {
 		open := strings.Index(s[i:], "{{")
-		closeAt := strings.Index(s[i:], "}}")
 		if open < 0 {
-			if closeAt >= 0 {
-				return msgUnopenedTemplate()
-			}
 			return ""
-		}
-		if closeAt >= 0 && closeAt < open {
-			return msgUnopenedTemplate()
 		}
 		rest := s[i+open+2:]
 		end := strings.Index(rest, "}}")

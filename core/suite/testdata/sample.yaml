@@ -19,7 +19,8 @@ cases:
       - name: 发送上报指令
         publish:
           topic: "cmd/{{inputs.sn}}/report"
-          payload: '{"action":"report","version":"{{inputs.firmware}}"}'
+          # 嵌套结构：真实设备上报的主流形状，模板就嵌在对象里
+          payload: '{"action":"report","meta":{"version":"{{inputs.firmware}}","sn":"{{inputs.sn}}"}}'
           qos: 1
         wait:
           mode: subscribe
@@ -29,8 +30,11 @@ cases:
           - path: body.action
             kind: equals
             expected: report
-          - path: body.version
+          - path: body.meta.version
             kind: exists
+          - path: body.meta.sn
+            kind: equals
+            expected: "{{inputs.sn}}"
       - name: 验证状态字段
         publish:
           topic: "cmd/{{inputs.sn}}/query"
