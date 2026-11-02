@@ -159,6 +159,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	// 「分得清 broker 挂了还是业务逻辑变了」，把 YAML 写错塞进「连不上」那
 	// 一桶里正好砸掉这个价值。
 	cases := s.FilterByTags(tags)
+	targets := selectedTargets(cfg, opts.TargetIDs)
 	for _, c := range cases {
 		// 缺必填参数。
 		if _, err := c.ResolveInputs(inputs.m); err != nil {
@@ -166,7 +167,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 			return exitUsageError
 		}
 		// correlation 模式配 3.1.1 目标：和缺参数一样，此刻就能知道。
-		for _, t := range selectedTargets(cfg, opts.TargetIDs) {
+		for _, t := range targets {
 			if err := engine.ProtocolPrecheck(c, t); err != nil {
 				fmt.Fprintln(stderr, err)
 				return exitUsageError

@@ -160,8 +160,7 @@ func Attribute(rep engine.RunReport) []Divergence {
 	for _, id := range connOrder {
 		connOutcomes = append(connOutcomes, *connByTarget[id])
 	}
-	if failed, passed, detail, ok := split(connOutcomes); ok {
-		_ = detail
+	if failed, passed, _, ok := split(connOutcomes); ok {
 		divs = append(divs, Divergence{
 			FailedTargets: ids(failed),
 			PassedTargets: ids(passed),
