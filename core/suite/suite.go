@@ -4,6 +4,7 @@ package suite
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/morn/buoy/core/assert"
 )
@@ -26,6 +27,22 @@ func msgUnknownWaitMode(caseID, stepName, mode string) string {
 
 func msgHandwrittenNoMessage(caseID, stepName string) string {
 	return fmt.Sprintf("用例 %s 步骤 %q: 不要手写 no_message 类型的断言，请使用 expectNone: true", caseID, stepName)
+}
+
+func msgBadTemplate(caseID, stepName, field, text, reason string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 的 %s 模板有误: %s（%s）", caseID, stepName, field, reason, text)
+}
+
+func msgUnclosedTemplate() string {
+	return "有 {{ 没有对应的 }}"
+}
+
+func msgUnopenedTemplate() string {
+	return "有 }} 没有对应的 {{"
+}
+
+func msgEmptyTemplate() string {
+	return "{{}} 里面是空的"
 }
 
 func msgMissingInput(label string) string {
@@ -119,9 +136,59 @@ func (c Case) Validate() error {
 				return errors.New(msgHandwrittenNoMessage(c.ID, step.Name))
 			}
 		}
+
+		// 模板括号必须配对。渲染用的正则是 \{\{(.+?)\}\}：{{}} 匹配不上、
+		// {{sn} 永远闭不上，两者都会原样发给 broker。在拨号之前拒掉，
+		// 让作者看见自己写错了，而不是看到一条报绿的用例。
+		fields := []struct{ name, text string }{
+			{"publish.topic", step.Publish.Topic},
+			{"publish.payload", step.Publish.Payload},
+			{"wait.topic", step.Wait.Topic},
+		}
+		for _, a := range step.Wait.Match {
+			fields = append(fields, struct{ name, text string }{"wait.match.expected", a.Expected})
+		}
+		for _, a := range step.Assertions {
+			fields = append(fields, struct{ name, text string }{"assertions.expected", a.Expected})
+		}
+		for _, f := range fields {
+			if reason := templateFault(f.text); reason != "" {
+				return errors.New(msgBadTemplate(c.ID, step.Name, f.name, f.text, reason))
+			}
+		}
 	}
 
 	return nil
+}
+
+// templateFault reports why a template string is malformed, or "" if it is fine.
+func templateFault(s string) string {
+	for i := 0; i < len(s); {
+		open := strings.Index(s[i:], "{{")
+		closeAt := strings.Index(s[i:], "}}")
+		if open < 0 {
+			if closeAt >= 0 {
+				return msgUnopenedTemplate()
+			}
+			return ""
+		}
+		if closeAt >= 0 && closeAt < open {
+			return msgUnopenedTemplate()
+		}
+		rest := s[i+open+2:]
+		end := strings.Index(rest, "}}")
+		if end < 0 {
+			return msgUnclosedTemplate()
+		}
+		if strings.TrimSpace(rest[:end]) == "" {
+			return msgEmptyTemplate()
+		}
+		if strings.Contains(rest[:end], "{{") {
+			return msgUnclosedTemplate()
+		}
+		i = i + open + 2 + end + 2
+	}
+	return ""
 }
 
 // ResolveInputs merges user-given values with defaults and checks required inputs.

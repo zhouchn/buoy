@@ -198,3 +198,63 @@ func TestNotFoundNamesAlias(t *testing.T) {
 		t.Errorf("error message %q does not mention file backend", msg)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Minor + Gap 6: Chain 不能把「半截凭证」这种精确错误替换成 NotFoundError
+//
+// CI 里 env 就是那个后端，打错一个 ..._PASSWORD 会被说成「别名未找到」，
+// 把人指向错误的文件去排查。后面还有一个能解析出同名别名的后端时，
+// 这个有用的消息被毁得最彻底——而且还会悄悄用上另一套凭证。
+// ---------------------------------------------------------------------------
+
+func TestChainSurfacesHalfSetEnvCredential(t *testing.T) {
+	t.Setenv("BUOY_CRED_TGT_A_USERNAME", "alice")
+	// 故意不设置 BUOY_CRED_TGT_A_PASSWORD
+
+	later := stubStore{creds: map[string]Credential{"tgt-a": {Username: "bob", Password: "s3cret"}}}
+	chain := Chain{NewEnvStore("BUOY_CRED"), later}
+
+	cred, err := chain.Resolve("tgt-a")
+	if err == nil {
+		t.Fatalf("期望报出环境变量只设了一半，实际解析成功（用的是 %q 那一套）", cred.Username)
+	}
+	var nf *NotFoundError
+	if errors.As(err, &nf) {
+		t.Errorf("不该退化成「别名未找到」: %v", err)
+	}
+	if !strings.Contains(err.Error(), "BUOY_CRED_TGT_A_PASSWORD") {
+		t.Errorf("错误里应当点名没设置的那个环境变量: %v", err)
+	}
+	if strings.Contains(err.Error(), "s3cret") {
+		t.Error("错误信息里绝不能出现密码")
+	}
+}
+
+// 单纯的 miss 仍然继续往下找。
+func TestChainFallsThroughOnPlainMiss(t *testing.T) {
+	later := stubStore{creds: map[string]Credential{"tgt-a": {Username: "bob", Password: "pw"}}}
+	chain := Chain{NewEnvStore("BUOY_CRED_NOTHING_SET"), later}
+
+	cred, err := chain.Resolve("tgt-a")
+	if err != nil {
+		t.Fatalf("期望回落到后一个后端，实际: %v", err)
+	}
+	if cred.Username != "bob" {
+		t.Errorf("Username = %q，期望 bob", cred.Username)
+	}
+}
+
+// stubStore 是一个只在测试里用的内存后端。
+type stubStore struct {
+	creds map[string]Credential
+}
+
+func (s stubStore) Name() string { return "stub" }
+
+func (s stubStore) Resolve(alias string) (Credential, error) {
+	c, ok := s.creds[alias]
+	if !ok {
+		return Credential{}, ErrMiss
+	}
+	return c, nil
+}

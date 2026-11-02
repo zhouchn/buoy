@@ -3,9 +3,22 @@
 package codec
 
 import (
+	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 )
+
+// ---------------------------------------------------------------------------
+// User-facing message templates (centralized for future i18n)
+// ---------------------------------------------------------------------------
+
+func msgUnknownCodec(name, available string) string {
+	return fmt.Sprintf("无法识别的编解码器 %q，仅支持: %s", name, available)
+}
+
+func msgNoCodecs() string { return "（无）" }
 
 // Codec encodes and decodes MQTT message payloads.
 type Codec interface {
@@ -38,7 +51,7 @@ func Get(name string) (Codec, error) {
 	defer mu.RUnlock()
 	c, ok := registry[name]
 	if !ok {
-		return nil, fmt.Errorf("unknown codec %q; available codecs: %s", name, available())
+		return nil, errors.New(msgUnknownCodec(name, available()))
 	}
 	return c, nil
 }
@@ -47,12 +60,13 @@ func Get(name string) (Codec, error) {
 // Caller must hold mu (at least RLock).
 func available() string {
 	if len(registry) == 0 {
-		return "(none)"
+		return msgNoCodecs()
 	}
-	var names []string
+	names := make([]string, 0, len(registry))
 	for n := range registry {
 		names = append(names, n)
 	}
-	// Single element is the common case; no need to sort for v1.
-	return fmt.Sprintf("%v", names)
+	// 排序：map 的迭代顺序是随机的，不排的话同一条错误每次打出来都不一样。
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }

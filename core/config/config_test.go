@@ -116,3 +116,50 @@ func TestRejectsInvalidProtocol(t *testing.T) {
 		t.Errorf("error should mention target ID 'tgt-bad', got: %s", errMsg)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Minor: 目标 ID 的校验
+// 空 ID 会一路流进 CaseRun.TargetID、报告排序键和归因结论，读出来是
+// 「"" 失败，同一时刻 … 正常」；重复 ID 则让 --target dup 只跑第一个、
+// --all 跑两个，报告还把两个不同的目标排到同一个键下。
+// ---------------------------------------------------------------------------
+
+func TestRejectsEmptyTargetID(t *testing.T) {
+	_, err := Load("testdata/empty_id.yaml")
+	if err == nil {
+		t.Fatal("空的目标 ID 应当被拒绝")
+	}
+	if !strings.Contains(err.Error(), "id") && !strings.Contains(err.Error(), "ID") {
+		t.Errorf("错误信息应当点名 id 字段: %s", err)
+	}
+}
+
+func TestRejectsDuplicateTargetID(t *testing.T) {
+	_, err := Load("testdata/duplicate_id.yaml")
+	if err == nil {
+		t.Fatal("重复的目标 ID 应当被拒绝")
+	}
+	if !strings.Contains(err.Error(), "dup") {
+		t.Errorf("错误信息应当点名重复的那个 ID: %s", err)
+	}
+}
+
+// 用户看到的错误必须是中文（Global Constraints: 面向非研发）。
+func TestConfigErrorsAreChinese(t *testing.T) {
+	_, err := Load("testdata/invalid_protocol.yaml")
+	if err == nil {
+		t.Fatal("期望报错")
+	}
+	if !containsHan(err.Error()) {
+		t.Errorf("配置错误应当是中文: %s", err)
+	}
+}
+
+func containsHan(s string) bool {
+	for _, r := range s {
+		if r >= 0x4E00 && r <= 0x9FFF {
+			return true
+		}
+	}
+	return false
+}

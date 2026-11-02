@@ -4,7 +4,10 @@ package verify
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,7 +81,7 @@ func Get(name string) (Verifier, error) {
 	defer mu.RUnlock()
 	v, ok := registry[name]
 	if !ok {
-		return nil, fmt.Errorf("%s", msgUnknownVerifier(name))
+		return nil, errors.New(msgUnknownVerifier(name))
 	}
 	return v, nil
 }
@@ -87,11 +90,13 @@ func Get(name string) (Verifier, error) {
 // Caller must hold mu (at least RLock).
 func registeredNames() string {
 	if len(registry) == 0 {
-		return "(无)"
+		return "（无）"
 	}
-	var names []string
+	names := make([]string, 0, len(registry))
 	for n := range registry {
 		names = append(names, n)
 	}
-	return fmt.Sprintf("%v", names)
+	// 排序：map 的迭代顺序是随机的，不排的话同一条错误每次打出来都不一样。
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }

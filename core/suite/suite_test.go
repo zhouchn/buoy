@@ -295,3 +295,51 @@ func TestSampleTemplatesRender(t *testing.T) {
 		}
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Minor: 模板写坏了会被当成普通字符串原样发给 broker
+//
+// 渲染用的正则是 \{\{(.+?)\}\}：{{}} 匹配不上，{{sn} 永远闭不上，两者都会
+// 原样发出去。测试工具里这不会崩，它只会让断言比较错东西然后报绿，
+// 所以必须在装载期就拒绝——在拨号之前让作者看见。
+// ---------------------------------------------------------------------------
+
+func TestValidateRejectsMalformedTemplates(t *testing.T) {
+	cases := []struct {
+		name string
+		step Step
+	}{
+		{"publish.topic 没闭合", Step{Name: "s", Publish: Publish{Topic: "cmd/{{inputs.sn}/report"}, Wait: Wait{Mode: "subscribe"}}},
+		{"payload 空表达式", Step{Name: "s", Publish: Publish{Payload: `{"v":"{{}}"}`}, Wait: Wait{Mode: "subscribe"}}},
+		{"wait.topic 多了右括号", Step{Name: "s", Wait: Wait{Mode: "subscribe", Topic: "data/x}}"}}},
+		{"断言期望值没闭合", Step{Name: "s", Wait: Wait{Mode: "subscribe"},
+			Assertions: []assert.Assertion{{Path: "body.ttl", Kind: assert.Equals, Expected: "{{env.expected_ttl"}}}},
+		{"match 条件没闭合", Step{Name: "s", Wait: Wait{Mode: "subscribe",
+			Match: []assert.Assertion{{Path: "body.sn", Kind: assert.Equals, Expected: "{{inputs.sn"}}}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := Case{ID: "c1", Steps: []Step{c.step}}.Validate()
+			if err == nil {
+				t.Fatal("期望校验失败")
+			}
+			if !strings.Contains(err.Error(), "c1") {
+				t.Errorf("错误里应当点名用例: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateAcceptsWellFormedTemplates(t *testing.T) {
+	c := Case{ID: "c1", Steps: []Step{{
+		Name:    "s",
+		Publish: Publish{Topic: "cmd/{{inputs.sn}}/report", Payload: `{"v":"{{inputs.firmware}}","t":{{nowms()}}}`},
+		Wait:    Wait{Mode: "subscribe", Topic: "data/{{inputs.sn}}/status"},
+		Assertions: []assert.Assertion{
+			{Path: "body.ttl", Kind: assert.Equals, Expected: "{{env.expected_ttl}}"},
+		},
+	}}}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("合法模板不应报错: %v", err)
+	}
+}

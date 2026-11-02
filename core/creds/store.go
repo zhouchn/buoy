@@ -4,6 +4,7 @@
 package creds
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -32,6 +33,12 @@ func storeName(s Store) string {
 	return "unknown"
 }
 
+// ErrMiss 表示「这个后端里没有这个别名」——一次单纯的未命中，Chain 应当
+// 继续问下一个后端。任何别的错误（比如环境变量只设了一半）都是配置问题，
+// Chain 必须原样抛出：把它替换成「别名未找到」会把人指向错误的文件，
+// 而继续往下找还会悄悄用上另一套凭证。
+var ErrMiss = errors.New("凭证别名未命中")
+
 // NotFoundError is returned when no backend in a Chain can resolve an alias.
 type NotFoundError struct {
 	Alias    string
@@ -59,7 +66,15 @@ func (c Chain) Resolve(alias string) (Credential, error) {
 		if err == nil {
 			return cred, nil
 		}
+		if !errors.Is(err, ErrMiss) {
+			// 不是未命中，而是这个后端自己配错了：原样抛出。
+			return Credential{}, fmt.Errorf("%s: %w", msgBackendFailed(storeName(s), alias), err)
+		}
 		tried = append(tried, storeName(s))
 	}
 	return Credential{}, &NotFoundError{Alias: alias, Backends: tried}
+}
+
+func msgBackendFailed(backend, alias string) string {
+	return fmt.Sprintf("凭证后端 %s 解析别名 %q 失败", backend, alias)
 }

@@ -1,12 +1,37 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"time"
 
 	goyaml "github.com/goccy/go-yaml"
 )
+
+// ---------------------------------------------------------------------------
+// User-facing message templates (centralized for future i18n)
+// ---------------------------------------------------------------------------
+
+func msgReadFailed(path string) string {
+	return fmt.Sprintf("读取配置文件 %s 失败", path)
+}
+
+func msgParseFailed(path string) string {
+	return fmt.Sprintf("解析配置文件 %s 失败", path)
+}
+
+func msgInvalidProtocol(targetID, protocol string) string {
+	return fmt.Sprintf("目标 %s: broker.protocol %q 无效，仅支持 \"3.1.1\" 和 \"5\"", targetID, protocol)
+}
+
+func msgEmptyTargetID(index int) string {
+	return fmt.Sprintf("第 %d 个目标缺少 id，请给每一格填一个唯一的 id", index)
+}
+
+func msgDuplicateTargetID(id string) string {
+	return fmt.Sprintf("目标 id %q 重复了，每一格的 id 必须唯一", id)
+}
 
 // BrokerConfig holds MQTT broker connection parameters for a single target.
 type BrokerConfig struct {
@@ -68,12 +93,12 @@ var validProtocols = map[string]bool{
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read config file %q: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", msgReadFailed(path), err)
 	}
 
 	var cfg Config
 	if err := goyaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("failed to parse config file %q: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", msgParseFailed(path), err)
 	}
 
 	if err := validate(&cfg); err != nil {
@@ -95,12 +120,23 @@ func (c *Config) Target(id string) (Target, bool) {
 }
 
 func validate(cfg *Config) error {
-	for _, t := range cfg.Targets {
+	seen := make(map[string]bool, len(cfg.Targets))
+	for i, t := range cfg.Targets {
+		// 空 ID 会一路流进结果、报告排序键和归因结论，读出来是
+		// 「"" 失败，同一时刻 … 正常」。
+		if t.ID == "" {
+			return errors.New(msgEmptyTargetID(i + 1))
+		}
+		// 重复 ID 下，--target dup 只跑第一个而 --all 两个都跑，报告还把
+		// 两个不同的目标排到同一个键下。悄悄测了另一格是这个工具最不该
+		// 出现的失败方式。
+		if seen[t.ID] {
+			return errors.New(msgDuplicateTargetID(t.ID))
+		}
+		seen[t.ID] = true
+
 		if !validProtocols[t.Broker.Protocol] {
-			return fmt.Errorf(
-				"target %q: invalid broker protocol %q (allowed: \"3.1.1\", \"5\")",
-				t.ID, t.Broker.Protocol,
-			)
+			return errors.New(msgInvalidProtocol(t.ID, t.Broker.Protocol))
 		}
 	}
 	return nil
