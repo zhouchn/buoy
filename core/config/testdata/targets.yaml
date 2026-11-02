@@ -1,23 +1,36 @@
+# 目标矩阵：一行一格（区域 × 环境），每格有自己的 broker 配置。
+# 这份配置是 core/suite/testdata/sample.yaml 的配套文件：sample.yaml 的
+# 第二步用 correlation 模式，只有 MQTT 5 支持 correlation-data，所以这里
+# 两格都是 "5"。
 defaultTimeoutMs: 5000
 clientIdPrefix: "buoy-test"
 
 targets:
   - id: tgt-a
     labels:
-      region: r1
-      env: e1
+      region: 中国
+      env: 线上
+    # vars 是这一格自己的变量，用例里写 {{env.expected_ttl}} 取用。
+    # 跨环境期望值本就不同时用它表达，而不是复制一份用例。
+    # 优先级：这里的 vars > 进程环境变量（CI 仍可用环境变量注入没写死的值）。
+    vars:
+      expected_ttl: "300"
+      expected_region: cn
     broker:
       host: broker-a.example.com
       port: 1883
       tls: false
-      protocol: "3.1.1"
+      protocol: "5"
       credentialRef: cred-a
     protected: false
 
   - id: tgt-b
     labels:
-      region: r2
-      env: e2
+      region: 欧洲
+      env: 线上
+    vars:
+      expected_ttl: "600"
+      expected_region: eu
     broker:
       host: broker-b.example.com
       port: 8883

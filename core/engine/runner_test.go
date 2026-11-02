@@ -1058,3 +1058,84 @@ func TestStepsOnDifferentWaitTopicsDoNotCrosstalk(t *testing.T) {
 		t.Errorf("步骤 2 认领了 %q，期望 %q", result.Steps[1].Received.Topic, res2)
 	}
 }
+
+// --------------------------------------------------------------------------
+// C3: 每格目标自己的变量
+//
+// 规范 §5.4 要求用 {{env.expected_ttl}} 表达「跨环境期望值本就不同」，
+// 而不是复制一份用例。但 {{env.*}} 以前是进程环境变量，--all 跑下来每个
+// 目标拿到的是同一份，于是复制用例成了唯一出路——正中反目标。
+// --------------------------------------------------------------------------
+
+func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
+	host, port := testbroker.Start(t)
+
+	reqTopic := "test/req/tgtvars"
+	resTopic := "test/res/tgtvars"
+	startEchoResponder(t, host, port, reqTopic, resTopic, "5")
+
+	// 进程环境里也有同名变量：目标自己的 vars 必须覆盖它。
+	t.Setenv("expected_ttl", "999")
+
+	broker := config.BrokerConfig{Host: host, Port: port, Protocol: "5"}
+	cfg := &config.Config{
+		DefaultTimeoutMS: 5000,
+		ClientIDPrefix:   "buoy-test",
+		Targets: []config.Target{
+			{ID: "tgt-eu", Labels: map[string]string{"region": "欧洲", "env": "线上"},
+				Vars: map[string]string{"expected_ttl": "60"}, Broker: broker},
+			{ID: "tgt-us", Labels: map[string]string{"region": "美国", "env": "线上"},
+				Vars: map[string]string{"expected_ttl": "30"}, Broker: broker},
+		},
+	}
+	tc := suite.Case{
+		ID:   "ttl",
+		Name: "每格期望值不同",
+		Steps: []suite.Step{{
+			Name:    "查询 TTL",
+			Publish: suite.Publish{Topic: reqTopic, Payload: `{"ttl":{{env.expected_ttl}}}`, Codec: "json"},
+			Wait:    suite.Wait{Mode: "subscribe", Topic: resTopic, TimeoutMS: intPtr(3000)},
+			Assertions: []assert.Assertion{
+				{Path: "body.ttl", Kind: assert.Equals, Expected: "{{env.expected_ttl}}"},
+			},
+		}},
+	}
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	want := map[string]string{"tgt-eu": "60", "tgt-us": "30"}
+	for id, ttl := range want {
+		tgt, _ := cfg.Target(id)
+		result := runner.RunCase(context.Background(), tgt, tc, nil)
+		if result.Status != Pass {
+			t.Fatalf("目标 %s: 期望通过，实际 %s（连接错误 %q，步骤错误 %q）",
+				id, result.Status, result.Connection.Error, result.Steps[0].Error)
+		}
+		got := result.Steps[0].Assertions[0].Expected
+		if got != ttl {
+			t.Errorf("目标 %s: 断言期望值渲染为 %q，应当是该目标自己的 %q", id, got, ttl)
+		}
+	}
+}
+
+// Labels 必须随结果一路带到报告里，否则人看到的只是 tgt-b 这种不透明 ID。
+func TestTargetLabelsReachCaseRun(t *testing.T) {
+	cfg := &config.Config{DefaultTimeoutMS: 100, ClientIDPrefix: "buoy-test"}
+	target := config.Target{
+		ID:     "tgt-b",
+		Labels: map[string]string{"region": "欧洲", "env": "线上"},
+		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: deadPort(t), Protocol: "5"},
+	}
+	tc := suite.Case{ID: "c1", Steps: []suite.Step{{
+		Name: "s1", Wait: suite.Wait{Mode: "subscribe", Topic: "x"},
+	}}}
+
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+
+	if result.TargetLabels["region"] != "欧洲" || result.TargetLabels["env"] != "线上" {
+		t.Errorf("CaseRun.TargetLabels = %v，期望带上目标的 region/env", result.TargetLabels)
+	}
+	if result.TargetID != "tgt-b" {
+		t.Errorf("TargetID = %q，ID 仍应作为稳定的机器键保留", result.TargetID)
+	}
+}

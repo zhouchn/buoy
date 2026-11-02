@@ -54,16 +54,47 @@ func msgStatusFallback(s engine.Status) string {
 }
 
 // groupKey identifies a unique attribution point.
+// stepIndex 参与分组：两个同名步骤（或两个都没命名的步骤）必须是两个归因点，
+// 否则会被折叠成一个，报出一条根本不存在的差异。
 type groupKey struct {
-	caseID   string
-	stepName string // empty for connection layer
+	caseID    string
+	stepIndex int
+	stepName  string
 }
 
 // targetOutcome records one target's result for a groupKey.
 type targetOutcome struct {
 	targetID string
+	labels   map[string]string
 	passed   bool
 	detail   string // first failed assertion message, or connection error
+}
+
+// targetDisplay renders a target for human-facing conclusions: 区域/环境在前，
+// 不透明的 ID 放在括号里作为稳定的机器键。
+func targetDisplay(id string, labels map[string]string) string {
+	region, env := labels["region"], labels["env"]
+	switch {
+	case region != "" && env != "":
+		return fmt.Sprintf("%s/%s（%s）", region, env, id)
+	case region != "":
+		return fmt.Sprintf("%s（%s）", region, id)
+	case env != "":
+		return fmt.Sprintf("%s（%s）", env, id)
+	}
+	if len(labels) == 0 {
+		return id
+	}
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+labels[k])
+	}
+	return fmt.Sprintf("%s（%s）", strings.Join(parts, " "), id)
 }
 
 // Attribute analyses a RunReport and returns divergences: points where
@@ -72,8 +103,13 @@ type targetOutcome struct {
 // not divergences — they indicate a code-level issue, not an environment
 // inconsistency.
 func Attribute(rep engine.RunReport) []Divergence {
-	// Collect outcomes grouped by (caseID, stepName).
+	// Collect outcomes grouped by (caseID, stepIndex, stepName).
 	groups := make(map[groupKey][]targetOutcome)
+
+	// 连接层按目标聚合，而不是按 (目标, 用例)：一个连不上的目标跑 N 条用例
+	// 会产出 N 条一模一样的结论，对读的人毫无增量。
+	connByTarget := make(map[string]*targetOutcome)
+	var connOrder []string
 
 	for _, cr := range rep.Cases {
 		// Blocked targets do not participate in attribution at all.
@@ -81,29 +117,28 @@ func Attribute(rep engine.RunReport) []Divergence {
 			continue
 		}
 
-		// Connection-layer attribution: group by (caseID, "").
-		connKey := groupKey{caseID: cr.CaseID}
+		// Connection-layer attribution: one outcome per target.
+		o, seen := connByTarget[cr.TargetID]
+		if !seen {
+			o = &targetOutcome{targetID: cr.TargetID, labels: cr.TargetLabels, passed: true}
+			connByTarget[cr.TargetID] = o
+			connOrder = append(connOrder, cr.TargetID)
+		}
 		if cr.Connection.Status != engine.Pass {
-			groups[connKey] = append(groups[connKey], targetOutcome{
-				targetID: cr.TargetID,
-				passed:   false,
-				detail:   cr.Connection.Error,
-			})
-		} else {
-			groups[connKey] = append(groups[connKey], targetOutcome{
-				targetID: cr.TargetID,
-				passed:   true,
-			})
+			o.passed = false
+			if o.detail == "" {
+				o.detail = cr.Connection.Error
+			}
 		}
 
 		// Step-level attribution.
-		for _, step := range cr.Steps {
+		for i, step := range cr.Steps {
 			// Skipped steps do not participate in that step's attribution.
 			if step.Status == engine.Skipped {
 				continue
 			}
 
-			sk := groupKey{caseID: cr.CaseID, stepName: step.Name}
+			sk := groupKey{caseID: cr.CaseID, stepIndex: i, stepName: step.Name}
 			passed := step.Status == engine.Pass
 			var detail string
 			if !passed {
@@ -111,70 +146,108 @@ func Attribute(rep engine.RunReport) []Divergence {
 			}
 			groups[sk] = append(groups[sk], targetOutcome{
 				targetID: cr.TargetID,
+				labels:   cr.TargetLabels,
 				passed:   passed,
 				detail:   detail,
 			})
 		}
 	}
 
-	// Build divergences: only when both passed and failed targets exist.
 	var divs []Divergence
-	for key, outcomes := range groups {
-		var failed, passed []string
-		var firstDetail string
-		for _, o := range outcomes {
-			if o.passed {
-				passed = append(passed, o.targetID)
-			} else {
-				failed = append(failed, o.targetID)
-				if firstDetail == "" {
-					firstDetail = o.detail
-				}
-			}
-		}
 
-		// Uniform results (all pass or all fail) → no divergence.
-		if len(failed) == 0 || len(passed) == 0 {
-			continue
-		}
-
-		sort.Strings(failed)
-		sort.Strings(passed)
-
-		var summary string
-		if key.stepName == "" {
-			summary = msgConnDivergence(
-				joinTargets(failed),
-				joinTargets(passed),
-				len(failed),
-			)
-		} else {
-			summary = msgStepDivergence(
-				joinTargets(failed),
-				firstDetail,
-				joinTargets(passed),
-				len(failed),
-			)
-		}
-
+	// Connection layer: at most one divergence for the whole run.
+	var connOutcomes []targetOutcome
+	for _, id := range connOrder {
+		connOutcomes = append(connOutcomes, *connByTarget[id])
+	}
+	if failed, passed, detail, ok := split(connOutcomes); ok {
+		_ = detail
 		divs = append(divs, Divergence{
-			CaseID:        key.caseID,
-			StepName:      key.stepName,
-			FailedTargets: failed,
-			PassedTargets: passed,
-			Summary:       summary,
+			FailedTargets: ids(failed),
+			PassedTargets: ids(passed),
+			Summary: msgConnDivergence(
+				joinTargets(displays(failed)),
+				joinTargets(displays(passed)),
+				len(failed),
+			),
 		})
 	}
 
-	// Stable ordering: by CaseID then StepName.
+	// Step layer.
+	for key, outcomes := range groups {
+		failed, passed, firstDetail, ok := split(outcomes)
+		if !ok {
+			continue
+		}
+		divs = append(divs, Divergence{
+			CaseID:        key.caseID,
+			StepName:      key.stepName,
+			FailedTargets: ids(failed),
+			PassedTargets: ids(passed),
+			Summary: msgStepDivergence(
+				joinTargets(displays(failed)),
+				firstDetail,
+				joinTargets(displays(passed)),
+				len(failed),
+			),
+		})
+	}
+
+	// Stable ordering: connection layer first, then by CaseID and StepName.
 	sort.Slice(divs, func(i, j int) bool {
 		if divs[i].CaseID != divs[j].CaseID {
 			return divs[i].CaseID < divs[j].CaseID
 		}
-		return divs[i].StepName < divs[j].StepName
+		if divs[i].StepName != divs[j].StepName {
+			return divs[i].StepName < divs[j].StepName
+		}
+		return strings.Join(divs[i].FailedTargets, ",") < strings.Join(divs[j].FailedTargets, ",")
 	})
 
 	return divs
+}
+
+// split separates outcomes into failed and passed, sorted by target ID.
+// ok is false when the results are uniform (all pass or all fail) — a uniform
+// failure is a code-level issue, not an environment inconsistency.
+func split(outcomes []targetOutcome) (failed, passed []targetOutcome, firstDetail string, ok bool) {
+	for _, o := range outcomes {
+		if o.passed {
+			passed = append(passed, o)
+		} else {
+			failed = append(failed, o)
+		}
+	}
+	if len(failed) == 0 || len(passed) == 0 {
+		return nil, nil, "", false
+	}
+	sort.Slice(failed, func(i, j int) bool { return failed[i].targetID < failed[j].targetID })
+	sort.Slice(passed, func(i, j int) bool { return passed[i].targetID < passed[j].targetID })
+	for _, o := range failed {
+		if o.detail != "" {
+			firstDetail = o.detail
+			break
+		}
+	}
+	return failed, passed, firstDetail, true
+}
+
+// ids returns the stable machine keys (target IDs) for a set of outcomes.
+func ids(outcomes []targetOutcome) []string {
+	out := make([]string, len(outcomes))
+	for i, o := range outcomes {
+		out[i] = o.targetID
+	}
+	return out
+}
+
+// displays returns the human-facing names (区域/环境) for a set of outcomes.
+func displays(outcomes []targetOutcome) []string {
+	out := make([]string, len(outcomes))
+	for i, o := range outcomes {
+		out[i] = targetDisplay(o.targetID, o.labels)
+	}
+	return out
 }
 
 // firstFailedMessage returns the Message of the first failed assertion in a step.

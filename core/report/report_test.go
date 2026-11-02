@@ -444,3 +444,111 @@ func containsAll(s string, subs ...string) bool {
 	}
 	return true
 }
+
+// ---------------------------------------------------------------------------
+// C3 第二部分: labels 必须走到输出里
+// ---------------------------------------------------------------------------
+
+func labeledCase(cr engine.CaseRun, region, env string) engine.CaseRun {
+	cr.TargetLabels = map[string]string{"region": region, "env": env}
+	return cr
+}
+
+// 归因结论里应当出现「欧洲 线上」这样的人话，而不是只有 tgt-b 这种不透明 ID。
+func TestDivergenceSummaryNamesRegionAndEnv(t *testing.T) {
+	rep := makeReport(
+		labeledCase(passCase("tgt-a", "case-ttl", passStep("check-ttl")), "中国", "线上"),
+		labeledCase(failCase("tgt-b", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")), "欧洲", "线上"),
+	)
+
+	divs := Attribute(rep)
+	if len(divs) != 1 {
+		t.Fatalf("期望 1 条差异，得到 %d 条", len(divs))
+	}
+	d := divs[0]
+	if !strings.Contains(d.Summary, "欧洲") || !strings.Contains(d.Summary, "线上") {
+		t.Errorf("结论里没有区域/环境: %q", d.Summary)
+	}
+	if !strings.Contains(d.Summary, "中国") {
+		t.Errorf("结论里没有对照目标的区域: %q", d.Summary)
+	}
+	// ID 仍然是稳定的机器键。
+	if len(d.FailedTargets) != 1 || d.FailedTargets[0] != "tgt-b" {
+		t.Errorf("FailedTargets = %v，期望 [tgt-b]", d.FailedTargets)
+	}
+}
+
+// JSON 报告里每条用例结果都应带上该目标的 labels。
+func TestWriteJSONCarriesLabels(t *testing.T) {
+	rep := makeReport(
+		labeledCase(passCase("tgt-a", "case-ttl", passStep("check-ttl")), "中国", "线上"),
+	)
+
+	var buf bytes.Buffer
+	if err := WriteJSON(&buf, rep, Attribute(rep)); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	var got struct {
+		Cases []struct {
+			TargetID string            `json:"target_id"`
+			Labels   map[string]string `json:"labels"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("解析 JSON 失败: %v", err)
+	}
+	if len(got.Cases) != 1 || got.Cases[0].Labels["region"] != "中国" {
+		t.Errorf("JSON 报告里没有带上 labels: %s", buf.String())
+	}
+}
+
+// 一个连不上的目标，跑 N 条用例不应产出 N 条一模一样的连接层差异。
+func TestConnectionDivergenceCollapsedToOne(t *testing.T) {
+	rep := makeReport(
+		passCase("tgt-a", "case-1", passStep("s")),
+		passCase("tgt-a", "case-2", passStep("s")),
+		passCase("tgt-a", "case-3", passStep("s")),
+		connFailCase("tgt-b", "case-1", "TLS 握手超时"),
+		connFailCase("tgt-b", "case-2", "TLS 握手超时"),
+		connFailCase("tgt-b", "case-3", "TLS 握手超时"),
+	)
+
+	var conn []Divergence
+	for _, d := range Attribute(rep) {
+		if d.StepName == "" {
+			conn = append(conn, d)
+		}
+	}
+	if len(conn) != 1 {
+		t.Fatalf("期望 1 条连接层差异，得到 %d 条: %+v", len(conn), conn)
+	}
+}
+
+// 同名步骤（或都没命名）不能被归成同一个归因点。
+func TestAttributeGroupsByStepIndexNotOnlyName(t *testing.T) {
+	rep := makeReport(
+		passCase("tgt-a", "case-1", passStep(""), passStep("")),
+		// tgt-b 第一步通过、第二步失败：只应产出第二步的一条差异。
+		engine.CaseRun{
+			TargetID: "tgt-b",
+			CaseID:   "case-1",
+			Connection: engine.ConnResult{TargetID: "tgt-b", Connected: true, Subscribed: true, Status: engine.Pass},
+			Steps:      []engine.StepRun{passStep(""), failStep("", "ttl 期望 300，实际 600")},
+			Status:     engine.Fail,
+		},
+	)
+
+	var stepDivs []Divergence
+	for _, d := range Attribute(rep) {
+		if d.CaseID == "case-1" && d.StepName == "" && len(d.FailedTargets) > 0 {
+			// 连接层那条的 FailedTargets 为空（两边都连上了），不会走到这里。
+			stepDivs = append(stepDivs, d)
+		}
+	}
+	if len(stepDivs) != 1 {
+		t.Fatalf("期望 1 条步骤差异，得到 %d 条: %+v", len(stepDivs), stepDivs)
+	}
+	if len(stepDivs[0].FailedTargets) != 1 || stepDivs[0].FailedTargets[0] != "tgt-b" {
+		t.Errorf("FailedTargets = %v，期望 [tgt-b]", stepDivs[0].FailedTargets)
+	}
+}

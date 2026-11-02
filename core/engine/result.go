@@ -52,11 +52,14 @@ type StepRun struct {
 //   - Status == Blocked          → target was protected and not unlocked
 //   - Otherwise                  → CaseRun.Status = Pass
 type CaseRun struct {
-	TargetID   string
-	CaseID     string
-	Connection ConnResult
-	Steps      []StepRun
-	Status     Status
-	Elapsed    time.Duration
-	Note       string // 非错误的说明文字（如受保护目标被跳过的原因）
+	TargetID string
+	// TargetLabels 是这一格的区域/环境等分类信息。ID 是稳定的机器键，
+	// labels 才是人看得懂的那一面，必须一路带到报告和归因结论里。
+	TargetLabels map[string]string
+	CaseID       string
+	Connection   ConnResult
+	Steps        []StepRun
+	Status       Status
+	Elapsed      time.Duration
+	Note         string // 非错误的说明文字（如受保护目标被跳过的原因）
 }

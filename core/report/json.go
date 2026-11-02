@@ -14,21 +14,22 @@ import (
 // ---------------------------------------------------------------------------
 
 type jsonReport struct {
-	StartedAt   string          `json:"started_at"`
-	ElapsedMs   int64           `json:"elapsed_ms"`
-	Cases       []jsonCaseRun   `json:"cases"`
-	Summary     jsonSummary     `json:"summary"`
+	StartedAt   string           `json:"started_at"`
+	ElapsedMs   int64            `json:"elapsed_ms"`
+	Cases       []jsonCaseRun    `json:"cases"`
+	Summary     jsonSummary      `json:"summary"`
 	Divergences []jsonDivergence `json:"divergences"`
 }
 
 type jsonCaseRun struct {
-	TargetID   string         `json:"target_id"`
-	CaseID     string         `json:"case_id"`
-	Connection jsonConnResult `json:"connection"`
-	Steps      []jsonStepRun  `json:"steps"`
-	Status     string         `json:"status"`
-	ElapsedMs  int64          `json:"elapsed_ms"`
-	Note       string         `json:"note,omitempty"`
+	TargetID   string            `json:"target_id"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	CaseID     string            `json:"case_id"`
+	Connection jsonConnResult    `json:"connection"`
+	Steps      []jsonStepRun     `json:"steps"`
+	Status     string            `json:"status"`
+	ElapsedMs  int64             `json:"elapsed_ms"`
+	Note       string            `json:"note,omitempty"`
 }
 
 type jsonConnResult struct {
@@ -119,6 +120,7 @@ func toJSONCaseRun(c engine.CaseRun) jsonCaseRun {
 	}
 	return jsonCaseRun{
 		TargetID: c.TargetID,
+		Labels:   c.TargetLabels,
 		CaseID:   c.CaseID,
 		Connection: jsonConnResult{
 			Connected:  c.Connection.Connected,

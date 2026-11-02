@@ -20,8 +20,12 @@ type BrokerConfig struct {
 // Target represents one cell in the target matrix (a region x environment combination
 // with its own broker connection configuration).
 type Target struct {
-	ID        string            `yaml:"id"`
-	Labels    map[string]string `yaml:"labels"`
+	ID     string            `yaml:"id"`
+	Labels map[string]string `yaml:"labels"`
+	// Vars 是这一格自己的变量，在用例里通过 {{env.xxx}} 取用。
+	// 规范 §5.4：跨环境期望值本就不同时用变量表达，而不是复制一份用例。
+	// 优先级：目标的 vars > 进程环境变量（CI 仍可用环境变量注入）。
+	Vars      map[string]string `yaml:"vars"`
 	Broker    BrokerConfig      `yaml:"broker"`
 	Protected bool              `yaml:"protected"`
 	TimeoutMS *int              `yaml:"timeoutMs"`

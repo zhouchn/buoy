@@ -126,11 +126,27 @@ func resolveTimeout(w suite.Wait, t config.Target, def time.Duration) time.Durat
 	return t.Timeout(def)
 }
 
+// targetEnv builds the {{env.*}} map for one target: the process environment
+// as a base, overlaid with that target's own vars.
+//
+// 目标自己的 vars 优先于进程环境变量：用例作者在配置文件里按格写下的期望值
+// 是显式意图，不该被 CI 机器上碰巧同名的环境变量悄悄改写；同时保留进程环境
+// 作为兜底，CI 仍然可以注入没有写死在配置里的值。
+func targetEnv(t config.Target) map[string]string {
+	env := envMap()
+	for k, v := range t.Vars {
+		env[k] = v
+	}
+	return env
+}
+
 // connError builds a CaseRun with a connection-layer error and empty Steps.
-func connError(targetID, caseID string, start time.Time, errMsg string) CaseRun {
+func connError(t config.Target, caseID string, start time.Time, errMsg string) CaseRun {
+	targetID := t.ID
 	return CaseRun{
-		TargetID: targetID,
-		CaseID:   caseID,
+		TargetID:     targetID,
+		TargetLabels: t.Labels,
+		CaseID:       caseID,
 		Connection: ConnResult{
 			TargetID: targetID,
 			Status:   Error,
@@ -149,19 +165,19 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 
 	// --- Protocol pre-check (cheapest, earliest fail) ---
 	if err := protocolPrecheck(c, t); err != nil {
-		return connError(t.ID, c.ID, start, err.Error())
+		return connError(t, c.ID, start, err.Error())
 	}
 
 	// --- Resolve inputs (pre-dial check: fail fast with user-facing message) ---
 	resolvedInputs, err := c.ResolveInputs(inputs)
 	if err != nil {
-		return connError(t.ID, c.ID, start, msgInputResolve(c.ID, err))
+		return connError(t, c.ID, start, msgInputResolve(c.ID, err))
 	}
 
 	// --- Build scope (needed before pre-subscribe for wait topic rendering) ---
 	scope := vars.Scope{
 		Inputs: resolvedInputs,
-		Env:    envMap(),
+		Env:    targetEnv(t),
 	}
 
 	// --- Resolve credentials ---
@@ -169,7 +185,7 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 	if t.Broker.CredentialRef != "" {
 		cred, err := r.Creds.Resolve(t.Broker.CredentialRef)
 		if err != nil {
-			return connError(t.ID, c.ID, start, msgCredResolve(t.ID, t.Broker.CredentialRef, err))
+			return connError(t, c.ID, start, msgCredResolve(t.ID, t.Broker.CredentialRef, err))
 		}
 		username = cred.Username
 		password = cred.Password
@@ -178,7 +194,7 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 	// --- Render and collect all wait topics that need pre-subscription ---
 	subTopics, err := renderSubscribeTopics(c, scope)
 	if err != nil {
-		return connError(t.ID, c.ID, start, err.Error())
+		return connError(t, c.ID, start, err.Error())
 	}
 
 	// --- Dial ---
@@ -193,7 +209,7 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 		Password: password,
 	})
 	if err != nil {
-		cr := connError(t.ID, c.ID, start, msgDial(t.ID, err))
+		cr := connError(t, c.ID, start, msgDial(t.ID, err))
 		cr.Connection.Elapsed = time.Since(connStart)
 		return cr
 	}
@@ -212,11 +228,12 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 			conn.Elapsed = time.Since(connStart)
 			conn.Error = msgSubscribe(t.ID, topic, err)
 			return CaseRun{
-				TargetID:   t.ID,
-				CaseID:     c.ID,
-				Connection: conn,
-				Status:     Error,
-				Elapsed:    time.Since(start),
+				TargetID:     t.ID,
+				TargetLabels: t.Labels,
+				CaseID:       c.ID,
+				Connection:   conn,
+				Status:       Error,
+				Elapsed:      time.Since(start),
 			}
 		}
 	}
@@ -241,10 +258,11 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 	}
 
 	result := CaseRun{
-		TargetID:   t.ID,
-		CaseID:     c.ID,
-		Connection: conn,
-		Steps:      steps,
+		TargetID:     t.ID,
+		TargetLabels: t.Labels,
+		CaseID:       c.ID,
+		Connection:   conn,
+		Steps:        steps,
 	}
 	result.Status = deriveCaseStatus(result)
 	result.Elapsed = time.Since(start)

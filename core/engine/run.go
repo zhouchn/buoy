@@ -79,7 +79,8 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 			defer func() {
 				if rv := recover(); rv != nil {
 					results[idx] = targetResult{runs: []CaseRun{{
-						TargetID: t.ID,
+						TargetID:     t.ID,
+						TargetLabels: t.Labels,
 						Connection: ConnResult{
 							TargetID: t.ID,
 							Status:   Error,
@@ -94,7 +95,7 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 			for _, c := range cases {
 				// Protection lock: short-circuit before dial.
 				if t.Protected && !o.Unlock {
-					runs = append(runs, blockedRun(t.ID, c.ID))
+					runs = append(runs, blockedRun(t, c.ID))
 					continue
 				}
 				cr := r.RunCase(ctx, t, c, o.Inputs)
@@ -125,10 +126,12 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 // No network I/O occurs — this is the pre-dial short-circuit.
 // The explanation goes into Note (not ConnResult.Error) because this is a
 // safe, expected outcome, not an error.
-func blockedRun(targetID, caseID string) CaseRun {
+func blockedRun(t config.Target, caseID string) CaseRun {
+	targetID := t.ID
 	return CaseRun{
-		TargetID: targetID,
-		CaseID:   caseID,
+		TargetID:     targetID,
+		TargetLabels: t.Labels,
+		CaseID:       caseID,
 		Connection: ConnResult{
 			TargetID: targetID,
 			Status:   Blocked,

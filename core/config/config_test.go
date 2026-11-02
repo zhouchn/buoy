@@ -40,8 +40,12 @@ func TestLoadTargets(t *testing.T) {
 	if a.Broker.TLS != false {
 		t.Error("tgt-a: expected TLS false")
 	}
-	if a.Broker.Protocol != "3.1.1" {
-		t.Errorf("tgt-a: expected protocol %q, got %q", "3.1.1", a.Broker.Protocol)
+	if a.Broker.Protocol != "5" {
+		t.Errorf("tgt-a: expected protocol %q, got %q", "5", a.Broker.Protocol)
+	}
+	// C3: 每格自己的变量，用例里通过 {{env.*}} 取用。
+	if a.Vars["expected_ttl"] != "300" {
+		t.Errorf("tgt-a: expected vars.expected_ttl %q, got %q", "300", a.Vars["expected_ttl"])
 	}
 	if a.Broker.CredentialRef != "cred-a" {
 		t.Errorf("tgt-a: expected credentialRef %q, got %q", "cred-a", a.Broker.CredentialRef)
@@ -62,6 +66,9 @@ func TestLoadTargets(t *testing.T) {
 	}
 	if b.TimeoutMS == nil || *b.TimeoutMS != 9000 {
 		t.Errorf("tgt-b: expected TimeoutMS=9000, got %v", b.TimeoutMS)
+	}
+	if b.Vars["expected_ttl"] != "600" {
+		t.Errorf("tgt-b: expected vars.expected_ttl %q, got %q", "600", b.Vars["expected_ttl"])
 	}
 }
 
@@ -109,4 +116,3 @@ func TestRejectsInvalidProtocol(t *testing.T) {
 		t.Errorf("error should mention target ID 'tgt-bad', got: %s", errMsg)
 	}
 }
-
