@@ -1,0 +1,339 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/morn/buoy/core/mqttx"
+	"github.com/morn/buoy/core/mqttx/testbroker"
+
+	// Force registration of codecs and verifiers.
+	_ "github.com/morn/buoy/core/codec"
+	_ "github.com/morn/buoy/core/verify"
+)
+
+// --------------------------------------------------------------------------
+// helpers
+// --------------------------------------------------------------------------
+
+// writeFile creates a temporary file with the given content and returns its path.
+func writeFile(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(content), 0644); err != nil {
+		t.Fatalf("写文件 %s 失败: %v", p, err)
+	}
+	return p
+}
+
+// configYAML builds a minimal buoy.yaml for one target.
+func configYAML(host string, port int, targetID string) string {
+	return fmt.Sprintf(`defaultTimeoutMs: 5000
+clientIdPrefix: buoy-test
+targets:
+  - id: %s
+    broker:
+      host: %s
+      port: %d
+      protocol: "5"
+`, targetID, host, port)
+}
+
+// suiteYAML builds a minimal suite with one echo-based case.
+func suiteYAML(reqTopic, resTopic string) string {
+	return fmt.Sprintf(`name: cli-test
+cases:
+  - id: echo-case
+    steps:
+      - name: echo
+        publish:
+          topic: %s
+          payload: '{"v":1}'
+        wait:
+          mode: subscribe
+          topic: %s
+        assertions:
+          - kind: equals
+            path: body.v
+            expected: "1"
+`, reqTopic, resTopic)
+}
+
+// suiteYAMLFailing builds a suite that will fail assertion (expect 999 but echo returns 1).
+func suiteYAMLFailing(reqTopic, resTopic string) string {
+	return fmt.Sprintf(`name: cli-test-fail
+cases:
+  - id: fail-case
+    steps:
+      - name: check-val
+        publish:
+          topic: %s
+          payload: '{"v":1}'
+        wait:
+          mode: subscribe
+          topic: %s
+        assertions:
+          - kind: equals
+            path: body.v
+            expected: "999"
+`, reqTopic, resTopic)
+}
+
+// suiteWithInput builds a suite requiring an input parameter.
+func suiteWithInput(reqTopic, resTopic string) string {
+	return fmt.Sprintf(`name: cli-test-input
+cases:
+  - id: input-case
+    inputs:
+      - name: sn
+        label: 设备序列号
+        required: true
+    steps:
+      - name: send
+        publish:
+          topic: %s
+          payload: '{"sn":"{{inputs.sn}}"}'
+        wait:
+          mode: subscribe
+          topic: %s
+`, reqTopic, resTopic)
+}
+
+// startEcho subscribes to reqTopic and echoes back on resTopic.
+func startEcho(t *testing.T, host string, port int, reqTopic, resTopic string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	c, err := mqttx.Dial(ctx, mqttx.Options{
+		Host: host, Port: port, Protocol: "5",
+		ClientID: mqttx.NewClientID("echo-cli"),
+	})
+	if err != nil {
+		t.Fatalf("echo responder: dial failed: %v", err)
+	}
+	t.Cleanup(func() { c.Close() })
+
+	if err := c.Subscribe(ctx, reqTopic, 0); err != nil {
+		t.Fatalf("echo responder: subscribe failed: %v", err)
+	}
+
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg, ok := <-c.Incoming():
+				if !ok {
+					return
+				}
+				_ = c.Publish(ctx, mqttx.PublishMsg{
+					Topic: resTopic, Payload: msg.Raw, QoS: 0,
+				})
+			}
+		}
+	}()
+}
+
+// --------------------------------------------------------------------------
+// tests
+// --------------------------------------------------------------------------
+
+func TestRunExitsZeroOnSuccess(t *testing.T) {
+	host, port := testbroker.Start(t)
+	reqTopic, resTopic := "test/req/zero", "test/res/zero"
+	startEcho(t, host, port, reqTopic, resTopic)
+
+	dir := t.TempDir()
+	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	suitePath := writeFile(t, dir, "suite.yaml", suiteYAML(reqTopic, resTopic))
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"run", suitePath, "--config", cfgPath, "--target", "local"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("期望退出码 0，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRunExitsOneOnAssertionFailure(t *testing.T) {
+	host, port := testbroker.Start(t)
+	reqTopic, resTopic := "test/req/one", "test/res/one"
+	startEcho(t, host, port, reqTopic, resTopic)
+
+	dir := t.TempDir()
+	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	suitePath := writeFile(t, dir, "suite.yaml", suiteYAMLFailing(reqTopic, resTopic))
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"run", suitePath, "--config", cfgPath, "--target", "local"}, &stdout, &stderr)
+
+	if code != 1 {
+		t.Fatalf("期望退出码 1，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRunExitsTwoOnConnectionError(t *testing.T) {
+	dir := t.TempDir()
+	// Point to a port that nothing is listening on.
+	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML("127.0.0.1", 19999, "dead"))
+	suitePath := writeFile(t, dir, "suite.yaml", suiteYAML("a", "b"))
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"run", suitePath, "--config", cfgPath, "--target", "dead"}, &stdout, &stderr)
+
+	if code != 2 {
+		t.Fatalf("期望退出码 2，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRunExitsThreeOnMissingSuiteFile(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"run", "/no/such/file.yaml"}, &stdout, &stderr)
+
+	if code != 3 {
+		t.Fatalf("期望退出码 3，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "/no/such/file.yaml") {
+		t.Fatalf("错误信息应包含文件路径，实际:\n%s", stderr.String())
+	}
+}
+
+func TestInputFlagParsesKeyValue(t *testing.T) {
+	host, port := testbroker.Start(t)
+	reqTopic, resTopic := "test/req/input", "test/res/input"
+	startEcho(t, host, port, reqTopic, resTopic)
+
+	dir := t.TempDir()
+	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput(reqTopic, resTopic))
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"run", suitePath,
+		"--config", cfgPath,
+		"--target", "local",
+		"--input", "sn=SN123",
+	}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("期望退出码 0，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestMissingRequiredInputNamesLabel(t *testing.T) {
+	host, port := testbroker.Start(t)
+
+	dir := t.TempDir()
+	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput("a", "b"))
+
+	var stdout, stderr bytes.Buffer
+	// No --input flag: the required input "sn" (label "设备序列号") is missing.
+	code := run([]string{
+		"run", suitePath,
+		"--config", cfgPath,
+		"--target", "local",
+	}, &stdout, &stderr)
+
+	// Missing required input → engine produces Error status → exit code 2.
+	if code != 2 {
+		t.Fatalf("期望退出码 2，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	combined := stdout.String() + stderr.String()
+	if !strings.Contains(combined, "设备序列号") {
+		t.Fatalf("输出应包含参数标签「设备序列号」，实际:\n%s", combined)
+	}
+}
+
+func TestJSONFlagWritesReport(t *testing.T) {
+	host, port := testbroker.Start(t)
+	reqTopic, resTopic := "test/req/json", "test/res/json"
+	startEcho(t, host, port, reqTopic, resTopic)
+
+	dir := t.TempDir()
+	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	suitePath := writeFile(t, dir, "suite.yaml", suiteYAML(reqTopic, resTopic))
+	jsonPath := filepath.Join(dir, "report.json")
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"run", suitePath,
+		"--config", cfgPath,
+		"--target", "local",
+		"--json", jsonPath,
+	}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("期望退出码 0，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+
+	data, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatalf("读取 JSON 报告失败: %v", err)
+	}
+
+	var rep map[string]any
+	if err := json.Unmarshal(data, &rep); err != nil {
+		t.Fatalf("JSON 报告不是合法 JSON: %v", err)
+	}
+	if _, ok := rep["summary"]; !ok {
+		t.Fatal("JSON 报告缺少 summary 字段")
+	}
+	if _, ok := rep["cases"]; !ok {
+		t.Fatal("JSON 报告缺少 cases 字段")
+	}
+}
+
+func TestCheckDoesNotPublish(t *testing.T) {
+	host, port, counter := testbroker.StartWithCounter(t)
+
+	dir := t.TempDir()
+	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"check", "--config", cfgPath, "--target", "local"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("期望退出码 0，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+
+	// The publish count must be zero — check connects but never publishes.
+	if c := counter.Count(); c != 0 {
+		t.Fatalf("check 不应发布消息，但 broker 计数器为 %d", c)
+	}
+
+	// Positive control: verify the counter can detect publishes by actually
+	// publishing through the same broker. This ensures the hook is working.
+	ctx := context.Background()
+	client, err := mqttx.Dial(ctx, mqttx.Options{
+		Host: host, Port: port, Protocol: "5",
+		ClientID: mqttx.NewClientID("verify-counter"),
+	})
+	if err != nil {
+		t.Fatalf("验证计数器: 连接失败: %v", err)
+	}
+	defer client.Close()
+	if err := client.Publish(ctx, mqttx.PublishMsg{
+		Topic: "test/verify-counter", Payload: []byte("x"),
+	}); err != nil {
+		t.Fatalf("验证计数器: 发布失败: %v", err)
+	}
+	// Poll until broker has processed the publish (no bare time.Sleep).
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if counter.Count() > 0 {
+			return // positive control passed
+		}
+		runtime.Gosched()
+	}
+	t.Fatal("阳性对照失败: 计数器 hook 未工作")
+}
