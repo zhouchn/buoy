@@ -44,6 +44,18 @@ type Config struct {
 	Targets          []Target `yaml:"targets"`
 	DefaultTimeoutMS int      `yaml:"defaultTimeoutMs"`
 	ClientIDPrefix   string   `yaml:"clientIdPrefix"`
+	// ConnectTimeoutMS 是连接（含握手）的期限，两种协议共用。
+	// 零值交给 mqttx 的默认值。
+	ConnectTimeoutMS int `yaml:"connectTimeoutMs"`
+}
+
+// ConnectTimeout returns the configured connect timeout, or zero to let the
+// transport layer apply its default.
+func (c *Config) ConnectTimeout() time.Duration {
+	if c == nil || c.ConnectTimeoutMS <= 0 {
+		return 0
+	}
+	return time.Duration(c.ConnectTimeoutMS) * time.Millisecond
 }
 
 // validProtocols lists the allowed MQTT protocol versions.

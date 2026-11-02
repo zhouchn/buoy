@@ -246,7 +246,7 @@ func TestMissingRequiredInputNamesLabel(t *testing.T) {
 
 	// Missing required input is a usage error → exit code 3 (pre-checked in CLI).
 	if code != 3 {
-		t.Fatalf("期望退出码 2，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+		t.Fatalf("期望退出码 3，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
 	}
 	if !strings.Contains(stderr.String(), "设备序列号") {
 		t.Fatalf("错误信息应包含参数标签「设备序列号」，实际:\n%s", stderr.String())
@@ -370,4 +370,57 @@ func TestCheckDoesNotPublish(t *testing.T) {
 		runtime.Gosched()
 	}
 	t.Fatal("阳性对照失败: 计数器 hook 未工作")
+}
+
+// --------------------------------------------------------------------------
+// I3: 用例写法错误不能报成连接层故障
+//
+// 规范 §4 的核心价值就是「连接层 / 业务层」分得清。correlation 模式配
+// 3.1.1 目标是 YAML 写法问题，和「broker 挂了」是两回事；而且 CLI 拿着
+// suite 和 config 的那一刻就知道，和缺参数完全对称，应当同样退出 3。
+// --------------------------------------------------------------------------
+
+// configYAMLProtocol builds a buoy.yaml for one target with a given protocol.
+func configYAMLProtocol(host string, port int, targetID, protocol string) string {
+	return fmt.Sprintf(`defaultTimeoutMs: 5000
+clientIdPrefix: buoy-test
+targets:
+  - id: %s
+    broker:
+      host: %s
+      port: %d
+      protocol: "%s"
+`, targetID, host, port, protocol)
+}
+
+func TestCorrelationOn311TargetExitsThree(t *testing.T) {
+	host, port := testbroker.Start(t)
+
+	dir := t.TempDir()
+	cfgPath := writeFile(t, dir, "buoy.yaml", configYAMLProtocol(host, port, "legacy", "3.1.1"))
+	suitePath := writeFile(t, dir, "suite.yaml", `name: cli-test-corr
+cases:
+  - id: corr-case
+    steps:
+      - name: 查询
+        publish:
+          topic: cmd/x/query
+          payload: '{}'
+        wait:
+          mode: correlation
+          topic: reply/x/query
+`)
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"run", suitePath, "--config", cfgPath, "--target", "legacy"}, &stdout, &stderr)
+
+	if code != 3 {
+		t.Fatalf("期望退出码 3（用法错误），实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	out := stderr.String()
+	for _, want := range []string{"corr-case", "查询", "legacy", "3.1.1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("错误信息里应当点名 %q，实际:\n%s", want, out)
+		}
+	}
 }

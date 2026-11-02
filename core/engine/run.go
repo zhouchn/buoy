@@ -246,13 +246,14 @@ func (r *Runner) probeTarget(ctx context.Context, t config.Target) ConnResult {
 	}
 
 	client, err := mqttx.Dial(ctx, mqttx.Options{
-		Host:     t.Broker.Host,
-		Port:     t.Broker.Port,
-		TLS:      t.Broker.TLS,
-		Protocol: t.Broker.Protocol,
-		ClientID: mqttx.NewClientID(r.Cfg.ClientIDPrefix),
-		Username: username,
-		Password: password,
+		Host:           t.Broker.Host,
+		Port:           t.Broker.Port,
+		TLS:            t.Broker.TLS,
+		Protocol:       t.Broker.Protocol,
+		ClientID:       mqttx.NewClientID(r.Cfg.ClientIDPrefix),
+		Username:       username,
+		Password:       password,
+		ConnectTimeout: r.Cfg.ConnectTimeout(),
 	})
 	if err != nil {
 		return ConnResult{

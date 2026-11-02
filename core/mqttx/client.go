@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	"github.com/morn/buoy/core/message"
 )
@@ -121,6 +122,9 @@ func msgSubackReason(code byte) string {
 	}
 }
 
+// DefaultConnectTimeout 是未显式配置时的连接超时。
+const DefaultConnectTimeout = 10 * time.Second
+
 // Options 配置一个 MQTT 连接。
 type Options struct {
 	Host     string
@@ -130,6 +134,18 @@ type Options struct {
 	ClientID string
 	Username string
 	Password string
+	// ConnectTimeout 是建立连接（含 TCP、TLS 与 MQTT 握手）的期限。
+	// 零值表示 DefaultConnectTimeout。两种协议必须用同一个期限，否则
+	// 并排比较时延这件事本身就是错的。
+	ConnectTimeout time.Duration
+}
+
+// connectTimeout 返回生效的连接超时。
+func (o Options) connectTimeout() time.Duration {
+	if o.ConnectTimeout <= 0 {
+		return DefaultConnectTimeout
+	}
+	return o.ConnectTimeout
 }
 
 // PublishMsg 是一条待发布的消息。

@@ -1,9 +1,11 @@
 package report
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"sort"
+	"unicode/utf8"
 
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/message"
@@ -52,9 +54,14 @@ type jsonStepRun struct {
 }
 
 type jsonMessage struct {
-	Topic      string            `json:"topic"`
-	Body       any               `json:"body,omitempty"`
-	Properties map[string]string `json:"properties,omitempty"`
+	Topic string `json:"topic"`
+	Body  any    `json:"body,omitempty"`
+	// Raw 是响应原文。规范 §5.4 要求失败时呈现响应原文，§5.5 要求原始字节
+	// 视图始终可看。解不开的消息会被验证器跳过、Body 为空，那一刻恰恰是最
+	// 需要原始字节的时候。
+	Raw         string            `json:"raw,omitempty"`
+	RawEncoding string            `json:"raw_encoding,omitempty"` // "text" | "base64"
+	Properties  map[string]string `json:"properties,omitempty"`
 }
 
 type jsonAssertResult struct {
@@ -162,11 +169,23 @@ func toJSONMessage(m *message.Message) *jsonMessage {
 	if m == nil {
 		return nil
 	}
-	return &jsonMessage{
+	jm := &jsonMessage{
 		Topic:      m.Topic,
 		Body:       m.Body,
 		Properties: m.Properties,
 	}
+	if len(m.Raw) > 0 {
+		// 能当文本看就当文本看；否则 base64，并在字段里写明是哪一种，
+		// 读的人不用猜。
+		if utf8.Valid(m.Raw) {
+			jm.Raw = string(m.Raw)
+			jm.RawEncoding = "text"
+		} else {
+			jm.Raw = base64.StdEncoding.EncodeToString(m.Raw)
+			jm.RawEncoding = "base64"
+		}
+	}
+	return jm
 }
 
 func toJSONSummary(s engine.Summary) jsonSummary {

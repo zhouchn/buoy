@@ -23,6 +23,12 @@ type clientV5 struct {
 }
 
 func dialV5(ctx context.Context, o Options) (Client, error) {
+	// 拨号和 MQTT 握手都在这个期限内完成；没有它，一个端口通但不回 CONNACK
+	// 的 broker 会把调用方挂到操作系统的 TCP 超时（约两分钟），而同一批里的
+	// 3.1.1 目标 10 秒就报出来了。
+	ctx, cancel := context.WithTimeout(ctx, o.connectTimeout())
+	defer cancel()
+
 	addr := fmt.Sprintf("%s:%d", o.Host, o.Port)
 
 	var conn net.Conn

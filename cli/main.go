@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
@@ -124,9 +126,13 @@ func parseTargets(targetFlag string, allFlag bool) []string {
 	return strings.Split(targetFlag, ",")
 }
 
-// newContext returns a background context for command execution.
-func newContext() context.Context {
-	return context.Background()
+// newContext returns a context cancelled on Ctrl-C, plus its stop function.
+//
+// 没有这个处理，Ctrl-C 会直接杀掉进程，已经跑完的那些目标的结果就全丢了。
+// 取消后 Run 会收束并照常打印报告——这正是「等了半天不知道卡在哪」时用户
+// 最需要的东西。
+func newContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 }
 
 // extractPositional removes the first non-flag argument from args and returns

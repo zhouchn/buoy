@@ -64,10 +64,11 @@ type Publish struct {
 
 // Wait describes what to wait for after publishing.
 type Wait struct {
-	Verifier   string             `yaml:"verifier"`   // "" 视为 "mqtt"
-	Mode       string             `yaml:"mode"`       // "subscribe" | "correlation"
-	Topic      string             `yaml:"topic"`      // subscribe 模式的订阅 topic
-	Match      []assert.Assertion `yaml:"match"`      // subscribe 模式下用于认领消息的内容特征
+	Verifier   string             `yaml:"verifier"` // "" 视为 "mqtt"
+	Mode       string             `yaml:"mode"`     // "subscribe" | "correlation"
+	Topic      string             `yaml:"topic"`    // subscribe 模式的订阅 topic
+	Match      []assert.Assertion `yaml:"match"`    // subscribe 模式下用于认领消息的内容特征
+	Codec      string             `yaml:"codec"`    // 响应解码方式，"" 视为 "json"
 	TimeoutMS  *int               `yaml:"timeoutMs"`
 	ExpectNone bool               `yaml:"expectNone"`
 }
@@ -82,12 +83,12 @@ type Step struct {
 
 // Case is a single test case with ordered steps.
 type Case struct {
-	ID          string  `yaml:"id"`
-	Name        string  `yaml:"name"`
-	Description string  `yaml:"description"`
+	ID          string   `yaml:"id"`
+	Name        string   `yaml:"name"`
+	Description string   `yaml:"description"`
 	Tags        []string `yaml:"tags"`
-	Inputs      []Input `yaml:"inputs"`
-	Steps       []Step  `yaml:"steps"`
+	Inputs      []Input  `yaml:"inputs"`
+	Steps       []Step   `yaml:"steps"`
 }
 
 // Suite is the top-level container loaded from a YAML file.

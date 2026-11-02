@@ -2,6 +2,7 @@ package report
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/morn/buoy/core/assert"
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/message"
 )
 
 // ---------------------------------------------------------------------------
@@ -530,8 +532,8 @@ func TestAttributeGroupsByStepIndexNotOnlyName(t *testing.T) {
 		passCase("tgt-a", "case-1", passStep(""), passStep("")),
 		// tgt-b 第一步通过、第二步失败：只应产出第二步的一条差异。
 		engine.CaseRun{
-			TargetID: "tgt-b",
-			CaseID:   "case-1",
+			TargetID:   "tgt-b",
+			CaseID:     "case-1",
 			Connection: engine.ConnResult{TargetID: "tgt-b", Connected: true, Subscribed: true, Status: engine.Pass},
 			Steps:      []engine.StepRun{passStep(""), failStep("", "ttl 期望 300，实际 600")},
 			Status:     engine.Fail,
@@ -550,5 +552,51 @@ func TestAttributeGroupsByStepIndexNotOnlyName(t *testing.T) {
 	}
 	if len(stepDivs[0].FailedTargets) != 1 || stepDivs[0].FailedTargets[0] != "tgt-b" {
 		t.Errorf("FailedTargets = %v，期望 [tgt-b]", stepDivs[0].FailedTargets)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// I4: 失败时必须能看到响应原文。验证器会跳过解不开的消息，Body 为空的那一刻
+// 恰恰是最需要原始字节的时候，而报告以前只带 topic / body / properties。
+// ---------------------------------------------------------------------------
+
+func TestWriteJSONCarriesRawPayload(t *testing.T) {
+	cr := failCase("tgt-a", "case-1", failStep("s1", "ttl 期望 300，实际 600"))
+	cr.Steps[0].Received = &message.Message{
+		Topic: "data/SN1/status",
+		Raw:   []byte(`{"ttl":600}`), // 合法 UTF-8 → 文本形式
+	}
+	cr.Steps[0].Sent = &message.Message{
+		Topic: "cmd/SN1/report",
+		Raw:   []byte{0x00, 0xff, 0xfe}, // 非 UTF-8 → base64
+	}
+
+	var buf bytes.Buffer
+	if err := WriteJSON(&buf, makeReport(cr), nil); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	var got struct {
+		Cases []struct {
+			Steps []struct {
+				Sent struct {
+					Raw         string `json:"raw"`
+					RawEncoding string `json:"raw_encoding"`
+				} `json:"sent"`
+				Received struct {
+					Raw         string `json:"raw"`
+					RawEncoding string `json:"raw_encoding"`
+				} `json:"received"`
+			} `json:"steps"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("解析 JSON 失败: %v", err)
+	}
+	step := got.Cases[0].Steps[0]
+	if step.Received.RawEncoding != "text" || step.Received.Raw != `{"ttl":600}` {
+		t.Errorf("收到的消息原文丢了: %+v", step.Received)
+	}
+	if step.Sent.RawEncoding != "base64" || step.Sent.Raw != base64.StdEncoding.EncodeToString([]byte{0x00, 0xff, 0xfe}) {
+		t.Errorf("二进制原文应当是 base64 并标明编码: %+v", step.Sent)
 	}
 }

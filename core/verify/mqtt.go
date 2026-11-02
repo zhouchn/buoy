@@ -33,10 +33,11 @@ func (m *MQTT) Name() string { return "mqtt" }
 // If nothing arrives, Message is nil and TimedOut is false.
 func (m *MQTT) Verify(ctx context.Context, r Request) (Outcome, error) {
 	// Resolve codec upfront so we fail fast on a misconfigured codec.
-	// Wait has no Codec field; response decoding defaults to json.
-	c, err := codec.Get("")
+	// 空值视为 json。编解码插槽必须两侧都接上：只接请求侧的话，注册一个
+	// protobuf 编解码器能编请求、却永远解不了响应。
+	c, err := codec.Get(r.Wait.Codec)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("%s: %w", msgCodecNotFound("json"), err)
+		return Outcome{}, fmt.Errorf("%s: %w", msgCodecNotFound(r.Wait.Codec), err)
 	}
 
 	start := time.Now()

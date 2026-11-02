@@ -21,6 +21,10 @@ type clientV311 struct {
 }
 
 func dialV311(ctx context.Context, o Options) (Client, error) {
+	// 和 v5 用同一个期限。
+	ctx, cancel := context.WithTimeout(ctx, o.connectTimeout())
+	defer cancel()
+
 	inc := newIncoming()
 
 	opts := pahov3.NewClientOptions()
@@ -35,7 +39,7 @@ func dialV311(ctx context.Context, o Options) (Client, error) {
 	opts.SetCleanSession(true)
 	opts.SetAutoReconnect(false)
 	opts.SetConnectRetry(false)
-	opts.SetConnectTimeout(10 * time.Second)
+	opts.SetConnectTimeout(o.connectTimeout())
 	opts.SetKeepAlive(30 * time.Second)
 
 	if o.Username != "" {

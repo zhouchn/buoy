@@ -164,7 +164,7 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 	defaultTimeout := time.Duration(r.Cfg.DefaultTimeoutMS) * time.Millisecond
 
 	// --- Protocol pre-check (cheapest, earliest fail) ---
-	if err := protocolPrecheck(c, t); err != nil {
+	if err := ProtocolPrecheck(c, t); err != nil {
 		return connError(t, c.ID, start, err.Error())
 	}
 
@@ -200,13 +200,14 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 	// --- Dial ---
 	connStart := time.Now()
 	client, err := mqttx.Dial(ctx, mqttx.Options{
-		Host:     t.Broker.Host,
-		Port:     t.Broker.Port,
-		TLS:      t.Broker.TLS,
-		Protocol: t.Broker.Protocol,
-		ClientID: mqttx.NewClientID(r.Cfg.ClientIDPrefix),
-		Username: username,
-		Password: password,
+		Host:           t.Broker.Host,
+		Port:           t.Broker.Port,
+		TLS:            t.Broker.TLS,
+		Protocol:       t.Broker.Protocol,
+		ClientID:       mqttx.NewClientID(r.Cfg.ClientIDPrefix),
+		Username:       username,
+		Password:       password,
+		ConnectTimeout: r.Cfg.ConnectTimeout(),
 	})
 	if err != nil {
 		cr := connError(t, c.ID, start, msgDial(t.ID, err))
@@ -269,8 +270,12 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 	return result
 }
 
-// protocolPrecheck checks that no step uses correlation mode on a 3.1.1 target.
-func protocolPrecheck(c suite.Case, t config.Target) error {
+// ProtocolPrecheck checks that no step uses correlation mode on a 3.1.1 target.
+//
+// 这是用例写法问题，不是连接层故障。CLI 在装载 suite 和 config 之后就会
+// 调用它并以用法错误退出；引擎这里保留同一道检查作为兜底（库的使用者不一定
+// 经过 CLI）。
+func ProtocolPrecheck(c suite.Case, t config.Target) error {
 	if t.Broker.Protocol != "3.1.1" {
 		return nil
 	}

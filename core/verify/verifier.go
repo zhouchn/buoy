@@ -23,6 +23,9 @@ func msgUnknownVerifier(name string) string {
 }
 
 func msgCodecNotFound(name string) string {
+	if name == "" {
+		name = "json"
+	}
 	return fmt.Sprintf("获取编解码器 %q 失败", name)
 }
 

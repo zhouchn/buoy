@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -278,3 +280,67 @@ func TestV311RejectsCorrelationData(t *testing.T) {
 
 // TestDropOldestWhenIncomingFull 在 incoming_test.go（package mqttx）中，
 // 直接测试 incomingChan.push 的 drop-oldest 逻辑，避免网络时序依赖。
+
+// --------------------------------------------------------------------------
+// I5: 两种协议必须用同一个连接超时
+//
+// v3.1.1 以前硬编码 10 秒，v5 则完全没有期限：buoy check --all 碰上一个连不
+// 上的 v5 区域要挂到操作系统的 TCP 超时（约两分钟），而同一批里的 3.1.1 区域
+// 10 秒就报出来了。一个卖点是「并排比较响应时延」的工具，这种不对称本身
+// 就是正确性问题。
+// --------------------------------------------------------------------------
+
+// startSilentListener accepts TCP connections and never answers.
+// 它模拟一个「端口通、但 MQTT 握手永远不回」的 broker。
+func startSilentListener(t *testing.T) (string, int) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("监听失败: %v", err)
+	}
+	t.Cleanup(func() { l.Close() })
+
+	var mu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				mu.Lock()
+				for _, h := range held {
+					h.Close()
+				}
+				mu.Unlock()
+				return
+			}
+			mu.Lock()
+			held = append(held, c)
+			mu.Unlock()
+		}
+	}()
+	return "127.0.0.1", l.Addr().(*net.TCPAddr).Port
+}
+
+func TestConnectTimeoutHonouredByBothProtocols(t *testing.T) {
+	host, port := startSilentListener(t)
+
+	for _, protocol := range []string{"5", "3.1.1"} {
+		t.Run("protocol-"+protocol, func(t *testing.T) {
+			start := time.Now()
+			_, err := mqttx.Dial(context.Background(), mqttx.Options{
+				Host:           host,
+				Port:           port,
+				Protocol:       protocol,
+				ClientID:       mqttx.NewClientID("timeout-test"),
+				ConnectTimeout: 300 * time.Millisecond,
+			})
+			elapsed := time.Since(start)
+			if err == nil {
+				t.Fatal("期望连接超时失败")
+			}
+			if elapsed > 5*time.Second {
+				t.Errorf("连接耗时 %v，应当在 ConnectTimeout(300ms) 后就返回", elapsed)
+			}
+		})
+	}
+}

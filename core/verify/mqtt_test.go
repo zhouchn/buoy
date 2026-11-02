@@ -3,11 +3,13 @@ package verify
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/morn/buoy/core/assert"
-	_ "github.com/morn/buoy/core/codec" // registers json codec via init()
+	"github.com/morn/buoy/core/codec"
 	"github.com/morn/buoy/core/message"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/suite"
@@ -388,5 +390,67 @@ func TestExpectNoneSubscribeModeClaimsOwnTopic(t *testing.T) {
 	}
 	if out.Message == nil || out.Message.Topic != "error/SN1/fatal" {
 		t.Fatalf("期望认领 error/SN1/fatal，实际 %+v", out.Message)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// I2: 编解码插槽以前只接在请求侧（suite.Publish 有 Codec，suite.Wait 没有），
+// 注册一个 protobuf 编解码器能编请求、却永远解不了响应。
+// ---------------------------------------------------------------------------
+
+// rot13Codec 是一个只在测试里注册的非 JSON 编解码器。
+type rot13Codec struct{}
+
+func (rot13Codec) Name() string { return "test-rot13" }
+func (rot13Codec) Decode(raw []byte) (any, error) {
+	out := make([]byte, len(raw))
+	for i, b := range raw {
+		switch {
+		case b >= 'a' && b <= 'z':
+			out[i] = 'a' + (b-'a'+13)%26
+		default:
+			out[i] = b
+		}
+	}
+	return map[string]any{"text": string(out)}, nil
+}
+func (rot13Codec) Encode(v any) ([]byte, error) { return []byte(fmt.Sprint(v)), nil }
+
+func TestWaitCodecDecodesResponse(t *testing.T) {
+	codec.Register(rot13Codec{})
+
+	fc := newFakeClient()
+	fc.send(newMsg("res/topic", []byte("uryyb"), nil))
+
+	v := &MQTT{}
+	out, err := v.Verify(context.Background(), Request{
+		Client:  fc,
+		Wait:    suite.Wait{Mode: "subscribe", Topic: "res/topic", Codec: "test-rot13"},
+		Timeout: 500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out.Message == nil {
+		t.Fatal("期望认领到消息")
+	}
+	body, ok := out.Message.Body.(map[string]any)
+	if !ok || body["text"] != "hello" {
+		t.Errorf("响应没有用 wait.codec 解码，Body = %#v", out.Message.Body)
+	}
+}
+
+func TestWaitCodecUnknownIsReported(t *testing.T) {
+	v := &MQTT{}
+	_, err := v.Verify(context.Background(), Request{
+		Client:  newFakeClient(),
+		Wait:    suite.Wait{Mode: "subscribe", Topic: "x", Codec: "no-such-codec"},
+		Timeout: 50 * time.Millisecond,
+	})
+	if err == nil {
+		t.Fatal("期望报出编解码器不存在的错误")
+	}
+	if !strings.Contains(err.Error(), "no-such-codec") {
+		t.Errorf("错误里应当点名 no-such-codec: %v", err)
 	}
 }

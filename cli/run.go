@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/report"
 	"github.com/morn/buoy/core/suite"
@@ -145,16 +146,6 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		tags = strings.Split(*tagFlag, ",")
 	}
 
-	// Pre-check required inputs before dialing any broker. Missing inputs
-	// are a usage error (exit 3), not an infrastructure error (exit 2).
-	cases := s.FilterByTags(tags)
-	for _, c := range cases {
-		if _, err := c.ResolveInputs(inputs.m); err != nil {
-			fmt.Fprintln(stderr, msgMissingInput(c.ID, err))
-			return exitUsageError
-		}
-	}
-
 	// Build options.
 	opts := engine.RunOptions{
 		TargetIDs: parseTargets(*targetFlag, *allFlag),
@@ -163,9 +154,31 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		Unlock:    *unlockFlag,
 	}
 
+	// Pre-check case-authoring errors before dialing any broker. 这些是用法
+	// 错误（退出 3），不是基础设施故障（退出 2）——规范 §4 的核心价值就是
+	// 「分得清 broker 挂了还是业务逻辑变了」，把 YAML 写错塞进「连不上」那
+	// 一桶里正好砸掉这个价值。
+	cases := s.FilterByTags(tags)
+	for _, c := range cases {
+		// 缺必填参数。
+		if _, err := c.ResolveInputs(inputs.m); err != nil {
+			fmt.Fprintln(stderr, msgMissingInput(c.ID, err))
+			return exitUsageError
+		}
+		// correlation 模式配 3.1.1 目标：和缺参数一样，此刻就能知道。
+		for _, t := range selectedTargets(cfg, opts.TargetIDs) {
+			if err := engine.ProtocolPrecheck(c, t); err != nil {
+				fmt.Fprintln(stderr, err)
+				return exitUsageError
+			}
+		}
+	}
+
 	// Execute.
 	runner := &engine.Runner{Cfg: cfg, Creds: credStore}
-	rep := runner.Run(newContext(), s, opts)
+	ctx, stop := newContext()
+	defer stop()
+	rep := runner.Run(ctx, s, opts)
 
 	// Terminal output.
 	targetCount := len(cfg.Targets)
@@ -221,6 +234,22 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 
 	return exitCodeFromSummary(rep.Summary)
+}
+
+// selectedTargets returns the targets this run will touch. An empty id list
+// means all targets; unknown ids are left to the engine, which reports them
+// as a named "target not found" result.
+func selectedTargets(cfg *config.Config, ids []string) []config.Target {
+	if len(ids) == 0 {
+		return cfg.Targets
+	}
+	var out []config.Target
+	for _, id := range ids {
+		if t, ok := cfg.Target(id); ok {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // writeJSONReport creates the file, writes the report, and checks Close.

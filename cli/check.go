@@ -56,7 +56,9 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	targetIDs := parseTargets(*targetFlag, *allFlag)
 
 	runner := &engine.Runner{Cfg: cfg, Creds: credStore}
-	results := runner.Check(newContext(), targetIDs)
+	ctx, stop := newContext()
+	defer stop()
+	results := runner.Check(ctx, targetIDs)
 
 	// Compute target count for header.
 	targetCount := len(cfg.Targets)
