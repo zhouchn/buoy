@@ -160,6 +160,13 @@ func connError(t config.Target, caseID string, start time.Time, errMsg string) C
 
 // RunCase executes a single case against a target and returns the structured result.
 func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inputs map[string]string) CaseRun {
+	return r.runCase(ctx, t, c, inputs, nil)
+}
+
+// runCase is RunCase plus the progress event stream. The exported signature is
+// kept emitter-free: a caller that only wants the result should not have to
+// know the stream exists. A nil emitter emits nothing.
+func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inputs map[string]string, em *emitter) CaseRun {
 	start := time.Now()
 	defaultTimeout := time.Duration(r.Cfg.DefaultTimeoutMS) * time.Millisecond
 
@@ -212,6 +219,7 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 	if err != nil {
 		cr := connError(t, c.ID, start, msgDial(t.ID, err))
 		cr.Connection.Elapsed = time.Since(connStart)
+		em.emit(Event{Kind: Connected, TargetID: t.ID, CaseID: c.ID, Conn: &cr.Connection})
 		return cr
 	}
 	defer client.Close()
@@ -228,7 +236,7 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 			conn.Status = Error
 			conn.Elapsed = time.Since(connStart)
 			conn.Error = msgSubscribe(t.ID, topic, err)
-			return CaseRun{
+			cr := CaseRun{
 				TargetID:     t.ID,
 				TargetLabels: t.Labels,
 				CaseID:       c.ID,
@@ -236,6 +244,8 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 				Status:       Error,
 				Elapsed:      time.Since(start),
 			}
+			em.emit(Event{Kind: Connected, TargetID: t.ID, CaseID: c.ID, Conn: &cr.Connection})
+			return cr
 		}
 	}
 
@@ -243,19 +253,29 @@ func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inp
 	conn.Status = Pass
 	conn.Elapsed = time.Since(connStart)
 
+	// 连接层已经定稿，先把它发出去：泳道可以立刻画出「连上了」，
+	// 而不必等第一步跑完。这正是下面 result.Connection 里的那个值。
+	em.emit(Event{Kind: Connected, TargetID: t.ID, CaseID: c.ID, Conn: &conn})
+
 	// --- Execute steps ---
 	steps := make([]StepRun, len(c.Steps))
 	failed := false
 	for i, step := range c.Steps {
 		if failed {
 			steps[i] = StepRun{Name: step.Name, Status: Skipped}
-			continue
+		} else {
+			sr := r.executeStep(ctx, client, step, c, t, defaultTimeout, &scope)
+			steps[i] = sr
+			if sr.Status != Pass {
+				failed = true
+			}
 		}
-		sr := r.executeStep(ctx, client, step, c, t, defaultTimeout, &scope)
-		steps[i] = sr
-		if sr.Status != Pass {
-			failed = true
-		}
+		// Skipped steps are emitted too: the lane must show every step of the
+		// case, not stop at the one that broke.
+		em.emit(Event{
+			Kind: StepFinished, TargetID: t.ID, CaseID: c.ID,
+			StepIndex: i, Step: &steps[i],
+		})
 	}
 
 	result := CaseRun{

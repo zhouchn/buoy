@@ -20,6 +20,10 @@ type RunOptions struct {
 	Tags      []string          // 空 = 全部用例
 	Inputs    map[string]string // 用户输入参数
 	Unlock    bool              // 显式解锁受保护目标
+
+	// OnEvent receives execution events while the run is in progress.
+	// nil 表示不发射。回调由引擎串行调用（见 emitter），消费方无需加锁。
+	OnEvent func(Event)
 }
 
 // Summary aggregates outcome counts for a run.
@@ -72,13 +76,15 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 	}
 	results := make([]targetResult, len(targets))
 
+	em := &emitter{fn: o.OnEvent}
+
 	var wg sync.WaitGroup
 	for i, tgt := range targets {
 		wg.Add(1)
 		go func(idx int, t config.Target) {
 			defer func() {
 				if rv := recover(); rv != nil {
-					results[idx] = targetResult{runs: []CaseRun{{
+					panicked := CaseRun{
 						TargetID:     t.ID,
 						TargetLabels: t.Labels,
 						Connection: ConnResult{
@@ -87,19 +93,30 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 							Error:    msgTargetPanic(t.ID, rv),
 						},
 						Status: Error,
-					}}}
+					}
+					results[idx] = targetResult{runs: []CaseRun{panicked}}
+					em.emit(Event{Kind: CaseFinished, TargetID: t.ID, Case: &panicked})
 				}
+				// 即使发生 panic 也要收尾：否则界面上这条泳道永远停在「运行中」。
+				em.emit(Event{Kind: TargetFinished, TargetID: t.ID})
 				wg.Done()
 			}()
+			em.emit(Event{Kind: TargetStarted, TargetID: t.ID})
 			var runs []CaseRun
 			for _, c := range cases {
 				// Protection lock: short-circuit before dial.
+				// 没有拨号，所以不发 Connected；但 CaseFinished 必须照发，
+				// 否则 GUI 的这一格永远等不到结果。
+				var cr CaseRun
 				if t.Protected && !o.Unlock {
-					runs = append(runs, blockedRun(t, c.ID))
-					continue
+					cr = blockedRun(t, c.ID)
+				} else {
+					cr = r.runCase(ctx, t, c, o.Inputs, em)
 				}
-				cr := r.RunCase(ctx, t, c, o.Inputs)
 				runs = append(runs, cr)
+				em.emit(Event{
+					Kind: CaseFinished, TargetID: t.ID, CaseID: c.ID, Case: &cr,
+				})
 			}
 			results[idx] = targetResult{runs: runs}
 		}(i, tgt)
