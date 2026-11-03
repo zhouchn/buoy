@@ -10,10 +10,11 @@ import (
 	"github.com/morn/buoy/core/engine"
 )
 
-// Divergence describes a cross-target inconsistency at one (CaseID, StepName) point.
-// StepName is empty for connection-layer divergences.
+// Divergence describes a cross-target inconsistency at one (CaseID, StepIndex) point.
+// StepIndex is -1 for connection-layer divergences.
 type Divergence struct {
 	CaseID        string
+	StepIndex     int // -1 = connection-layer divergence
 	StepName      string
 	FailedTargets []string
 	PassedTargets []string
@@ -162,6 +163,7 @@ func Attribute(rep engine.RunReport) []Divergence {
 	}
 	if failed, passed, _, ok := split(connOutcomes); ok {
 		divs = append(divs, Divergence{
+			StepIndex:     -1,
 			FailedTargets: ids(failed),
 			PassedTargets: ids(passed),
 			Summary: msgConnDivergence(
@@ -180,6 +182,7 @@ func Attribute(rep engine.RunReport) []Divergence {
 		}
 		divs = append(divs, Divergence{
 			CaseID:        key.caseID,
+			StepIndex:     key.stepIndex,
 			StepName:      key.stepName,
 			FailedTargets: ids(failed),
 			PassedTargets: ids(passed),
@@ -192,10 +195,13 @@ func Attribute(rep engine.RunReport) []Divergence {
 		})
 	}
 
-	// Stable ordering: connection layer first, then by CaseID and StepName.
+	// Stable ordering: connection layer first, then by CaseID, StepIndex, StepName.
 	sort.Slice(divs, func(i, j int) bool {
 		if divs[i].CaseID != divs[j].CaseID {
 			return divs[i].CaseID < divs[j].CaseID
+		}
+		if divs[i].StepIndex != divs[j].StepIndex {
+			return divs[i].StepIndex < divs[j].StepIndex
 		}
 		if divs[i].StepName != divs[j].StepName {
 			return divs[i].StepName < divs[j].StepName

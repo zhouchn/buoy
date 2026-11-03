@@ -86,6 +86,7 @@ func TestMarkdownBusinessFailure(t *testing.T) {
 
 	divs := []Divergence{{
 		CaseID:        "reboot-test",
+		StepIndex:     1,
 		StepName:      "verify-response",
 		FailedTargets: []string{"target-alpha"},
 		PassedTargets: []string{"target-beta", "target-gamma"},
@@ -151,6 +152,7 @@ func TestMarkdownIncludesDivergenceLine(t *testing.T) {
 
 	divs := []Divergence{{
 		CaseID:        "case-1",
+		StepIndex:     0,
 		StepName:      "step-a",
 		FailedTargets: []string{"tgt-x"},
 		PassedTargets: []string{"tgt-y", "tgt-z"},
@@ -209,6 +211,7 @@ func TestMarkdownConnectionFailure(t *testing.T) {
 
 	divs := []Divergence{{
 		CaseID:        "",
+		StepIndex:     -1,
 		StepName:      "",
 		FailedTargets: []string{"tgt-north"},
 		PassedTargets: []string{"tgt-south"},
@@ -319,13 +322,97 @@ func TestMarkdownLabelsFallBackToTargetID(t *testing.T) {
 	// Must contain TargetID as the environment identifier.
 	mustContain(t, md, "my-target-id")
 
-	// Must not have empty environment label.
+	// The env line must be "**环境**:my-target-id · <timestamp>", not an
+	// empty-label shape like "**环境**: ·" or "**环境**: ".
+	envPrefix := "**" + msgEnv() + "**:"
 	lines := strings.Split(md, "\n")
 	for _, line := range lines {
-		if strings.Contains(line, msgEnv()) && strings.Contains(line, ":**") {
-			// The env line should not end with "**: ·" (empty label before separator).
-			t.Errorf("suspicious empty label in line: %s", line)
+		if !strings.HasPrefix(line, envPrefix) {
+			continue
 		}
+		after := strings.TrimPrefix(line, envPrefix)
+		if after == "" || strings.HasPrefix(after, " ·") || strings.HasPrefix(after, " ") && !strings.ContainsAny(after[:1], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
+			t.Errorf("empty or blank label in env line: %q", line)
+		}
+		// The label portion (before " · <timestamp>") must equal the target ID.
+		sepIdx := strings.Index(after, " · ")
+		if sepIdx < 0 {
+			t.Errorf("env line missing separator: %q", line)
+		} else if after[:sepIdx] != "my-target-id" {
+			t.Errorf("env label = %q, want %q", after[:sepIdx], "my-target-id")
+		}
+	}
+}
+
+func TestMarkdownDivergenceMatchesByStepIndex(t *testing.T) {
+	// Two unnamed steps in the same case. Only step 1 (index 1) diverges.
+	// The report for step 0 must NOT carry the divergence line;
+	// the report for step 1 must carry it.
+	started := time.Date(2026, 11, 2, 20, 0, 0, 0, time.UTC)
+
+	steps := []engine.StepRun{
+		{
+			Name:   "",
+			Status: engine.Fail,
+			Assertions: []assert.Result{
+				{Passed: false, Message: "step-0 broken"},
+			},
+		},
+		{
+			Name:   "",
+			Status: engine.Fail,
+			Assertions: []assert.Result{
+				{Passed: false, Message: "step-1 broken"},
+			},
+		},
+	}
+
+	cr := makeCaseRun("tgt-q", "case-dup", map[string]string{"region": "Q-land"}, steps)
+	rep := mdReport(started, cr)
+
+	// Only step index 1 has a divergence.
+	divs := []Divergence{{
+		CaseID:        "case-dup",
+		StepIndex:     1,
+		StepName:      "",
+		FailedTargets: []string{"tgt-q"},
+		PassedTargets: []string{"tgt-r"},
+		Summary:       "Q-land（tgt-q） 失败，同一时刻 R-land（tgt-r） 正常 → 仅 Q-land（tgt-q） 不一致",
+	}}
+
+	// Step 0: no divergence line.
+	md0, ok := Markdown(rep, divs, Selection{TargetID: "tgt-q", CaseID: "case-dup", StepIndex: 0})
+	if !ok {
+		t.Fatal("Markdown returned false for step 0")
+	}
+	if strings.Contains(md0, msgCrossTarget()) {
+		t.Errorf("step 0 should not carry divergence line:\n%s", md0)
+	}
+
+	// Step 1: divergence line present.
+	md1, ok := Markdown(rep, divs, Selection{TargetID: "tgt-q", CaseID: "case-dup", StepIndex: 1})
+	if !ok {
+		t.Fatal("Markdown returned false for step 1")
+	}
+	mustContain(t, md1, msgCrossTarget())
+	mustContain(t, md1, "不一致")
+}
+
+func TestMarkdownNegativeStepIndex(t *testing.T) {
+	// StepIndex < -1 is invalid and must return ("", false), not panic.
+	started := time.Date(2026, 11, 2, 21, 0, 0, 0, time.UTC)
+
+	cr := makeCaseRun("tgt-neg", "case-neg", nil, []engine.StepRun{
+		{Name: "step", Status: engine.Pass},
+	})
+	rep := mdReport(started, cr)
+
+	md, ok := Markdown(rep, nil, Selection{TargetID: "tgt-neg", CaseID: "case-neg", StepIndex: -2})
+	if ok {
+		t.Errorf("expected false for StepIndex -2, got true with:\n%s", md)
+	}
+	if md != "" {
+		t.Errorf("expected empty string for StepIndex -2, got: %s", md)
 	}
 }
 

@@ -82,6 +82,7 @@ type jsonSummary struct {
 
 type jsonDivergence struct {
 	CaseID        string   `json:"case_id"`
+	StepIndex     int      `json:"step_index"`
 	StepName      string   `json:"step_name,omitempty"`
 	FailedTargets []string `json:"failed_targets"`
 	PassedTargets []string `json:"passed_targets"`
@@ -204,6 +205,7 @@ func toJSONDivergences(divs []Divergence) []jsonDivergence {
 	for i, d := range divs {
 		out[i] = jsonDivergence{
 			CaseID:        d.CaseID,
+			StepIndex:     d.StepIndex,
 			StepName:      d.StepName,
 			FailedTargets: d.FailedTargets,
 			PassedTargets: d.PassedTargets,

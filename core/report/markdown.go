@@ -57,6 +57,9 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 		return "", false
 	}
 
+	if sel.StepIndex < -1 {
+		return "", false
+	}
 	if sel.StepIndex >= 0 && sel.StepIndex >= len(cr.Steps) {
 		return "", false
 	}
@@ -75,7 +78,7 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 	}
 
 	// Cross-target divergence line (omitted when no divergence applies).
-	if d := matchDivergence(div, cr, sel); d != nil {
+	if d := matchDivergence(div, sel); d != nil {
 		fmt.Fprintf(&b, "**%s**:%s\n", msgCrossTarget(), d.Summary)
 	}
 
@@ -167,22 +170,16 @@ func findCase(rep engine.RunReport, targetID, caseID string) *engine.CaseRun {
 	return nil
 }
 
-func matchDivergence(divs []Divergence, cr *engine.CaseRun, sel Selection) *Divergence {
+func matchDivergence(divs []Divergence, sel Selection) *Divergence {
 	for i := range divs {
 		d := &divs[i]
-		if sel.StepIndex == -1 {
-			// Connection-layer divergence: CaseID and StepName are empty.
-			if d.CaseID != "" || d.StepName != "" {
-				continue
-			}
-		} else {
-			if d.CaseID != sel.CaseID {
-				continue
-			}
-			step := cr.Steps[sel.StepIndex]
-			if d.StepName != step.Name {
-				continue
-			}
+		if d.StepIndex != sel.StepIndex {
+			continue
+		}
+		// Connection-layer divergences (StepIndex == -1) have empty CaseID
+		// because they are target-wide, not case-specific.
+		if sel.StepIndex != -1 && d.CaseID != sel.CaseID {
+			continue
 		}
 		for _, t := range d.FailedTargets {
 			if t == sel.TargetID {
