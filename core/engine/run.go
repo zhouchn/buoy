@@ -82,6 +82,14 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 	for i, tgt := range targets {
 		wg.Add(1)
 		go func(idx int, t config.Target) {
+			// wg.Done 注册在最外层，无论后面的收尾逻辑出什么事都会执行。
+			defer wg.Done()
+
+			// runs 提到 goroutine 体外：panic 时必须在「已经跑完的用例」后面
+			// 追加那条合成的错误记录，而不是把它们整个替换掉——否则界面已经
+			// 收到 case-1 的 CaseFinished，最终报告里却根本没有 case-1，
+			// 这正是本任务要消灭的「实时视图与报告不一致」。
+			var runs []CaseRun
 			defer func() {
 				if rv := recover(); rv != nil {
 					panicked := CaseRun{
@@ -94,15 +102,15 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 						},
 						Status: Error,
 					}
-					results[idx] = targetResult{runs: []CaseRun{panicked}}
+					runs = append(runs, panicked)
 					em.emit(Event{Kind: CaseFinished, TargetID: t.ID, Case: &panicked})
 				}
+				results[idx] = targetResult{runs: runs}
 				// 即使发生 panic 也要收尾：否则界面上这条泳道永远停在「运行中」。
 				em.emit(Event{Kind: TargetFinished, TargetID: t.ID})
-				wg.Done()
 			}()
+
 			em.emit(Event{Kind: TargetStarted, TargetID: t.ID})
-			var runs []CaseRun
 			for _, c := range cases {
 				// Protection lock: short-circuit before dial.
 				// 没有拨号，所以不发 Connected；但 CaseFinished 必须照发，
@@ -118,7 +126,6 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 					Kind: CaseFinished, TargetID: t.ID, CaseID: c.ID, Case: &cr,
 				})
 			}
-			results[idx] = targetResult{runs: runs}
 		}(i, tgt)
 	}
 	wg.Wait()

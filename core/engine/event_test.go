@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -268,5 +269,128 @@ func TestBlockedTargetStillEmitsCaseFinished(t *testing.T) {
 	}
 	if evs[1].Case == nil || evs[1].Case.Status != Blocked {
 		t.Errorf("CaseFinished for a blocked target must carry Status %s, got %+v", Blocked, evs[1].Case)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The stream and the report must not disagree, including on the failure paths.
+// ---------------------------------------------------------------------------
+
+func TestPanicKeepsAlreadyFinishedCasesInReport(t *testing.T) {
+	// 目标协议是 3.1.1 且凭证引用非空，而 Runner.Creds 是 nil 接口。
+	// case-precheck 用 correlation 模式，在协议预检就返回（跑完，有结果）；
+	// case-panic 用 subscribe 模式，会走到 r.Creds.Resolve —— 对 nil 接口
+	// 调用方法必定 panic。两条用例因此确定性地一前一后。
+	cfg := &config.Config{
+		Targets: []config.Target{{
+			ID: "tgt",
+			Broker: config.BrokerConfig{
+				Host: "127.0.0.1", Port: 1, Protocol: "3.1.1",
+				CredentialRef: "missing-store",
+			},
+		}},
+		DefaultTimeoutMS: 1000,
+		ClientIDPrefix:   "buoy-test",
+	}
+	s := &suite.Suite{Cases: []suite.Case{
+		{
+			ID: "case-precheck",
+			Steps: []suite.Step{{
+				Name:    "needs-mqtt5",
+				Publish: suite.Publish{Topic: "ev/req", Payload: `{"v":1}`},
+				Wait:    suite.Wait{Mode: "correlation", Topic: "ev/res"},
+			}},
+		},
+		{
+			ID: "case-panic",
+			Steps: []suite.Step{{
+				Name:    "send",
+				Publish: suite.Publish{Topic: "ev/req", Payload: `{"v":2}`},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: "ev/res"},
+			}},
+		},
+	}}
+
+	var c collector
+	runner := &Runner{Cfg: cfg, Creds: nil}
+	report := runner.Run(context.Background(), s, RunOptions{OnEvent: c.on})
+
+	// The panic entry must be there...
+	panicPrefix := msgTargetPanic("tgt", "")
+	panicSeen := false
+	for i := range report.Cases {
+		if strings.HasPrefix(report.Cases[i].Connection.Error, panicPrefix) {
+			panicSeen = true
+		}
+	}
+	if !panicSeen {
+		t.Fatalf("expected a panic entry in the report, got %+v", report.Cases)
+	}
+
+	// ...and so must the case that had already finished before the panic.
+	// Dropping it is exactly the drift this task exists to prevent: the lane
+	// already drew case-precheck from its CaseFinished event.
+	var finished *CaseRun
+	for i := range report.Cases {
+		if report.Cases[i].CaseID == "case-precheck" {
+			finished = &report.Cases[i]
+		}
+	}
+	if finished == nil {
+		t.Fatalf("case-precheck finished and was streamed, but is absent from the report: %+v", report.Cases)
+	}
+
+	// Every CaseFinished event must be matched by a report entry.
+	for _, ev := range c.snapshot() {
+		if ev.Kind != CaseFinished || ev.CaseID == "" {
+			continue
+		}
+		found := false
+		for i := range report.Cases {
+			if report.Cases[i].CaseID == ev.CaseID && report.Cases[i].TargetID == ev.TargetID {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("CaseFinished was streamed for %s/%s but the report has no such case",
+				ev.TargetID, ev.CaseID)
+		}
+	}
+}
+
+func TestPanickingConsumerDoesNotCorruptTheVerdict(t *testing.T) {
+	h, p, counter := testbroker.StartWithCounter(t)
+	cfg := &config.Config{
+		Targets:          []config.Target{makeTarget("prod", h, p, true)},
+		DefaultTimeoutMS: 5000,
+		ClientIDPrefix:   "buoy-test",
+	}
+	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
+
+	// A view-model bug: a nil map write on CaseFinished. It must not be
+	// laundered into "目标执行时发生内部错误" — a GUI defect reported as a
+	// verdict about the system under test is worse than a crash.
+	var viewModel map[string]string
+	onEvent := func(ev Event) {
+		if ev.Kind == CaseFinished {
+			viewModel[ev.CaseID] = string(ev.Case.Status)
+		}
+	}
+
+	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	report := runner.Run(context.Background(), s, RunOptions{OnEvent: onEvent})
+
+	if n := counter.Count(); n != 0 {
+		t.Fatalf("a blocked target must not publish, broker saw %d", n)
+	}
+	if len(report.Cases) != 1 {
+		t.Fatalf("expected 1 case in the report, got %d", len(report.Cases))
+	}
+	cr := report.Cases[0]
+	if cr.Status != Blocked {
+		t.Errorf("expected the real verdict %s, got %s (err=%q)", Blocked, cr.Status, cr.Connection.Error)
+	}
+	if strings.HasPrefix(cr.Connection.Error, msgTargetPanic("prod", "")) {
+		t.Errorf("a consumer panic was reported as a target failure: %q", cr.Connection.Error)
 	}
 }

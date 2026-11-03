@@ -21,9 +21,14 @@ type EventKind string
 const (
 	// TargetStarted is emitted once per target, before its first case.
 	TargetStarted EventKind = "target_started"
-	// Connected is emitted once per case, after the connection attempt
-	// concludes — success or failure. A protected target that was not
-	// unlocked performs no network I/O and therefore emits no Connected.
+	// Connected is emitted only when a dial was actually attempted, and
+	// carries that attempt's outcome — success or failure.
+	//
+	// 它不是「每个用例一条」：拨号之前就失败的路径(协议预检、输入校验、
+	// 凭证解析、wait.topic 渲染)和受保护未解锁的目标都没有发生过连接尝试，
+	// 因此不发 Connected。这些用例的事件序列是 TargetStarted → CaseFinished，
+	// 结果在 Case.Connection.Status 里（Error 或 Blocked）。消费方不能把
+	// Connected 当作画下一格的前提来等。
 	Connected EventKind = "connected"
 	// StepFinished is emitted once per step, including steps that were
 	// skipped because an earlier step failed.
@@ -62,11 +67,18 @@ type emitter struct {
 
 // emit delivers ev to the callback. A nil emitter or a nil callback is a
 // no-op, so callers never need to branch on whether anyone is listening.
+//
+// 回调里的 panic 被吞掉，这不是「兜底防御」而是正确性要求：发射点就在
+// Run 的 per-target recover 覆盖范围内，一个视图层的空 map 写入或下标越界
+// 如果冒上去，会被改写成 msgTargetPanic——用户看到的是「这个目标执行失败」，
+// 一个 GUI 的 bug 被当成被测系统的结论报出去。那是「报告是绿的但数据是错的」
+// 的镜像，比崩溃更坏。引擎的判定不能由消费方的健康状况决定。
 func (e *emitter) emit(ev Event) {
 	if e == nil || e.fn == nil {
 		return
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	defer func() { _ = recover() }()
 	e.fn(ev)
 }
