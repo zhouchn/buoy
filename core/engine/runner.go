@@ -107,6 +107,10 @@ func msgCheckCredResolve(targetID, alias string, err error) string {
 	return fmt.Sprintf("目标 %s 健康检查解析凭证 %q 失败: %v", targetID, alias, err)
 }
 
+func msgCancelled(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 被用户取消", caseID, stepName)
+}
+
 func msgTargetPanic(targetID string, rv any) string {
 	return fmt.Sprintf("目标 %s 执行时发生内部错误: %v", targetID, rv)
 }
@@ -507,10 +511,15 @@ func (r *Runner) executeStep(
 		return sr
 	}
 
-	// --- Timeout ---
+	// --- Timeout or cancellation ---
 	if outcome.TimedOut {
-		sr.Status = Timeout
-		sr.Error = msgTimeout(c.ID, step.Name, t.ID, waitTopic, timeout)
+		if ctx.Err() != nil {
+			sr.Status = Error
+			sr.Error = msgCancelled(c.ID, step.Name)
+		} else {
+			sr.Status = Timeout
+			sr.Error = msgTimeout(c.ID, step.Name, t.ID, waitTopic, timeout)
+		}
 		scope.Steps = append(scope.Steps, vars.StepData{Request: sentMsg})
 		sr.Elapsed = time.Since(stepStart)
 		return sr
