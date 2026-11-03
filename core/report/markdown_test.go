@@ -1,0 +1,341 @@
+package report
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/morn/buoy/core/assert"
+	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/message"
+)
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+func mdReport(started time.Time, cases ...engine.CaseRun) engine.RunReport {
+	return engine.RunReport{
+		StartedAt: started,
+		Elapsed:   2 * time.Second,
+		Cases:     cases,
+	}
+}
+
+func makeCaseRun(targetID, caseID string, labels map[string]string, steps []engine.StepRun) engine.CaseRun {
+	return engine.CaseRun{
+		TargetID:     targetID,
+		TargetLabels: labels,
+		CaseID:       caseID,
+		Connection: engine.ConnResult{
+			TargetID:  targetID,
+			Connected: true,
+			Status:    engine.Pass,
+		},
+		Steps:  steps,
+		Status: engine.Fail,
+	}
+}
+
+func makeConnFailCase(targetID, caseID string, labels map[string]string, connErr string) engine.CaseRun {
+	return engine.CaseRun{
+		TargetID:     targetID,
+		TargetLabels: labels,
+		CaseID:       caseID,
+		Connection: engine.ConnResult{
+			TargetID: targetID,
+			Status:   engine.Error,
+			Error:    connErr,
+		},
+		Status: engine.Error,
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+func TestMarkdownBusinessFailure(t *testing.T) {
+	started := time.Date(2026, 11, 2, 10, 30, 0, 0, time.UTC)
+	labels := map[string]string{"region": "Alpha", "env": "staging"}
+
+	steps := []engine.StepRun{
+		{Name: "send-cmd", Status: engine.Pass},
+		{
+			Name: "verify-response",
+			Sent: &message.Message{
+				Topic: "devices/D100/cmd",
+				Body:  map[string]any{"action": "reboot"},
+				Raw:   []byte(`{"action":"reboot"}`),
+			},
+			Received: &message.Message{
+				Topic: "devices/D100/ack",
+				Body:  map[string]any{"status": "ok", "delay": 30},
+				Raw:   []byte(`{"status":"ok","delay":30}`),
+			},
+			Assertions: []assert.Result{
+				{Passed: true, Message: "status is ok"},
+				{Passed: false, Expected: "delay == 10", Actual: "30", Message: "delay should be 10"},
+			},
+			Status: engine.Fail,
+		},
+	}
+
+	cr := makeCaseRun("target-alpha", "reboot-test", labels, steps)
+	rep := mdReport(started, cr)
+
+	divs := []Divergence{{
+		CaseID:        "reboot-test",
+		StepName:      "verify-response",
+		FailedTargets: []string{"target-alpha"},
+		PassedTargets: []string{"target-beta", "target-gamma"},
+		Summary:       "Alpha/staging（target-alpha） 失败，同一时刻 Beta/staging · Gamma/staging 正常 → 仅 Alpha/staging（target-alpha） 不一致",
+	}}
+
+	sel := Selection{TargetID: "target-alpha", CaseID: "reboot-test", StepIndex: 1}
+	md, ok := Markdown(rep, divs, sel)
+	if !ok {
+		t.Fatal("Markdown returned false, expected true")
+	}
+
+	// Environment line must contain labels (not TargetID) and timestamp.
+	mustContain(t, md, "Alpha")
+	mustContain(t, md, "staging")
+	mustContain(t, md, "2026-11-02 10:30:00")
+
+	// Case/step line.
+	mustContain(t, md, "reboot-test")
+	mustContain(t, md, "verify-response")
+
+	// Sent message.
+	mustContain(t, md, "devices/D100/cmd")
+
+	// Received message.
+	mustContain(t, md, "devices/D100/ack")
+
+	// Assertion failure detail.
+	mustContain(t, md, "delay == 10")
+	mustContain(t, md, "30")
+
+	// Divergence line present.
+	mustContain(t, md, "Beta/staging")
+}
+
+func TestMarkdownIncludesDivergenceLine(t *testing.T) {
+	started := time.Date(2026, 11, 2, 14, 0, 0, 0, time.UTC)
+
+	failCase := makeCaseRun("tgt-x", "case-1",
+		map[string]string{"region": "X-land"},
+		[]engine.StepRun{{
+			Name:   "step-a",
+			Status: engine.Fail,
+			Assertions: []assert.Result{
+				{Passed: false, Message: "value mismatch"},
+			},
+		}},
+	)
+
+	passCase1 := makeCaseRun("tgt-y", "case-1",
+		map[string]string{"region": "Y-land"},
+		[]engine.StepRun{{Name: "step-a", Status: engine.Pass}},
+	)
+	passCase1.Status = engine.Pass
+
+	passCase2 := makeCaseRun("tgt-z", "case-1",
+		map[string]string{"region": "Z-land"},
+		[]engine.StepRun{{Name: "step-a", Status: engine.Pass}},
+	)
+	passCase2.Status = engine.Pass
+
+	rep := mdReport(started, failCase, passCase1, passCase2)
+
+	divs := []Divergence{{
+		CaseID:        "case-1",
+		StepName:      "step-a",
+		FailedTargets: []string{"tgt-x"},
+		PassedTargets: []string{"tgt-y", "tgt-z"},
+		Summary:       "X-land（tgt-x） 失败，同一时刻 Y-land（tgt-y） · Z-land（tgt-z） 正常 → 仅 X-land（tgt-x） 不一致",
+	}}
+
+	sel := Selection{TargetID: "tgt-x", CaseID: "case-1", StepIndex: 0}
+	md, ok := Markdown(rep, divs, sel)
+	if !ok {
+		t.Fatal("Markdown returned false")
+	}
+
+	mustContain(t, md, "仅")
+	mustContain(t, md, "不一致")
+}
+
+func TestMarkdownOmitsDivergenceWhenAllFailed(t *testing.T) {
+	started := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+
+	mkFail := func(tid string) engine.CaseRun {
+		return makeCaseRun(tid, "case-1",
+			map[string]string{"region": tid},
+			[]engine.StepRun{{
+				Name:   "step-a",
+				Status: engine.Fail,
+				Assertions: []assert.Result{
+					{Passed: false, Message: "all broken"},
+				},
+			}},
+		)
+	}
+
+	rep := mdReport(started, mkFail("tgt-a"), mkFail("tgt-b"), mkFail("tgt-c"))
+
+	// No divergences: all targets failed uniformly.
+	var divs []Divergence
+
+	sel := Selection{TargetID: "tgt-a", CaseID: "case-1", StepIndex: 0}
+	md, ok := Markdown(rep, divs, sel)
+	if !ok {
+		t.Fatal("Markdown returned false")
+	}
+
+	// The cross-target conclusion line must NOT appear.
+	if strings.Contains(md, msgCrossTarget()) {
+		t.Errorf("divergence line present when all targets failed:\n%s", md)
+	}
+}
+
+func TestMarkdownConnectionFailure(t *testing.T) {
+	started := time.Date(2026, 11, 2, 16, 0, 0, 0, time.UTC)
+	labels := map[string]string{"region": "North", "env": "prod"}
+
+	cr := makeConnFailCase("tgt-north", "case-conn", labels, "dial tcp: connection refused")
+	rep := mdReport(started, cr)
+
+	divs := []Divergence{{
+		CaseID:        "",
+		StepName:      "",
+		FailedTargets: []string{"tgt-north"},
+		PassedTargets: []string{"tgt-south"},
+		Summary:       "North/prod（tgt-north） 连接失败，同一时刻 South/prod（tgt-south） 连接正常 → 仅 North/prod（tgt-north） 不一致",
+	}}
+
+	sel := Selection{TargetID: "tgt-north", CaseID: "case-conn", StepIndex: -1}
+	md, ok := Markdown(rep, divs, sel)
+	if !ok {
+		t.Fatal("Markdown returned false")
+	}
+
+	// Connection error present.
+	mustContain(t, md, "connection refused")
+
+	// No step/message sections.
+	if strings.Contains(md, msgSent()) {
+		t.Errorf("sent line present in connection failure report:\n%s", md)
+	}
+	if strings.Contains(md, msgReceived()) {
+		t.Errorf("received line present in connection failure report:\n%s", md)
+	}
+
+	// Divergence line still present.
+	mustContain(t, md, "不一致")
+}
+
+func TestMarkdownNoReceivedMessage(t *testing.T) {
+	started := time.Date(2026, 11, 2, 17, 0, 0, 0, time.UTC)
+
+	steps := []engine.StepRun{{
+		Name: "wait-reply",
+		Sent: &message.Message{
+			Topic: "devices/D200/ping",
+			Body:  map[string]any{"seq": 1},
+		},
+		Received: nil, // timeout, no response
+		Assertions: []assert.Result{
+			{Passed: false, Message: "未收到响应消息"},
+		},
+		Status: engine.Timeout,
+	}}
+
+	cr := makeCaseRun("tgt-timeout", "ping-test",
+		map[string]string{"region": "East"},
+		steps,
+	)
+	cr.Status = engine.Timeout
+	rep := mdReport(started, cr)
+
+	sel := Selection{TargetID: "tgt-timeout", CaseID: "ping-test", StepIndex: 0}
+	md, ok := Markdown(rep, nil, sel)
+	if !ok {
+		t.Fatal("Markdown returned false")
+	}
+
+	// "收到" line must explicitly state no response.
+	mustContain(t, md, msgNoResponse())
+	// Must not have empty or missing received section.
+	mustContain(t, md, msgReceived())
+}
+
+func TestMarkdownSelectionNotFound(t *testing.T) {
+	started := time.Date(2026, 11, 2, 18, 0, 0, 0, time.UTC)
+	rep := mdReport(started)
+
+	// Empty report, nothing to select.
+	sel := Selection{TargetID: "nonexistent", CaseID: "no-case", StepIndex: 0}
+	md, ok := Markdown(rep, nil, sel)
+	if ok {
+		t.Errorf("expected false, got true with output:\n%s", md)
+	}
+	if md != "" {
+		t.Errorf("expected empty string, got: %s", md)
+	}
+
+	// Also test out-of-range step index.
+	cr := makeCaseRun("tgt-1", "case-1", nil, []engine.StepRun{
+		{Name: "only-step", Status: engine.Pass},
+	})
+	rep2 := mdReport(started, cr)
+	sel2 := Selection{TargetID: "tgt-1", CaseID: "case-1", StepIndex: 5}
+	md2, ok2 := Markdown(rep2, nil, sel2)
+	if ok2 {
+		t.Errorf("expected false for out-of-range step, got true with:\n%s", md2)
+	}
+}
+
+func TestMarkdownLabelsFallBackToTargetID(t *testing.T) {
+	started := time.Date(2026, 11, 2, 19, 0, 0, 0, time.UTC)
+
+	// No labels at all.
+	cr := makeCaseRun("my-target-id", "case-fallback", nil, []engine.StepRun{{
+		Name:   "check",
+		Status: engine.Fail,
+		Assertions: []assert.Result{
+			{Passed: false, Message: "something wrong"},
+		},
+	}})
+	rep := mdReport(started, cr)
+
+	sel := Selection{TargetID: "my-target-id", CaseID: "case-fallback", StepIndex: 0}
+	md, ok := Markdown(rep, nil, sel)
+	if !ok {
+		t.Fatal("Markdown returned false")
+	}
+
+	// Must contain TargetID as the environment identifier.
+	mustContain(t, md, "my-target-id")
+
+	// Must not have empty environment label.
+	lines := strings.Split(md, "\n")
+	for _, line := range lines {
+		if strings.Contains(line, msgEnv()) && strings.Contains(line, ":**") {
+			// The env line should not end with "**: ·" (empty label before separator).
+			t.Errorf("suspicious empty label in line: %s", line)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// test helper
+// ---------------------------------------------------------------------------
+
+func mustContain(t *testing.T, haystack, needle string) {
+	t.Helper()
+	if !strings.Contains(haystack, needle) {
+		t.Errorf("output missing %q:\n%s", needle, haystack)
+	}
+}
