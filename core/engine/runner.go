@@ -482,10 +482,11 @@ func (r *Runner) executeStep(
 
 	// --- Handle expectNone (R1: engine auto-generates no_message assertion) ---
 	if wait.ExpectNone {
-		// If ctx was cancelled, do not report a false Pass.
-		if outcome.TimedOut && ctx.Err() != nil {
+		// If ctx was explicitly cancelled, do not report a false Pass.
+		// DeadlineExceeded from a parent context is a timeout, not a user action.
+		if outcome.TimedOut && errors.Is(ctx.Err(), context.Canceled) {
 			sr.Status = Error
-			sr.Error = ctx.Err().Error()
+			sr.Error = msgCancelled(c.ID, step.Name)
 			scope.Steps = append(scope.Steps, vars.StepData{Request: sentMsg})
 			sr.Elapsed = time.Since(stepStart)
 			return sr
@@ -513,7 +514,7 @@ func (r *Runner) executeStep(
 
 	// --- Timeout or cancellation ---
 	if outcome.TimedOut {
-		if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			sr.Status = Error
 			sr.Error = msgCancelled(c.ID, step.Name)
 		} else {

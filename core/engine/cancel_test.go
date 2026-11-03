@@ -46,8 +46,10 @@ func TestCancelDuringWaitReturnsPromptly(t *testing.T) {
 	}
 	s := &suite.Suite{Cases: []suite.Case{silentCase("case-1", 10000)}}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	// Cancel after 200ms — far shorter than the 10s timeout.
+	// Short deadline so a regression fails in ~2s, not ~10s.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// Cancel explicitly after 200ms — well before the 2s deadline.
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 		cancel()
@@ -58,7 +60,7 @@ func TestCancelDuringWaitReturnsPromptly(t *testing.T) {
 	runner.Run(ctx, s, RunOptions{})
 	elapsed := time.Since(start)
 
-	// The run must return well within 2s (the 10s timeout would prove
+	// The run must return well within 2s (the 10s step timeout would prove
 	// the cancellation path is broken).
 	if elapsed > 2*time.Second {
 		t.Fatalf("Run took %v after cancel; expected < 2s (timeout is 10s)", elapsed)
@@ -76,7 +78,9 @@ func TestCancelledStepIsNotReportedAsPass(t *testing.T) {
 	}
 	s := &suite.Suite{Cases: []suite.Case{silentCase("case-1", 10000)}}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	// Short deadline so a regression fails in ~2s, not ~10s.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 		cancel()
@@ -125,7 +129,9 @@ func TestCancelEmitsTargetFinished(t *testing.T) {
 	}
 	s := &suite.Suite{Cases: []suite.Case{silentCase("case-1", 10000)}}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	// Short deadline so a regression fails in ~2s, not ~10s.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 		cancel()
@@ -154,5 +160,42 @@ func TestCancelEmitsTargetFinished(t *testing.T) {
 		if !finished[id] {
 			t.Errorf("target %s emitted TargetStarted but not TargetFinished — the GUI swimlane would be stuck", id)
 		}
+	}
+}
+
+// TestDeadlineExceededIsTimeoutNotCancelled verifies that a parent context's
+// deadline expiring is reported as Timeout, not as user cancellation. A
+// deadline is a real finding about the system under test; a cancellation is
+// the user's own action. Conflating them leads to wrong conclusions.
+func TestDeadlineExceededIsTimeoutNotCancelled(t *testing.T) {
+	h, p := testbroker.Start(t)
+
+	target := makeTarget("tgt-deadline", h, p, false)
+	cfg := &config.Config{
+		Targets:          []config.Target{target},
+		DefaultTimeoutMS: 10000,
+		ClientIDPrefix:   "buoy-test",
+	}
+	s := &suite.Suite{Cases: []suite.Case{silentCase("case-1", 10000)}}
+
+	// Parent deadline fires at 300ms — no explicit cancel. The step's own
+	// timeout is 10s, so the parent deadline wins.
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	report := runner.Run(ctx, s, RunOptions{})
+
+	if len(report.Cases) != 1 {
+		t.Fatalf("expected 1 case, got %d", len(report.Cases))
+	}
+	cr := report.Cases[0]
+
+	// A deadline expiry must be Timeout, not Error.
+	if cr.Status == Error {
+		t.Errorf("deadline expiry reported as Error — a deadline is a timeout, not a user cancellation")
+	}
+	if cr.Status != Timeout {
+		t.Errorf("expected Status %s for a deadline expiry, got %s", Timeout, cr.Status)
 	}
 }
