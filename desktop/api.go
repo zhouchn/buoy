@@ -263,6 +263,9 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 	a.cancel = cancel
 	sink := a.sink
 	store := a.creds
+	// Add 和 runID 的自增必须在同一个临界区里：WaitGroup.Add 与正在进行的
+	// Wait 并发是文档明令的误用，会 panic，而绑定层里的 panic 会带走整个应用。
+	a.running.Add(1)
 	a.mu.Unlock()
 
 	if sink.event == nil {
@@ -271,7 +274,6 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 		sink = windowSink(nil)
 	}
 
-	a.running.Add(1)
 	go a.execute(ctx, cancel, id, sink, &engine.Runner{Cfg: ws.Cfg, Creds: store},
 		&suite.Suite{Cases: cases}, engine.RunOptions{
 			TargetIDs: targetIDs,
@@ -311,6 +313,12 @@ func (a *API) execute(
 	// 引擎串行调用 OnEvent 并吞掉其中的 panic，所以这里既不需要加锁，
 	// 也不会把自己的 bug 变成「这个目标执行失败」的结论。
 	opts.OnEvent = func(ev engine.Event) {
+		// 被取代的那一轮不许再说话。取消不是立刻的：旧的 Run 还要把当前步骤
+		// 走完才会收尾，期间它和新的一轮共用同一个 sink，而载荷里没有任何
+		// 东西能让 reducer 分辨这条事件属于哪一轮。
+		if !a.isCurrentRun(id) {
+			return
+		}
 		if sink.event(ev) != nil {
 			// 窗口没了。再跑下去只是在为没人看的界面占着连接，
 			// 所以取消整个 run——Run 会在当前步骤退出，goroutine 随之结束。
@@ -319,7 +327,18 @@ func (a *API) execute(
 	}
 
 	report := runner.Run(ctx, s, opts)
-	_ = sink.done(report)
+	// 同理：被取代的那一轮的报告会把新一轮的 running 翻成 false、
+	// 把摘要换成一份作废的总数、把所有泳道标成结束，而新一轮还在跑。
+	if a.isCurrentRun(id) {
+		_ = sink.done(report)
+	}
+}
+
+// isCurrentRun reports whether run id is still the one the API is tracking.
+func (a *API) isCurrentRun(id int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.runID == id
 }
 
 // clearRun forgets the cancel func of run id, unless a newer run has already

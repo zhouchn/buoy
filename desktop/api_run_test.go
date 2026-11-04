@@ -269,25 +269,32 @@ func TestRunRejectsBadArgumentsWithoutStarting(t *testing.T) {
 	}
 }
 
-func TestRunSupersedesThePreviousRun(t *testing.T) {
+// 生产里两轮运行共用同一个 windowSink，而载荷里没有任何东西带着轮次身份。
+// 这个测试因此只用一个 recorder：给每轮各发一个 sink 会把被取代那轮的越界
+// 发射藏起来，正是真实缺陷的反面。
+func TestSupersededRunGoesSilent(t *testing.T) {
 	api := openRunnableWorkspace(t, 30000)
-	first := newRecorder()
-	api.setSink(first.sink())
+	rec := newRecorder()
+	api.setSink(rec.sink())
+
 	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
 		t.Fatalf("first Run: %v", err)
 	}
-	waitForEvents(t, first, 1, 5*time.Second)
+	waitForEvents(t, rec, 1, 5*time.Second)
 
-	second := newRecorder()
-	api.setSink(second.sink())
 	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
-	// 第一轮必须被取消，否则这里要等满 30s 的步骤超时。
-	waitForEvents(t, first, 5, 5*time.Second)
-
+	// 让第二轮也尽快收尾，这样整条用例只剩下「第一轮有没有闭嘴」这一个变量。
 	api.Cancel()
-	waitFor(t, &api.running, 5*time.Second)
+	// 第一轮必须被取消，否则这里要等满 30s 的步骤超时。
+	waitFor(t, &api.running, 10*time.Second)
+
+	// 被取代的那一轮如果照发报告，finishRun 会把 running 翻成 false、
+	// 用一份作废的总数覆盖摘要，而第二轮还在跑。
+	if _, doneCalls := rec.snapshot(); doneCalls != 1 {
+		t.Errorf("done called %d times, want 1 (被取代的那一轮不许发报告)", doneCalls)
+	}
 }
 
 // ---------------------------------------------------------------------------
