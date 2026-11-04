@@ -1,12 +1,5 @@
 import { useState } from "react";
-
-interface WorkspaceView {
-  name: string;
-  dir: string;
-  targets: { id: string; labels: Record<string, string> }[];
-  suites: { name: string; caseCount: number }[];
-  warnings: string[];
-}
+import type { WorkspaceView } from "./mygo";
 
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);

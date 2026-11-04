@@ -15,12 +15,16 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgSuiteLoadFailed(path string, err error) string {
-	return fmt.Sprintf("加载用例文件 %s 失败: %v", path, err)
+func msgSuiteLoadFailed(path string) string {
+	return fmt.Sprintf("加载用例文件 %s 失败", path)
 }
 
-func msgTargetsLoadFailed(path string, err error) string {
-	return fmt.Sprintf("加载目标配置 %s 失败: %v", path, err)
+func msgTargetsLoadFailed(path string) string {
+	return fmt.Sprintf("加载目标配置 %s 失败", path)
+}
+
+func msgSuitesDirReadFailed() string {
+	return "读取 suites 目录失败"
 }
 
 // Workspace is a directory containing targets.yaml and suites/*.yaml.
@@ -54,7 +58,7 @@ func loadTargets(dir string) (*config.Config, error) {
 		return &config.Config{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", msgTargetsLoadFailed(path, err), err)
+		return nil, fmt.Errorf("%s: %w", msgTargetsLoadFailed(path), err)
 	}
 	return config.Load(path)
 }
@@ -68,7 +72,7 @@ func loadSuites(dir string) ([]*suite.Suite, []string) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, []string{fmt.Sprintf("读取 suites 目录失败: %v", err)}
+		return nil, []string{fmt.Sprintf("%s: %v", msgSuitesDirReadFailed(), err)}
 	}
 
 	// Sort for deterministic order.
@@ -85,7 +89,7 @@ func loadSuites(dir string) ([]*suite.Suite, []string) {
 		path := filepath.Join(suitesDir, e.Name())
 		s, err := suite.Load(path)
 		if err != nil {
-			warnings = append(warnings, msgSuiteLoadFailed(path, err))
+			warnings = append(warnings, fmt.Sprintf("%s: %v", msgSuiteLoadFailed(path), err))
 			continue
 		}
 		suites = append(suites, s)
