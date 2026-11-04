@@ -4,11 +4,14 @@ import { API, events } from "./mygo";
 import { initialState, runReducer } from "./state";
 import { SummaryBar } from "./components/SummaryBar";
 import { groupTargetsByRegion } from "./grouping";
+import { groupCheckResults } from "./health";
+import type { HealthGroup } from "./health";
 import { CaseList } from "./components/CaseList";
 import { TargetPicker } from "./components/TargetPicker";
 import { InputForm } from "./components/InputForm";
 import { SwimlaneDeck } from "./components/SwimlaneDeck";
 import { DetailPanel, type Selection } from "./components/DetailPanel";
+import { HealthGrid } from "./components/HealthGrid";
 
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);
@@ -19,6 +22,8 @@ export function App() {
   const [runError, setRunError] = useState<string | null>(null);
   const [run, dispatch] = useReducer(runReducer, initialState);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [checkRunning, setCheckRunning] = useState(false);
+  const [checkGroups, setCheckGroups] = useState<HealthGroup[]>([]);
 
   // 进度事件在后台 goroutine 里发出，整个会话期间都要订阅着。
   useEffect(() => {
@@ -149,6 +154,21 @@ export function App() {
     setSelection(null);
   }, []);
 
+  const handleCheck = useCallback(async () => {
+    if (!workspace) return;
+    setCheckRunning(true);
+    setCheckGroups([]);
+    try {
+      const ids = workspace.targets.map((t) => t.id);
+      const results = await API.check(ids);
+      setCheckGroups(groupCheckResults(workspace.targets, results));
+    } catch (e) {
+      setRunError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCheckRunning(false);
+    }
+  }, [workspace]);
+
   if (!workspace) {
     return (
       <div className="shell">
@@ -170,6 +190,16 @@ export function App() {
           ))}
         </div>
       )}
+
+      <section className="health-section">
+        <h2>健康巡检</h2>
+        <button className="check-button" onClick={handleCheck} disabled={checkRunning}>
+          {checkRunning ? "巡检中..." : "一键巡检"}
+        </button>
+        {(checkGroups.length > 0 || checkRunning) && (
+          <HealthGrid groups={checkGroups} running={checkRunning} />
+        )}
+      </section>
 
       <div className="run-layout">
         <section className="run-section">

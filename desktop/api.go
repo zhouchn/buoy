@@ -58,6 +58,10 @@ func msgCredSetFailed(alias string) string {
 	return fmt.Sprintf("保存凭证 %q 失败", alias)
 }
 
+func msgCheckNoWorkspace() string {
+	return "请先打开一个工作区才能执行健康巡检"
+}
+
 func msgNoRunYet() string {
 	return "还没有执行过运行，无法生成报告"
 }
@@ -306,6 +310,27 @@ func (a *API) Cancel() {
 	if c != nil {
 		c()
 	}
+}
+
+// Check probes connectivity to the given targets (or all targets when
+// targetIDs is empty). Protected targets are included — a health check
+// connects only and never publishes, so the protection lock does not apply.
+func (a *API) Check(targetIDs []string) ([]engine.ConnResult, error) {
+	a.mu.Lock()
+	ws := a.ws
+	store := a.creds
+	a.mu.Unlock()
+
+	if ws == nil {
+		return nil, fmt.Errorf("%s", msgCheckNoWorkspace())
+	}
+
+	runner := &engine.Runner{Cfg: ws.Cfg, Creds: store}
+	results := runner.Check(context.Background(), targetIDs)
+	if results == nil {
+		results = []engine.ConnResult{}
+	}
+	return results, nil
 }
 
 // execute runs the suite and streams progress to sink. It owns cancel and

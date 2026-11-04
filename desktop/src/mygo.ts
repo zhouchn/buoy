@@ -192,6 +192,14 @@ export const API = {
   cancel(): Promise<void> {
     return call("API.Cancel");
   },
+  /**
+   * Check probes connectivity to the given targets (or all targets when
+   * targetIDs is empty). Protected targets are included — a health check
+   * connects only and never publishes, so the protection lock does not apply.
+   */
+  check(targetIDs: string[]): Promise<ConnResult[]> {
+    return call("API.Check", targetIDs);
+  },
   /** CheckCredential returns true if the given alias can be resolved. */
   checkCredential(alias: string): Promise<boolean> {
     return call("API.CheckCredential", alias);
