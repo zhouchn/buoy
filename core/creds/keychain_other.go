@@ -13,18 +13,6 @@ func msgKeychainUnsupported() string {
 }
 
 // ---------------------------------------------------------------------------
-// Writer — 桌面端保存/删除凭证的写入接口（与 darwin 版定义一致）
-// ---------------------------------------------------------------------------
-
-// Writer provides write access to a credential backend.
-// The desktop UI calls Set when the user fills in a missing credential,
-// and Delete when they clear one.
-type Writer interface {
-	Set(alias string, c Credential) error
-	Delete(alias string) error
-}
-
-// ---------------------------------------------------------------------------
 // keychainStore — 非 darwin 平台的占位实现
 // ---------------------------------------------------------------------------
 

@@ -20,6 +20,14 @@ type Store interface {
 	Resolve(alias string) (Credential, error)
 }
 
+// Writer provides write access to a credential backend.
+// The desktop UI calls Set when the user fills in a missing credential,
+// and Delete when they clear one.
+type Writer interface {
+	Set(alias string, c Credential) error
+	Delete(alias string) error
+}
+
 // namer is optionally implemented by a Store to provide a human-readable
 // backend name for error reporting. If not implemented, "unknown" is used.
 type namer interface {

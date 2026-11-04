@@ -6,36 +6,48 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"os"
 	"os/exec"
+	"sync"
 	"testing"
 )
 
-var testService string
+var (
+	testService     string
+	testServiceOnce sync.Once
+)
 
-func TestMain(m *testing.M) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	testService = "buoy-test-" + hex.EncodeToString(b)
-
-	code := m.Run()
-
-	// Safety net: remove any leftover test keychain entries.
-	for {
-		if exec.Command("/usr/bin/security",
-			"delete-generic-password", "-s", testService,
-		).Run() != nil {
-			break
+// keychainSetup initialises a random service name for the test run and
+// registers a cleanup that removes all keychain entries under that name.
+// It is safe to call from every test; sync.Once ensures the service name
+// is generated exactly once.
+func keychainSetup(t *testing.T) {
+	t.Helper()
+	testServiceOnce.Do(func() {
+		b := make([]byte, 16)
+		if _, err := rand.Read(b); err != nil {
+			panic(err)
 		}
-	}
+		testService = "buoy-test-" + hex.EncodeToString(b)
+	})
 
-	os.Exit(code)
+	// Each test registers its own cleanup via t.Cleanup in the test body.
+	// This top-level cleanup is the safety net that runs after the entire
+	// test binary finishes (the last t.Cleanup registered on the
+	// top-level *testing.T runs last).
+	t.Cleanup(func() {
+		for {
+			if exec.Command("/usr/bin/security",
+				"delete-generic-password", "-s", testService,
+			).Run() != nil {
+				break
+			}
+		}
+	})
 }
 
 // TestKeychainRoundTrip: Set 后 Get 拿回同一份 Credential
 func TestKeychainRoundTrip(t *testing.T) {
+	keychainSetup(t)
 	s := NewKeychainStore(testService)
 	w := s.(Writer)
 
@@ -61,6 +73,7 @@ func TestKeychainRoundTrip(t *testing.T) {
 
 // TestKeychainNotFound: 未写入的别名返回 NotFoundError
 func TestKeychainNotFound(t *testing.T) {
+	keychainSetup(t)
 	s := NewKeychainStore(testService)
 	_, err := s.Resolve("nonexistent-alias")
 	if err == nil {
@@ -73,6 +86,7 @@ func TestKeychainNotFound(t *testing.T) {
 
 // TestKeychainOverwrite: 同别名二次 Set 覆盖而非报错
 func TestKeychainOverwrite(t *testing.T) {
+	keychainSetup(t)
 	s := NewKeychainStore(testService)
 	w := s.(Writer)
 
@@ -103,6 +117,7 @@ func TestKeychainOverwrite(t *testing.T) {
 
 // TestKeychainDelete: Delete 后 Get 返回 NotFoundError
 func TestKeychainDelete(t *testing.T) {
+	keychainSetup(t)
 	s := NewKeychainStore(testService)
 	w := s.(Writer)
 
@@ -127,30 +142,74 @@ func TestKeychainDelete(t *testing.T) {
 
 // TestKeychainSpecialChars: 密码含空格、引号、反斜杠、中文，round-trip 后一致。
 // shell 转义错误会让密码静默变样，连不上还查不出原因。
+//
+// 子用例还覆盖了 hex/JSON 解码的边界：纯 ASCII 的合法偶数长度十六进制字符串
+// 和合法 JSON 字面量都必须原样存取，不得被错误地二次解码。
 func TestKeychainSpecialChars(t *testing.T) {
-	s := NewKeychainStore(testService)
-	w := s.(Writer)
+	keychainSetup(t)
 
-	alias := "special-test"
-	t.Cleanup(func() { _ = w.Delete(alias) })
-
-	cred := Credential{
-		Username: "user with spaces",
-		Password: "p@ss \"word'\\中文测试",
+	cases := []struct {
+		name string
+		cred Credential
+	}{
+		{
+			name: "space_quote_backslash_chinese",
+			cred: Credential{
+				Username: "user with spaces",
+				Password: "p@ss \"word'\\中文测试",
+			},
+		},
+		{
+			// 密码本身是合法的偶数长度十六进制字符串。
+			// 如果 Resolve 把它当作 security(1) 的 hex 输出来解码，
+			// 取回的密码就不再是 "deadbeef0123456789abcdef"。
+			name: "password_looks_like_hex",
+			cred: Credential{
+				Username: "hexuser",
+				Password: "deadbeef0123456789abcdef",
+			},
+		},
+		{
+			// 密码本身是合法 JSON。Resolve 的第一步 json.Unmarshal
+			// 作用于整个信封，不会因嵌套 JSON 而误读字段。
+			name: "password_is_valid_json",
+			cred: Credential{
+				Username: "jsonuser",
+				Password: `{"a":1}`,
+			},
+		},
+		{
+			// 另一个合法 JSON 字面量。
+			name: "password_is_json_null",
+			cred: Credential{
+				Username: "nulluser",
+				Password: "null",
+			},
+		},
 	}
 
-	if err := w.Set(alias, cred); err != nil {
-		t.Fatalf("Set: %v", err)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewKeychainStore(testService)
+			w := s.(Writer)
 
-	got, err := s.Resolve(alias)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if got.Username != cred.Username {
-		t.Errorf("Username = %q, want %q", got.Username, cred.Username)
-	}
-	if got.Password != cred.Password {
-		t.Errorf("Password = %q, want %q", got.Password, cred.Password)
+			alias := "special-" + tc.name
+			t.Cleanup(func() { _ = w.Delete(alias) })
+
+			if err := w.Set(alias, tc.cred); err != nil {
+				t.Fatalf("Set: %v", err)
+			}
+
+			got, err := s.Resolve(alias)
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if got.Username != tc.cred.Username {
+				t.Errorf("Username = %q, want %q", got.Username, tc.cred.Username)
+			}
+			if got.Password != tc.cred.Password {
+				t.Errorf("Password = %q, want %q", got.Password, tc.cred.Password)
+			}
+		})
 	}
 }

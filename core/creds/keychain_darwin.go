@@ -24,18 +24,6 @@ func msgKeychainFailed(op string) string {
 }
 
 // ---------------------------------------------------------------------------
-// Writer — 桌面端保存/删除凭证的写入接口
-// ---------------------------------------------------------------------------
-
-// Writer provides write access to a credential backend.
-// The desktop UI calls Set when the user fills in a missing credential,
-// and Delete when they clear one.
-type Writer interface {
-	Set(alias string, c Credential) error
-	Delete(alias string) error
-}
-
-// ---------------------------------------------------------------------------
 // keychainStore — 纯 Go 实现，通过 /usr/bin/security 操作 macOS 钥匙串
 // ---------------------------------------------------------------------------
 
