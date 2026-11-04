@@ -16,7 +16,7 @@ func main() {
 	mygo.Bind(api)
 
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:           "Buoy",
 			Width:           960,
 			Height:          640,
@@ -26,6 +26,7 @@ func main() {
 			StateKey:        "main",
 			URL:             "/",
 		})
+		api.setWindow(win)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

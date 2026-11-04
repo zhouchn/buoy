@@ -1,6 +1,8 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useReducer } from "react";
 import type { WorkspaceView, InputView } from "./mygo";
-import { API } from "./mygo";
+import { API, events } from "./mygo";
+import { initialState, runReducer } from "./state";
+import { SummaryBar } from "./components/SummaryBar";
 import { groupTargetsByRegion } from "./grouping";
 import { CaseList } from "./components/CaseList";
 import { TargetPicker } from "./components/TargetPicker";
@@ -13,6 +15,17 @@ export function App() {
   const [unlockedTargets, setUnlockedTargets] = useState<Set<string>>(new Set());
   const [inputValues, setInputValues] = useState<Record<string, string>>({});
   const [runError, setRunError] = useState<string | null>(null);
+  const [run, dispatch] = useReducer(runReducer, initialState);
+
+  // 进度事件在后台 goroutine 里发出，整个会话期间都要订阅着。
+  useEffect(() => {
+    const offEvent = events.run.on((ev) => dispatch({ type: "event", event: ev }));
+    const offDone = events.runDone.on((report) => dispatch({ type: "done", report }));
+    return () => {
+      offEvent();
+      offDone();
+    };
+  }, []);
 
   // Gather all inputs from selected cases, deduplicating by name.
   const activeInputs = useMemo(() => {
@@ -106,13 +119,20 @@ export function App() {
       .filter((id) => workspace.targets.find((t) => t.id === id)?.protected)
       .every((id) => unlockedTargets.has(id));
 
+    // 必须先清场再发起：Run 一返回，后台 goroutine 的事件就可能到了。
+    dispatch({ type: "start" });
     try {
       await API.run(caseIDs, targetIDs, effectiveValues, unlock);
-      // Validation passed. Actual execution is the next task.
     } catch (e) {
+      // 参数没过校验，后台什么都没跑，这一轮不存在。
+      dispatch({ type: "reset" });
       setRunError(e instanceof Error ? e.message : String(e));
     }
   }, [workspace, selectedCases, selectedTargets, unlockedTargets, effectiveValues]);
+
+  const handleCancel = useCallback(() => {
+    void API.cancel();
+  }, []);
 
   if (!workspace) {
     return (
@@ -182,6 +202,10 @@ export function App() {
           )}
         </section>
       </div>
+
+      {(run.running || run.summary.Total > 0) && (
+        <SummaryBar summary={run.summary} running={run.running} onCancel={handleCancel} />
+      )}
 
       {runError && (
         <div className="run-error">

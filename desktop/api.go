@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
 
+	"github.com/egoist/mygo"
 	"github.com/morn/buoy/core/creds"
+	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/suite"
 )
 
 // ---------------------------------------------------------------------------
@@ -99,6 +104,55 @@ type WorkspaceView struct {
 	Warnings []string     `json:"warnings"`
 }
 
+// ---------------------------------------------------------------------------
+// Run progress stream
+// ---------------------------------------------------------------------------
+
+// RunEvent streams the engine's own events to the frontend while a run is in
+// flight.
+//
+// 载荷就是 engine.Event 本身，不另建一套「进度摘要」：事件里的
+// *StepRun / *CaseRun / *ConnResult 正是最终 RunReport 里的那些值，
+// 因此实时泳道和最终报告在构造上不可能给出不同的结论。
+var RunEvent = mygo.NewEvent[engine.Event]("run")
+
+// RunDoneEvent carries the final report once a run has ended.
+//
+// 它同时是前端的对账点：TargetIDs 里拼错的目标一条事件都不会发，却仍然出现在
+// 报告里。前端必须以报告为准，而不是假设每个勾选的目标都会长出一条泳道。
+var RunDoneEvent = mygo.NewEvent[engine.RunReport]("run_done")
+
+// errWindowGone reports that the page is no longer there to receive events.
+// It never reaches a user — the only consumer is the run goroutine, which
+// treats it as "stop running, nobody is watching".
+var errWindowGone = errors.New("window closed")
+
+// runSink is where one run's progress goes. The production sink writes to the
+// window; tests substitute their own to exercise the window-closed path.
+type runSink struct {
+	event func(engine.Event) error
+	done  func(engine.RunReport) error
+}
+
+// windowSink sends progress to w. A nil window has nowhere to send, which the
+// run goroutine reads as "window gone" and cancels on.
+func windowSink(w *mygo.Window) runSink {
+	return runSink{
+		event: func(ev engine.Event) error {
+			if w == nil {
+				return errWindowGone
+			}
+			return RunEvent.Emit(w, ev)
+		},
+		done: func(rep engine.RunReport) error {
+			if w == nil {
+				return errWindowGone
+			}
+			return RunDoneEvent.Emit(w, rep)
+		},
+	}
+}
+
 // API is the binding surface exposed to the frontend via mygo.Bind.
 type API struct {
 	mu         sync.Mutex
@@ -106,6 +160,27 @@ type API struct {
 	recent     []string
 	creds      creds.Store
 	credWriter creds.Writer
+
+	// sink, cancel and runID are the run-in-progress state, all guarded by mu.
+	sink   runSink
+	cancel context.CancelFunc
+	runID  int64
+
+	// running tracks the run goroutine. Tests wait on it to prove the
+	// goroutine actually exits rather than leaking past the run.
+	running sync.WaitGroup
+}
+
+// setWindow attaches the window that run progress is emitted to. It is
+// unexported on purpose: an exported method would become an IPC binding.
+func (a *API) setWindow(w *mygo.Window) {
+	a.setSink(windowSink(w))
+}
+
+func (a *API) setSink(s runSink) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sink = s
 }
 
 // Open loads a workspace directory and returns a view for the frontend.
@@ -127,8 +202,12 @@ func (a *API) Open(dir string) WorkspaceView {
 	return a.buildView(ws, warnings)
 }
 
-// Run validates the run parameters. It does NOT execute anything — actual
-// execution and progress streaming belong to the next task.
+// Run validates the run parameters and, if they hold, starts the run in the
+// background. It returns as soon as the parameters are accepted; progress
+// arrives on RunEvent and the final report on RunDoneEvent.
+//
+// 一个新的 Run 会取消上一个还在跑的 Run：界面上只有一条时间线，让两次运行
+// 的事件交织到同一个 reducer 里只会得到一堆没人能解释的泳道。
 func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string, unlock bool) error {
 	a.mu.Lock()
 	ws := a.ws
@@ -157,7 +236,8 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 		}
 	}
 
-	// Validate required inputs for selected cases.
+	// Validate required inputs for selected cases, collecting them as we go.
+	cases := make([]suite.Case, 0, len(caseIDs))
 	for _, cid := range caseIDs {
 		c, _ := ws.FindCase(cid)
 		for _, inp := range c.Inputs {
@@ -170,9 +250,86 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 				}
 			}
 		}
+		cases = append(cases, c)
 	}
 
+	a.mu.Lock()
+	if a.cancel != nil {
+		a.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.runID++
+	id := a.runID
+	a.cancel = cancel
+	sink := a.sink
+	store := a.creds
+	a.mu.Unlock()
+
+	if sink.event == nil {
+		// 还没有窗口可发。windowSink(nil) 的每次发射都失败，于是 run 在
+		// 第一个事件上就取消自己——没人在看的时候不该占着连接。
+		sink = windowSink(nil)
+	}
+
+	a.running.Add(1)
+	go a.execute(ctx, cancel, id, sink, &engine.Runner{Cfg: ws.Cfg, Creds: store},
+		&suite.Suite{Cases: cases}, engine.RunOptions{
+			TargetIDs: targetIDs,
+			Inputs:    inputs,
+			Unlock:    unlock,
+		})
+
 	return nil
+}
+
+// Cancel stops the run in progress. Calling it when nothing is running, or
+// after the run has already finished, is a no-op.
+func (a *API) Cancel() {
+	a.mu.Lock()
+	c := a.cancel
+	a.mu.Unlock()
+	if c != nil {
+		c()
+	}
+}
+
+// execute runs the suite and streams progress to sink. It owns cancel and
+// always releases it.
+func (a *API) execute(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	id int64,
+	sink runSink,
+	runner *engine.Runner,
+	s *suite.Suite,
+	opts engine.RunOptions,
+) {
+	defer a.running.Done()
+	defer a.clearRun(id)
+	defer cancel()
+
+	// 引擎串行调用 OnEvent 并吞掉其中的 panic，所以这里既不需要加锁，
+	// 也不会把自己的 bug 变成「这个目标执行失败」的结论。
+	opts.OnEvent = func(ev engine.Event) {
+		if sink.event(ev) != nil {
+			// 窗口没了。再跑下去只是在为没人看的界面占着连接，
+			// 所以取消整个 run——Run 会在当前步骤退出，goroutine 随之结束。
+			cancel()
+		}
+	}
+
+	report := runner.Run(ctx, s, opts)
+	_ = sink.done(report)
+}
+
+// clearRun forgets the cancel func of run id, unless a newer run has already
+// replaced it.
+func (a *API) clearRun(id int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.runID == id {
+		a.cancel = nil
+	}
 }
 
 // SetCredential stores a credential in the writable backend.
