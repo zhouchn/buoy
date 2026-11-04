@@ -48,6 +48,10 @@ func msgNoCredWriter() string {
 	return "当前不支持写入凭证"
 }
 
+func msgCredSetFailed(alias string) string {
+	return fmt.Sprintf("保存凭证 %q 失败", alias)
+}
+
 // ---------------------------------------------------------------------------
 // View types — all fields carry json tags for mygo generate.
 // ---------------------------------------------------------------------------
@@ -191,7 +195,10 @@ func (a *API) SetCredential(alias string, username string, password string) erro
 		return fmt.Errorf("%s", msgNoCredWriter())
 	}
 
-	return w.Set(alias, creds.Credential{Username: username, Password: password})
+	if err := w.Set(alias, creds.Credential{Username: username, Password: password}); err != nil {
+		return fmt.Errorf("%s", msgCredSetFailed(alias))
+	}
+	return nil
 }
 
 // CheckCredential returns true if the given alias can be resolved.

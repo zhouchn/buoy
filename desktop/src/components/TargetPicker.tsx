@@ -110,10 +110,8 @@ function TargetCell({
           {labelEntries.map(([k, v]) => (
             <span key={k} className="target-label-value">{v}</span>
           ))}
-          {labelEntries.length === 0 && (
-            <span className="target-label-value">
-              {Object.values(target.labels).join(" / ") || "(未标注)"}
-            </span>
+          {labelEntries.length === 0 && Object.keys(target.labels).length === 0 && (
+            <span className="target-label-value">(未标注)</span>
           )}
         </span>
 
