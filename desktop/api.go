@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/report"
 	"github.com/morn/buoy/core/suite"
 )
 
@@ -55,6 +56,14 @@ func msgNoCredWriter() string {
 
 func msgCredSetFailed(alias string) string {
 	return fmt.Sprintf("保存凭证 %q 失败", alias)
+}
+
+func msgNoRunYet() string {
+	return "还没有执行过运行，无法生成报告"
+}
+
+func msgSelectionNotFound() string {
+	return "所选位置在运行结果中不存在"
 }
 
 // ---------------------------------------------------------------------------
@@ -165,6 +174,10 @@ type API struct {
 	sink   runSink
 	cancel context.CancelFunc
 	runID  int64
+
+	// lastReport holds the most recent completed RunReport so that
+	// FailureReport can render a detail panel for any selection after the run.
+	lastReport *engine.RunReport
 
 	// running tracks the run goroutine. Tests wait on it to prove the
 	// goroutine actually exits rather than leaking past the run.
@@ -326,11 +339,12 @@ func (a *API) execute(
 		}
 	}
 
-	report := runner.Run(ctx, s, opts)
+	result := runner.Run(ctx, s, opts)
 	// 同理：被取代的那一轮的报告会把新一轮的 running 翻成 false、
 	// 把摘要换成一份作废的总数、把所有泳道标成结束，而新一轮还在跑。
 	if a.isCurrentRun(id) {
-		_ = sink.done(report)
+		a.setLastReport(&result)
+		_ = sink.done(result)
 	}
 }
 
@@ -349,6 +363,35 @@ func (a *API) clearRun(id int64) {
 	if a.runID == id {
 		a.cancel = nil
 	}
+}
+
+// setLastReport stores a completed report for FailureReport to use.
+// It is unexported: production code sets it in execute; tests call it directly.
+func (a *API) setLastReport(rep *engine.RunReport) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.lastReport = rep
+}
+
+// FailureReport renders a Markdown failure report for the given (target, case, step).
+// stepIndex == -1 denotes a connection-layer failure. Returns an error when no
+// run has been completed yet or the selection does not match any result.
+func (a *API) FailureReport(targetID string, caseID string, stepIndex int) (string, error) {
+	a.mu.Lock()
+	rep := a.lastReport
+	a.mu.Unlock()
+
+	if rep == nil {
+		return "", fmt.Errorf("%s", msgNoRunYet())
+	}
+
+	divs := report.Attribute(*rep)
+	sel := report.Selection{TargetID: targetID, CaseID: caseID, StepIndex: stepIndex}
+	md, ok := report.Markdown(*rep, divs, sel)
+	if !ok {
+		return "", fmt.Errorf("%s", msgSelectionNotFound())
+	}
+	return md, nil
 }
 
 // SetCredential stores a credential in the writable backend.

@@ -8,6 +8,7 @@ import { CaseList } from "./components/CaseList";
 import { TargetPicker } from "./components/TargetPicker";
 import { InputForm } from "./components/InputForm";
 import { SwimlaneDeck } from "./components/SwimlaneDeck";
+import { DetailPanel, type Selection } from "./components/DetailPanel";
 
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);
@@ -17,6 +18,7 @@ export function App() {
   const [inputValues, setInputValues] = useState<Record<string, string>>({});
   const [runError, setRunError] = useState<string | null>(null);
   const [run, dispatch] = useReducer(runReducer, initialState);
+  const [selection, setSelection] = useState<Selection | null>(null);
 
   // 进度事件在后台 goroutine 里发出，整个会话期间都要订阅着。
   useEffect(() => {
@@ -121,6 +123,7 @@ export function App() {
       .every((id) => unlockedTargets.has(id));
 
     // 必须先清场再发起：Run 一返回，后台 goroutine 的事件就可能到了。
+    setSelection(null);
     dispatch({ type: "start" });
     try {
       await API.run(caseIDs, targetIDs, effectiveValues, unlock);
@@ -133,6 +136,17 @@ export function App() {
 
   const handleCancel = useCallback(() => {
     void API.cancel();
+  }, []);
+
+  const handleSegmentClick = useCallback(
+    (targetID: string, caseID: string, stepIndex: number) => {
+      setSelection({ targetID, caseID, stepIndex });
+    },
+    [],
+  );
+
+  const handleCloseDetail = useCallback(() => {
+    setSelection(null);
   }, []);
 
   if (!workspace) {
@@ -207,7 +221,20 @@ export function App() {
       {(run.running || run.summary.Total > 0) && (
         <>
           <SummaryBar summary={run.summary} running={run.running} onCancel={handleCancel} />
-          <SwimlaneDeck run={run} />
+          <SwimlaneDeck run={run} onSegmentClick={handleSegmentClick} />
+          {selection && (() => {
+            const target = run.targets[selection.targetID];
+            const cell = target?.cases[selection.caseID];
+            const step = selection.stepIndex >= 0 ? cell?.steps[selection.stepIndex] : undefined;
+            return (
+              <DetailPanel
+                selection={selection}
+                step={step}
+                conn={cell?.conn}
+                onClose={handleCloseDetail}
+              />
+            );
+          })()}
         </>
       )}
 

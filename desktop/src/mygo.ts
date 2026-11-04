@@ -196,6 +196,14 @@ export const API = {
   checkCredential(alias: string): Promise<boolean> {
     return call("API.CheckCredential", alias);
   },
+  /**
+   * FailureReport renders a Markdown failure report for the given (target, case, step).
+   * stepIndex == -1 denotes a connection-layer failure. Returns an error when no
+   * run has been completed yet or the selection does not match any result.
+   */
+  failureReport(targetID: string, caseID: string, stepIndex: number): Promise<string> {
+    return call("API.FailureReport", targetID, caseID, stepIndex);
+  },
   /** Open loads a workspace directory and returns a view for the frontend. */
   open(dir: string): Promise<WorkspaceView> {
     return call("API.Open", dir);
