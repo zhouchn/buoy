@@ -7,6 +7,7 @@ import { groupTargetsByRegion } from "./grouping";
 import { CaseList } from "./components/CaseList";
 import { TargetPicker } from "./components/TargetPicker";
 import { InputForm } from "./components/InputForm";
+import { SwimlaneDeck } from "./components/SwimlaneDeck";
 
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);
@@ -204,7 +205,10 @@ export function App() {
       </div>
 
       {(run.running || run.summary.Total > 0) && (
-        <SummaryBar summary={run.summary} running={run.running} onCancel={handleCancel} />
+        <>
+          <SummaryBar summary={run.summary} running={run.running} onCancel={handleCancel} />
+          <SwimlaneDeck run={run} />
+        </>
       )}
 
       {runError && (

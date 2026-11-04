@@ -27,8 +27,9 @@ const MIN_PX = 4;
 export function layout(lane: CaseLane, axisMs: number, pxPerMs: number): Segment[] {
   // Connection-layer failure → no segments at all.
   // conn undefined means connection never happened (blocked / pre-dial failure).
-  // conn with error status means connection attempted and failed.
-  if (!lane.conn || lane.conn.Status === "error") return [];
+  // conn.Connected false means the attempt failed (error, timeout, refused —
+  // whatever Status string core/ uses today or adds later).
+  if (!lane.conn || !lane.conn.Connected) return [];
 
   const safePx = (ms: number): number => {
     const v = ms * pxPerMs;
@@ -65,7 +66,7 @@ export function layout(lane: CaseLane, axisMs: number, pxPerMs: number): Segment
         stepIndex: i,
         x,
         width: MIN_PX,
-        status: "pass", // neutral; placeholder
+        status: "skipped", // unknown — not arrived yet, not asserting success
         label: "",
         running: true,
       });

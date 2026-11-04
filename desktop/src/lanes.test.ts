@@ -125,12 +125,26 @@ describe("layout", () => {
     });
     expect(layout(blocked, 1000, 1)).toEqual([]);
 
-    // conn exists but status is error → also connection-layer failure
+    // conn exists but Connected false + status error → also connection-layer failure
     const errorConn = makeLane({
-      conn: makeConn({ Connected: false, Status: "error", Error: "timeout" }),
+      conn: makeConn({ Connected: false, Status: "error", Error: "refused" }),
       steps: [],
     });
     expect(layout(errorConn, 1000, 1)).toEqual([]);
+
+    // conn exists but Connected false + status timeout → connection-layer failure
+    const timedOut = makeLane({
+      conn: makeConn({ Connected: false, Status: "timeout", Elapsed: 5000 }),
+      steps: [],
+    });
+    expect(layout(timedOut, 1000, 1)).toEqual([]);
+
+    // conn exists but Connected false + status fail → connection-layer failure
+    const refused = makeLane({
+      conn: makeConn({ Connected: false, Status: "fail" }),
+      steps: [],
+    });
+    expect(layout(refused, 1000, 1)).toEqual([]);
   });
 
   test("axisMs 为 0 时不产生 NaN 或 Infinity", () => {
@@ -144,6 +158,49 @@ describe("layout", () => {
       expect(Number.isFinite(s.width)).toBe(true);
       expect(s.width).toBeGreaterThan(0); // min width still applies
     }
+  });
+
+  test("共享时间轴保证耗时比例真实反映在总宽度比例中", () => {
+    // Two targets with very different durations, same shared axis & scale.
+    // If pxPerMs were computed per-lane, both bars would fill the same width
+    // and the view would be worthless. Only a shared scale preserves the ratio.
+    const fast = makeLane({
+      conn: makeConn({ Elapsed: 5 }),
+      steps: [makeStep("快步骤", 45)],
+      run: {
+        TargetID: "t1", TargetLabels: {}, CaseID: "c1",
+        Connection: makeConn({ Elapsed: 5 }),
+        Steps: [makeStep("快步骤", 45)],
+        Status: "pass", Elapsed: 50, Note: "",
+      },
+    });
+    const slow = makeLane({
+      conn: makeConn({ Elapsed: 20 }),
+      steps: [makeStep("慢步骤", 980)],
+      run: {
+        TargetID: "t2", TargetLabels: {}, CaseID: "c1",
+        Connection: makeConn({ Elapsed: 20 }),
+        Steps: [makeStep("慢步骤", 980)],
+        Status: "pass", Elapsed: 1000, Note: "",
+      },
+    });
+
+    // The caller computes these once for all lanes — that is the invariant.
+    const axisMs = 1000; // max of (50, 1000)
+    const barPx = 600;
+    const pxPerMs = barPx / axisMs;
+
+    const fastSegs = layout(fast, axisMs, pxPerMs);
+    const slowSegs = layout(slow, axisMs, pxPerMs);
+
+    const totalWidth = (segs: Segment[]) => segs.reduce((sum, s) => sum + s.width, 0);
+    const fastW = totalWidth(fastSegs);
+    const slowW = totalWidth(slowSegs);
+
+    // The slow target is 20x the fast target. With a shared axis, the ratio
+    // of total widths must be roughly proportional. A per-lane scale would
+    // make them equal-ish — this assertion catches that.
+    expect(slowW / fastW).toBeGreaterThan(10);
   });
 
   test("稀疏 steps 数组不崩溃，不吞掉空洞", () => {
@@ -164,10 +221,11 @@ describe("layout", () => {
     const s0 = segs.find((s) => s.stepIndex === 0);
     expect(s0).toBeDefined();
 
-    // The hole should produce a placeholder at stepIndex 1
+    // The hole should produce a placeholder at stepIndex 1 with status "skipped"
     const hole = segs.find((s) => s.stepIndex === 1);
     expect(hole).toBeDefined();
     expect(hole!.width).toBeGreaterThan(0);
+    expect(hole!.status).toBe("skipped");
 
     // Step 2's x must be greater than step 0's x + step 0's width
     // (the hole is between them, so step 2 can't start right after step 0)
