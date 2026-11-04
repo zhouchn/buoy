@@ -4,6 +4,24 @@ import { call } from "mygo-runtime";
 
 // ---- Types ----
 
+/** CaseView is the frontend-facing snapshot of a single test case. */
+export interface CaseView {
+  id: string;
+  name: string;
+  description: string;
+  suiteName: string;
+  inputs: InputView[];
+}
+
+/** InputView is the frontend-facing snapshot of a single case input. */
+export interface InputView {
+  name: string;
+  label: string;
+  description: string;
+  default: string;
+  required: boolean;
+}
+
 /** SuiteView is the frontend-facing snapshot of a single suite. */
 export interface SuiteView {
   name: string;
@@ -14,6 +32,9 @@ export interface SuiteView {
 export interface TargetView {
   id: string;
   labels: Record<string, string>;
+  protected: boolean;
+  credAlias: string;
+  credReady: boolean;
 }
 
 /** WorkspaceView is the frontend-facing snapshot returned by API.Open. */
@@ -22,6 +43,7 @@ export interface WorkspaceView {
   dir: string;
   targets: TargetView[];
   suites: SuiteView[];
+  cases: CaseView[];
   warnings: string[];
 }
 
@@ -29,6 +51,10 @@ export interface WorkspaceView {
 
 /** API is the binding surface exposed to the frontend via mygo.Bind. */
 export const API = {
+  /** CheckCredential returns true if the given alias can be resolved. */
+  checkCredential(alias: string): Promise<boolean> {
+    return call("API.CheckCredential", alias);
+  },
   /** Open loads a workspace directory and returns a view for the frontend. */
   open(dir: string): Promise<WorkspaceView> {
     return call("API.Open", dir);
@@ -36,5 +62,16 @@ export const API = {
   /** Recent returns the list of recently opened workspace directories. */
   recent(): Promise<string[]> {
     return call("API.Recent");
+  },
+  /**
+   * Run validates the run parameters. It does NOT execute anything — actual
+   * execution and progress streaming belong to the next task.
+   */
+  run(caseIDs: string[], targetIDs: string[], inputs: Record<string, string>, unlock: boolean): Promise<void> {
+    return call("API.Run", caseIDs, targetIDs, inputs, unlock);
+  },
+  /** SetCredential stores a credential in the writable backend. */
+  setCredential(alias: string, username: string, password: string): Promise<void> {
+    return call("API.SetCredential", alias, username, password);
   },
 } as const;

@@ -4,10 +4,15 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
+	"github.com/morn/buoy/core/creds"
 )
 
 func main() {
-	api := &API{}
+	ks := creds.NewKeychainStore("com.buoy.desktop")
+	api := &API{
+		creds:      creds.Chain{ks},
+		credWriter: ks.(creds.Writer),
+	}
 	mygo.Bind(api)
 
 	mygo.App.WhenReady(func() {

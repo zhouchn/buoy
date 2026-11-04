@@ -8,4 +8,7 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ["**/.mygo/**", "**/build/**"] },
   },
+  test: {
+    environment: "happy-dom",
+  },
 });

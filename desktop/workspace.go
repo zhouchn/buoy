@@ -34,6 +34,22 @@ type Workspace struct {
 	Suites []*suite.Suite
 }
 
+// HasCase returns true if any loaded suite contains a case with the given ID.
+func (w *Workspace) HasCase(id string) bool {
+	_, ok := w.FindCase(id)
+	return ok
+}
+
+// FindCase looks up a case by ID across all loaded suites.
+func (w *Workspace) FindCase(id string) (suite.Case, bool) {
+	for _, s := range w.Suites {
+		if c, ok := s.Case(id); ok {
+			return c, true
+		}
+	}
+	return suite.Case{}, false
+}
+
 // OpenWorkspace loads a workspace directory. The second return value contains
 // per-file warnings for suite files that failed to load; those files are
 // skipped rather than failing the entire load. An empty directory or a
