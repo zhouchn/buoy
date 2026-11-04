@@ -65,7 +65,7 @@ describe("TargetPicker", () => {
     expect(checkbox).not.toBeDisabled();
 
     // The unlocked badge must be visible on screen before the user presses run.
-    expect(screen.getByTitle("已解锁")).toBeInTheDocument();
+    expect(screen.getByTitle("已解锁")).toBeVisible();
   });
 
   test("non-protected target is always tickable", () => {
@@ -83,6 +83,35 @@ describe("TargetPicker", () => {
       />
     );
 
+    const checkbox = screen.getByRole("checkbox");
+    expect(checkbox).not.toBeDisabled();
+  });
+
+  test("target with only region label does not duplicate region in cell body", () => {
+    const target = makeTarget({
+      id: "solo",
+      labels: { region: "north" },
+      protected: false,
+    });
+
+    const { container } = render(
+      <TargetPicker
+        groups={makeGroups([target])}
+        selectedIDs={new Set()}
+        unlockedIDs={new Set()}
+        onToggle={() => {}}
+        onUnlock={() => {}}
+        onSetCredential={() => {}}
+      />
+    );
+
+    // The region value appears in the group header (h3), but must not appear
+    // inside the target cell's label area.
+    const cellLabels = container.querySelector(".target-labels");
+    expect(cellLabels).toBeDefined();
+    expect(cellLabels!.textContent).not.toContain("north");
+
+    // The target must still render and be tickable.
     const checkbox = screen.getByRole("checkbox");
     expect(checkbox).not.toBeDisabled();
   });
