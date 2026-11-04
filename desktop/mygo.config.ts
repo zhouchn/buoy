@@ -1,9 +1,9 @@
 import { defineConfig } from "mygo-cli";
 
 export default defineConfig({
-  name: "buoy",
-  identifier: "com.buoy.desktop",
-  version: "0.1.0",
+  name: "Buoy",
+  identifier: "com.buoy.app",
+  version: "0.3.0",
   devUrl: "http://localhost:5173",
   devCommand: "bun run dev:web",
   buildCommand: "bun run build:web",
