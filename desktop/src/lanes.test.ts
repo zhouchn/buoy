@@ -1,0 +1,176 @@
+import { describe, test, expect } from "vitest";
+import { layout, type Segment } from "./lanes";
+import type { CaseLane } from "./state";
+import type { ConnResult, StepRun, Status } from "./mygo";
+
+function makeConn(over: Partial<ConnResult> = {}): ConnResult {
+  return {
+    TargetID: "t1",
+    Connected: true,
+    Subscribed: true,
+    Elapsed: 50,
+    Status: "pass",
+    Error: "",
+    ...over,
+  };
+}
+
+function makeStep(name: string, elapsed: number, status: Status = "pass"): StepRun {
+  return {
+    Name: name,
+    Sent: null,
+    Received: null,
+    Assertions: [],
+    Elapsed: elapsed,
+    Status: status,
+    Error: "",
+    SkippedUndecodable: 0,
+  };
+}
+
+function makeLane(over: Partial<CaseLane> = {}): CaseLane {
+  return { caseID: "c1", steps: [], ...over };
+}
+
+describe("layout", () => {
+  test("段的 x 为前序步骤耗时之和，width 正比于本步耗时", () => {
+    const lane = makeLane({
+      conn: makeConn({ Elapsed: 20 }),
+      steps: [makeStep("发送指令", 100), makeStep("验证响应", 200)],
+    });
+    const segs = layout(lane, 320, 2);
+
+    // Connection segment: x=0, width=20*2=40
+    const connSeg = segs.find((s) => s.stepIndex === -1)!;
+    expect(connSeg.x).toBe(0);
+    expect(connSeg.width).toBe(40);
+
+    // Step 0: x = 20*2 = 40, width = 100*2 = 200
+    const s0 = segs.find((s) => s.stepIndex === 0)!;
+    expect(s0.x).toBe(40);
+    expect(s0.width).toBe(200);
+
+    // Step 1: x = (20+100)*2 = 240, width = 200*2 = 400
+    const s1 = segs.find((s) => s.stepIndex === 1)!;
+    expect(s1.x).toBe(240);
+    expect(s1.width).toBe(400);
+  });
+
+  test("同一时间轴下，耗时长的目标的总宽度更大", () => {
+    const fast = makeLane({
+      conn: makeConn({ Elapsed: 10 }),
+      steps: [makeStep("步骤A", 80)],
+    });
+    const slow = makeLane({
+      conn: makeConn({ Elapsed: 40 }),
+      steps: [makeStep("步骤A", 400)],
+    });
+    const axisMs = 440;
+    const pxPerMs = 1;
+
+    const fastSegs = layout(fast, axisMs, pxPerMs);
+    const slowSegs = layout(slow, axisMs, pxPerMs);
+
+    const totalWidth = (segs: Segment[]) =>
+      segs.reduce((sum, s) => sum + s.width, 0);
+
+    expect(totalWidth(slowSegs)).toBeGreaterThan(totalWidth(fastSegs));
+  });
+
+  test("零耗时步骤仍有最小可见宽度", () => {
+    const lane = makeLane({
+      conn: makeConn({ Elapsed: 0 }),
+      steps: [makeStep("瞬时步骤", 0)],
+    });
+    const segs = layout(lane, 100, 2);
+    // Even with 0 elapsed, every segment must have positive width
+    for (const s of segs) {
+      expect(s.width).toBeGreaterThan(0);
+    }
+  });
+
+  test("运行中的目标末尾有一个未完成段", () => {
+    // No `run` means the case hasn't finished → it's running
+    const lane = makeLane({
+      conn: makeConn({ Elapsed: 10 }),
+      steps: [makeStep("已完成", 50)],
+      // no `run` → still running
+    });
+    const axisMs = 200;
+    const segs = layout(lane, axisMs, 1);
+
+    const runningSeg = segs.find((s) => s.running);
+    expect(runningSeg).toBeDefined();
+    // The running segment should start after connection + step 0
+    expect(runningSeg!.x).toBe(60);
+    // Its width fills toward the axis end
+    expect(runningSeg!.width).toBe(140);
+  });
+
+  test("连接层失败的目标不产生任何步骤段", () => {
+    // conn undefined → connection-layer failure (blocked or pre-dial failure)
+    const blocked = makeLane({
+      conn: undefined,
+      steps: [],
+      run: {
+        TargetID: "t1",
+        TargetLabels: {},
+        CaseID: "c1",
+        Connection: makeConn({ Connected: false, Status: "error", Error: "auth failed" }),
+        Steps: [],
+        Status: "blocked",
+        Elapsed: 5,
+        Note: "",
+      },
+    });
+    expect(layout(blocked, 1000, 1)).toEqual([]);
+
+    // conn exists but status is error → also connection-layer failure
+    const errorConn = makeLane({
+      conn: makeConn({ Connected: false, Status: "error", Error: "timeout" }),
+      steps: [],
+    });
+    expect(layout(errorConn, 1000, 1)).toEqual([]);
+  });
+
+  test("axisMs 为 0 时不产生 NaN 或 Infinity", () => {
+    const lane = makeLane({
+      conn: makeConn({ Elapsed: 0 }),
+      steps: [makeStep("步骤X", 0)],
+    });
+    const segs = layout(lane, 0, 0);
+    for (const s of segs) {
+      expect(Number.isFinite(s.x)).toBe(true);
+      expect(Number.isFinite(s.width)).toBe(true);
+      expect(s.width).toBeGreaterThan(0); // min width still applies
+    }
+  });
+
+  test("稀疏 steps 数组不崩溃，不吞掉空洞", () => {
+    // steps[1] is a hole
+    const steps: (StepRun | undefined)[] = [
+      makeStep("步骤0", 100),
+      undefined,
+      makeStep("步骤2", 50),
+    ];
+    const lane = makeLane({ conn: makeConn({ Elapsed: 10 }), steps });
+    const segs = layout(lane, 500, 1);
+
+    // Step 2 must exist at stepIndex 2
+    const s2 = segs.find((s) => s.stepIndex === 2);
+    expect(s2).toBeDefined();
+
+    // Step 0 must exist
+    const s0 = segs.find((s) => s.stepIndex === 0);
+    expect(s0).toBeDefined();
+
+    // The hole should produce a placeholder at stepIndex 1
+    const hole = segs.find((s) => s.stepIndex === 1);
+    expect(hole).toBeDefined();
+    expect(hole!.width).toBeGreaterThan(0);
+
+    // Step 2's x must be greater than step 0's x + step 0's width
+    // (the hole is between them, so step 2 can't start right after step 0)
+    expect(s2!.x).toBeGreaterThan(s0!.x + s0!.width);
+  });
+});
