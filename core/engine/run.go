@@ -173,7 +173,7 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 		StartedAt: start,
 		Elapsed:   time.Since(start),
 		Cases:     allRuns,
-		Summary:   summarize(allRuns),
+		Summary:   Summarize(allRuns),
 	}
 	return report
 }
@@ -199,8 +199,12 @@ func blockedRun(t config.Target, caseID, note string) CaseRun {
 	}
 }
 
-// summarize computes aggregate counts from a slice of CaseRun.
-func summarize(runs []CaseRun) Summary {
+// Summarize computes aggregate counts from a slice of CaseRun.
+//
+// 它是导出的，因为实时视图也要数：桌面端在每格出结论后刷新摘要栏，用的必须
+// 是这一个函数。另写一份迟早会在下面那个 default 分支上分叉——而「未知状态
+// 不得当成通过」正是结果矩阵的红线。
+func Summarize(runs []CaseRun) Summary {
 	var s Summary
 	s.Total = len(runs)
 	for _, cr := range runs {

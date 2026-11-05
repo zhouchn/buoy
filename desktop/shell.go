@@ -39,6 +39,14 @@ var sidebarItems = []sidebarItem{
 // view builds one frame of the window. When no workspace is open the whole
 // window is the guide screen; otherwise the sidebar and section content show.
 func (a *app) view(c *ui.Context) {
+	// 每帧重新取一次 Services：它是窗口级的、可从任意 goroutine 调用的句柄，
+	// 后台运行靠它请求重绘。*ui.Context 本身绝不存进 app——它和它的元素只在
+	// 构建那一帧内有效。
+	a.services = c.Services()
+	// 把后台运行这一帧产出的格子折进模型，再构建界面。折叠发生在 UI 线程上，
+	// 所以视图读 a.cells 时不会和引擎的 goroutine 撞上。
+	a.drainRun()
+
 	if a.ws == nil {
 		a.guide(c)
 		return
@@ -113,6 +121,11 @@ func (a *app) openWorkspace(dir string) {
 		warnings = []string{err.Error()}
 	}
 	if a.api != nil {
+		// 切换工作区会取消还在跑的那一轮：它打的是上一个工作区的目标，
+		// 界面却已经换了名字，再跑下去只是在为没人看的结果占着连接。
+		if a.running {
+			a.api.Cancel()
+		}
 		a.api.setWorkspace(ws, dir)
 	}
 	*a = app{
@@ -120,6 +133,8 @@ func (a *app) openWorkspace(dir string) {
 		section:  a.section,
 		warnings: warnings,
 		api:      a.api,
+		// services 是窗口级的，和 api 一样跨工作区存活；它不是工作区状态。
+		services: a.services,
 	}
 }
 
@@ -144,7 +159,10 @@ func (a *app) main(c *ui.Context) {
 // against targets. It is the main screen of this tool — the first question a
 // tester has is 「哪几格挂了」.
 func (a *app) results(c *ui.Context) {
-	a.matrixView(c)
+	ui.Column(c).Fill().Gap(8).Children(func() {
+		a.runBar(c)
+		a.matrixView(c)
+	})
 }
 
 // buildMenu returns the application menu bar. On macOS the File menu sits

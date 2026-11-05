@@ -32,10 +32,6 @@ func msgTargetNotFoundRun(id string) string {
 	return fmt.Sprintf("目标 %q 不存在", id)
 }
 
-func msgRequiredInputMissing(label string) string {
-	return fmt.Sprintf("必填参数 %q 未填写", label)
-}
-
 func msgProtectedNotUnlocked() string {
 	return "选中的目标包含受保护环境，请先解锁再运行"
 }
@@ -329,29 +325,41 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 		}
 	}
 
-	// Validate required inputs for selected cases, collecting them as we go.
+	// 必填参数在这里**不**预校验。缺某条用例的必填参数是一格的事：引擎把
+	// 那一格判成阻塞灰并带上原因，整轮其余格照常跑完（见 runCase 调用
+	// suite.ResolveInputs 后走 blockedRun 的那条路）。在这里挡住整轮，会把
+	// 「某个参数集少给一个值」升级成「整轮拒绝启动」——那是比引擎更严格的
+	// 闸门，和规格直接冲突。
 	cases := make([]suite.Case, 0, len(caseIDs))
 	for _, cid := range caseIDs {
 		c, _ := ws.FindCase(cid)
-		for _, inp := range c.Inputs {
-			if !inp.Required {
-				continue
-			}
-			// 与 suite.ResolveInputs 同一条规则：有效值 = 给了这个键就用给的值，
-			// 没给才落到默认值；必填指的是有效值非空。被清空的必填框在这里就要
-			// 被挡住，而不是让引擎拿着空值去渲染一个没有设备的地址。
-			v, ok := inputs[inp.Name]
-			if !ok {
-				v = inp.Default
-			}
-			if v == "" {
-				return fmt.Errorf("%s", msgRequiredInputMissing(inp.Label))
-			}
-		}
 		cases = append(cases, c)
 	}
 
+	return a.launch(&suite.Suite{Cases: cases}, engine.RunOptions{
+		TargetIDs: targetIDs,
+		// 这条 IPC 入口只有一张输入表，包成匿名参数集。原生界面走
+		// app.startRun，那里喂的是工作区里真正的参数集。
+		ParamSets: []paramset.Set{{Values: inputs}},
+		Unlock:    unlock,
+	}, runSink{})
+}
+
+// launch starts a run in the background and returns at once. It is the single
+// place that owns the run-in-flight state: the generation counter that lets
+// late events from a superseded run be discarded, the cancel func, and the
+// WaitGroup that proves the goroutine exited.
+//
+// sink 为零值表示「用 API 自己的 sink」（IPC 路径，发到窗口）。原生界面传入
+// 自己的 sink，把事件直接送进 app 的模型——两条路共用同一套代次与取消机制，
+// 否则「上一轮的迟到事件」会在其中一条路上漏过去。
+func (a *API) launch(s *suite.Suite, opts engine.RunOptions, sink runSink) error {
 	a.mu.Lock()
+	ws := a.ws
+	if ws == nil {
+		a.mu.Unlock()
+		return fmt.Errorf("%s", msgNoWorkspace())
+	}
 	if a.cancel != nil {
 		a.cancel()
 	}
@@ -362,7 +370,9 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 	// 上一轮的报告在这一刻作废。详情面板在运行途中就能打开，若把它留着，
 	// 「复制报告」会悄悄交出上一次运行的时间戳、报文和归因结论。
 	a.lastReport = nil
-	sink := a.sink
+	if sink.event == nil {
+		sink = a.sink
+	}
 	store := a.creds
 	// Add 和 runID 的自增必须在同一个临界区里：WaitGroup.Add 与正在进行的
 	// Wait 并发是文档明令的误用，会 panic，而绑定层里的 panic 会带走整个应用。
@@ -375,14 +385,7 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 		sink = windowSink(nil)
 	}
 
-	go a.execute(ctx, cancel, id, sink, &engine.Runner{Cfg: ws.Cfg, Creds: store},
-		&suite.Suite{Cases: cases}, engine.RunOptions{
-			TargetIDs: targetIDs,
-			// 界面目前只有一张输入表，包成匿名参数集。参数集界面是后续任务。
-			ParamSets: []paramset.Set{{Values: inputs}},
-			Unlock:    unlock,
-		})
-
+	go a.execute(ctx, cancel, id, sink, &engine.Runner{Cfg: ws.Cfg, Creds: store}, s, opts)
 	return nil
 }
 

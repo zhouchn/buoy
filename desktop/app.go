@@ -35,6 +35,31 @@ type app struct {
 	// widths and order the user dragged, sort.
 	matrixState ui.ListState
 
+	// running is true between 「跑一轮」 and the run's final report. It gates
+	// the toolbar: while it is true the only thing to press is 「取消」.
+	running bool
+	// inbox is the current run's hand-off from the engine's goroutines to
+	// this struct. It is replaced on every run, so a superseded run keeps
+	// writing to an inbox nobody drains. nil when no run has started.
+	inbox *runInbox
+	// runs are the finished cells of the current run, in arrival order. The
+	// summary is engine.Summarize of exactly this slice.
+	runs []engine.CaseRun
+
+	// selectedSets is the parameter sets the next run covers, by ID. The
+	// zero value (nil or empty) means 全选 — a workspace whose sets have
+	// never been touched runs all of them. Task 8 owns its interface.
+	selectedSets map[string]bool
+	// unlocked is the protected targets the user has unlocked, by target ID.
+	// The zero value means 全未解锁. Task 11 owns its interface.
+	unlocked map[string]bool
+
+	// services is this window's goroutine-safe handle, re-read every frame.
+	// It is what a background run calls Invalidate on. The *ui.Context it
+	// came from is never stored: a context and its elements are valid only
+	// inside the frame that built them.
+	services ui.Services
+
 	// api is the bound API surface. The native UI calls PickWorkspace and
 	// Recent through it; nil in headless tests that do not need the dialog.
 	api *API
