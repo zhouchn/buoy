@@ -25,11 +25,13 @@ func TestConnectSectionIsNotImplemented(t *testing.T) {
 	}
 }
 
-// C1：openWorkspace 不能把「要不要让上一轮闭嘴」挂在 a.running 上。
+// C1：openWorkspace 必须让上一轮彻底闭嘴，而且这件事不能依赖界面的状态。
 //
-// a.running 是界面的旗子，而不是引擎的状态：取消之后它立刻翻成 false，可那一轮
-// 还要把当前步骤走完才会收尾。把取消条件写成 `if a.running` 时，正在收尾的那
-// 一轮根本不会被取消，它的报告会落在新工作区上。工作区切换本身就是代次推进。
+// 这条守的是 openWorkspace 真的把代次推进交给了 setWorkspace，并且 a.running
+// 为 false（界面以为没在跑，而引擎那一轮其实还在收尾）时同样推进。它守不住
+// 「`if a.running` 的判断不要回来」——取消与代次推进已经搬进 setWorkspace，
+// 那个判断就算回来也不会让这条失败；真正守住那件事的是
+// TestSwitchingWorkspaceSupersedesTheRunInFlight，它跑的是真实的一轮。
 func TestOpenWorkspaceSupersedesRunGenerationEvenWhenNotRunning(t *testing.T) {
 	first := testWorkspace(t)
 	second := testWorkspace(t)

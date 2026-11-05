@@ -507,10 +507,21 @@ func (a *API) execute(
 	result := runner.Run(ctx, s, opts)
 	// 同理：被取代的那一轮的报告会把新一轮的 running 翻成 false、
 	// 把摘要换成一份作废的总数、把所有泳道标成结束，而新一轮还在跑。
-	if a.isCurrentRun(id) {
-		a.setLastReport(&result)
-		_ = sink.done(result)
+	//
+	// 判定不在这里做。写成 `if a.isCurrentRun(id) { a.setLastReport(...) }`
+	// 时，检查和写入是两次独立取锁，中间还隔着一次扫完整份报告的归因——
+	// setWorkspace 落进这个窗口，将死的那一轮照样把报告写进新工作区，
+	// 只是窗口从「一个步骤」缩成「一次 Attribute」。setLastReport 现在
+	// 在同一个临界区里判代次并提交。
+	if !a.setLastReport(id, &result) {
+		return
 	}
+	// done 做不到原子：它要回调出去（发窗口事件 / 写 inbox），不能持锁。
+	// 这里不需要它原子——sink 本身是按轮次构造的（原生界面的 done 闭包
+	// 捕获的是那一轮自己的 inbox，换工作区后没人再 drain 它），所以晚到的
+	// done 没有地方可以造成伤害。真正会被别人读走的状态只有 lastReport，
+	// 而它的提交已经和代次判定锁在一起了。
+	_ = sink.done(result)
 }
 
 // isCurrentRun reports whether run id is still the one the API is tracking.
@@ -530,16 +541,28 @@ func (a *API) clearRun(id int64) {
 	}
 }
 
-// setLastReport stores a completed report for FailureReport to use.
-// It is unexported: production code sets it in execute; tests call it directly.
-func (a *API) setLastReport(rep *engine.RunReport) {
+// setLastReport commits rep as the report FailureReport renders from, and
+// reports whether it did. A run whose generation has been superseded (a new
+// run started, or the workspace changed) commits nothing and gets false.
+//
+// 代次判定必须和写入在同一个临界区里，这是这个函数存在的全部理由。归因
+// （report.Attribute）刻意留在锁外：它要扫完整份报告，持锁跑会把界面线程
+// 一起堵住。代价是「决定要写」和「真的写」之间隔着一段可观的时间——正是
+// setWorkspace 可能落进去的那段。锁内复查代次把这段时间变得无关紧要。
+//
+// It is unexported: production code commits in execute; tests call it directly.
+func (a *API) setLastReport(id int64, rep *engine.RunReport) bool {
 	var divs []report.Divergence
 	if rep != nil {
 		divs = report.Attribute(*rep)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.runID != id {
+		return false
+	}
 	a.lastReport, a.lastDivs = rep, divs
+	return true
 }
 
 // divergences returns the completed run's cross-target conclusions, or nil

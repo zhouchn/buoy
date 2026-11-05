@@ -168,7 +168,7 @@ func TestUndecodablePayloadFallsBackToRawView(t *testing.T) {
 func TestCopyMarkdownIncludesOtherEnvironmentsLine(t *testing.T) {
 	rep := divergentReport()
 	api := &API{}
-	api.setLastReport(&rep)
+	injectReport(t, api, &rep)
 
 	k := cellKey{CaseID: "c1", ParamSetID: "set-a", TargetID: "alpha"}
 	a := &app{

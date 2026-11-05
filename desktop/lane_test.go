@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/morn/buoy/core/engine"
 )
 
@@ -184,5 +186,67 @@ func TestNeverDialedSegmentStillFillsTheAxis(t *testing.T) {
 	}
 	if want := float32(axis.Milliseconds()) * pxPerMs; segs[0].Width < want {
 		t.Errorf("从未拨号的段宽 = %v, want >= %v", segs[0].Width, want)
+	}
+}
+
+// TestDialFailureLaneIsDrawnFromTheConnectedEvent：端到端钉住修复点本身。
+//
+// 上面两个 layout 测试直接传 dialed，runner 的测试只验留存，所以把
+// laneView 那一行写回 `dialed := a.conns[k].Connected`（即原 bug）时全套测试
+// 仍然全绿——修复随时可能被谁顺手改回去而无人发现。这个测试从引擎事件一路
+// 走到画出来的几何：发一条拨号失败的 Connected 事件，连接段就必须按它自己的
+// 300ms 画，而不是按整条 1000ms 的轴铺满。
+//
+// 对照组不发 Connected 事件（受保护未解锁、拨号之前就失败的预检），同一条
+// CaseRun 必须铺满整条轴。两边一起断言，任何一个方向写错都会被抓住。
+func TestDialFailureLaneIsDrawnFromTheConnectedEvent(t *testing.T) {
+	k := cellKey{CaseID: "c1", ParamSetID: "set-a", TargetID: "alpha"}
+	conn := engine.ConnResult{
+		TargetID: "alpha", Connected: false, Status: engine.Error,
+		Elapsed: 300 * time.Millisecond, Error: "连不上这个环境的服务器",
+	}
+	run := engine.CaseRun{
+		TargetID: "alpha", CaseID: "c1", ParamSetID: "set-a",
+		Connection: conn,
+		Status:     engine.Error,
+		Elapsed:    1000 * time.Millisecond,
+	}
+
+	laneWidth := func(dialed bool) float32 {
+		t.Helper()
+		a := &app{}
+		a.beginRun()
+		if dialed {
+			// 引擎只在真的拨过号时才发这条事件——拨号失败也发。
+			a.onRunEvent(engine.Event{
+				Kind: engine.Connected, TargetID: "alpha", CaseID: "c1",
+				ParamSetID: "set-a", Conn: &conn,
+			})
+		}
+		a.onRunEvent(engine.Event{
+			Kind: engine.CaseFinished, TargetID: "alpha", CaseID: "c1",
+			ParamSetID: "set-a", Case: &run,
+		})
+		a.drainRun()
+
+		tt := ui.NewTester(func(c *ui.Context) { a.laneView(c, k) }, 900, 200)
+		r, ok := tt.Find(msgConnectionStep())
+		if !ok {
+			t.Fatalf("dialed=%v: 泳道上找不到连接段；texts: %q", dialed, tt.Texts())
+		}
+		return r.W
+	}
+
+	// axis = 1000ms，laneWidthPx = 700 → pxPerMs = 0.7。
+	const fullAxis float32 = 700
+	const ownElapsed float32 = 210 // 300ms × 0.7
+
+	if got := laneWidth(true); got != ownElapsed {
+		t.Errorf("收到过 Connected 的连接段宽 = %v, want %v（它自己的 300ms，"+
+			"不是整条轴 %v）；判别式又被写成了「连接成不成功」",
+			got, ownElapsed, fullAxis)
+	}
+	if got := laneWidth(false); got != fullAxis {
+		t.Errorf("没收到过 Connected 的连接段宽 = %v, want %v（整条轴）", got, fullAxis)
 	}
 }

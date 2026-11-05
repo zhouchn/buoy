@@ -496,6 +496,71 @@ func TestSegmentKeepsStepNameWhenColorIsStatus(t *testing.T)
 
 ---
 
+### Task 10b: 把两处判断收回 core
+
+**插入任务**（执行期裁决，不在原计划里）。Task 10 暴露了两处「桌面层在复制 core 本该拥有的判断」，
+两处的后果都是**两份判断迟早分叉**，而且都会在 Task 15（历史报告）落地时变成可见的错误。
+
+**其一：`engine.ConnResult` 不记录「是否发生过拨号尝试」。**
+引擎只在真拨过号时才发 `Connected` 事件，Task 10 因此按格留存了事件里的 `ConnResult` 作为判别依据。
+但那份留存**只由实时事件流填充**：Task 15 从磁盘重建泳道时它是空的，于是每一格都会被当成「从未拨号」
+按整条轴画满——正是 Task 10 必修 2 修掉的那个错，换个入口又回来了。
+根因是这个事实只存在于**事件的有无**里，没有落在数据上。
+
+**其二：`core/report` 没有导出差异结论的查询入口。**
+`matchDivergence` 是未导出的，`report` 只把结论编进 Markdown。Task 10 为了在面板上显示
+「同一时刻其他环境」，在 `desktop` 里重写了一份同名判定，连那句文案也有了两份。
+面板上写的和粘进缺陷单的是两条独立代码路径——分叉时用户看到的是两句话。
+
+**Files:**
+- Modify: `core/engine/result.go`（`ConnResult`）、`core/engine/runner.go`（拨号尝试的三条路径）、`core/report/json.go`（持久化新字段）、`core/report/markdown.go`（导出查询入口）
+- Modify: `desktop/lane.go`、`desktop/detail.go`、`desktop/runner.go`（改用 core 的判断，删掉桌面侧的副本）
+- Test: `core/engine/dialed_test.go`、`core/report/match_test.go`
+
+**Interfaces:**
+- Produces:
+  - `ConnResult.Dialed bool` —— 是否真的发起过拨号尝试。与 `Connected`（是否成功）是两件事：
+    拨号失败是 `Dialed==true, Connected==false`；受保护未解锁、协议预检失败、参数渲染失败、
+    凭证解析失败都是 `Dialed==false`。引擎里设置它的位置，就是现在决定发不发 `Connected` 事件的位置。
+  - `func Match(divs []Divergence, sel Selection) *Divergence` —— 导出既有的 `matchDivergence`
+  - `func CrossTargetLine(d *Divergence) string` —— 导出「同一时刻其他环境」那一行的渲染，
+    供面板与 Markdown 共用（**文案只许有一份**，理由同 `TargetDisplay`）
+- Consumes: 无
+
+- [ ] **Step 1: 写失败测试**
+
+```go
+// core/engine/dialed_test.go
+func TestDialFailureIsDialedButNotConnected(t *testing.T)
+// 连不上的 broker → Dialed==true, Connected==false, Elapsed 非零
+
+func TestBlockedTargetIsNotDialed(t *testing.T)
+// 受保护未解锁 → Dialed==false
+
+func TestPreDialFailureIsNotDialed(t *testing.T)
+// 缺必填参数（Blocked）与协议预检失败 → Dialed==false
+
+func TestDialedSurvivesJSONRoundTrip(t *testing.T)   // core/report
+// 写出再读回，Dialed 保持；字段无 omitempty（与 param_set_id 同一裁决）
+
+// core/report/match_test.go
+func TestMatchFindsDivergenceForSelection(t *testing.T)
+func TestMatchRespectsParamSetID(t *testing.T)
+func TestCrossTargetLineIsIdenticalInPanelAndMarkdown(t *testing.T)
+// 同一个 Divergence，CrossTargetLine 的输出与 Markdown 里那一行逐字相同
+```
+
+- [ ] **Step 2: 跑测试确认失败** —— `go test ./core/... -run 'Dialed|Match|CrossTarget' -v`，预期编译失败
+
+- [ ] **Step 3: 实现** —— `desktop` 侧随之删掉按格留存的 `ConnResult` 副本与重写的 `matchDivergence`，
+  `layout()` 改用 `conn.Dialed`，保持纯函数
+
+- [ ] **Step 4: 跑全部测试** —— `go test ./...` 与 `go test ./desktop/ -race`，预期 PASS
+
+- [ ] **Step 5: 提交** —— `git commit -m "fix(core): ConnResult 记录拨号尝试，导出差异结论查询入口"`
+
+---
+
 ### Task 11: 「目标」项
 
 **Files:**

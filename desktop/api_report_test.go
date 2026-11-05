@@ -14,6 +14,23 @@ import (
 // Helpers local to this file
 // ---------------------------------------------------------------------------
 
+// injectReport commits rep as the API's completed report, under whatever
+// generation the API is currently on. Tests that只想要「有一份报告在手」
+// 的前置条件走这里，而不是自己去拼代次。
+func injectReport(t *testing.T, api *API, rep *engine.RunReport) {
+	t.Helper()
+	if !api.setLastReport(runGeneration(api), rep) {
+		t.Fatal("setLastReport 拒绝了当前代次的报告")
+	}
+}
+
+// runGeneration reads the generation the API is tracking right now.
+func runGeneration(api *API) int64 {
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	return api.runID
+}
+
 func fakeReport() engine.RunReport {
 	return engine.RunReport{
 		StartedAt: time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC),
@@ -100,7 +117,7 @@ func TestFailureReportUsesLastRun(t *testing.T) {
 	api := &API{}
 	// Inject the report directly — no need for a real run.
 	rep := fakeReport()
-	api.setLastReport(&rep)
+	injectReport(t, api, &rep)
 
 	md, err := api.FailureReport("tgt-north", "case-ping", "", 0)
 	if err != nil {
@@ -134,7 +151,7 @@ func TestFailureReportBeforeAnyRun(t *testing.T) {
 func TestFailureReportUnknownSelection(t *testing.T) {
 	api := &API{}
 	rep := fakeReport()
-	api.setLastReport(&rep)
+	injectReport(t, api, &rep)
 
 	_, err := api.FailureReport("nonexistent-target", "case-ping", "", 0)
 	if err == nil {
@@ -149,7 +166,7 @@ func TestFailureReportUnknownSelection(t *testing.T) {
 func TestRunInvalidatesPreviousReport(t *testing.T) {
 	api := openRunnableWorkspace(t, 3000)
 	rep := fakeReport()
-	api.setLastReport(&rep)
+	injectReport(t, api, &rep)
 
 	if _, err := api.FailureReport("tgt-north", "case-ping", "", 0); err != nil {
 		t.Fatalf("前置条件不成立，上一轮报告应当可读: %v", err)
@@ -213,4 +230,50 @@ func TestSwitchingWorkspaceSupersedesTheRunInFlight(t *testing.T) {
 func recSnapshot(rec *recorder) (*engine.RunReport, int, int) {
 	rep, done := rec.snapshot()
 	return rep, len(rec.kinds()), done
+}
+
+// C1 的第二半：提交报告时的代次判定必须和写入在同一个临界区里。
+//
+// execute 曾经写成「先 isCurrentRun，再 setLastReport」：两次独立取锁，中间
+// 还隔着一次扫完整份报告的归因。setWorkspace 落进这个窗口时，将死的那一轮
+// 照样把报告写进新工作区——窗口从「一个步骤」缩成「一次 Attribute」而已。
+//
+// 这个测试直接制造那个交错：代次在「那一轮决定要写」与「它真的写」之间推进。
+// 上一个测试（TestSwitchingWorkspaceSupersedesTheRunInFlight）碰不到它，因为
+// 真实时序里 setWorkspace 几乎总是落在窗口之外——它通过靠的是时序凑巧，
+// 不是窗口不存在。
+func TestSupersededRunCannotCommitItsReportLate(t *testing.T) {
+	api := &API{}
+	rep := fakeReport()
+
+	// 那一轮走到收尾时读到的代次：此刻它确实还是当前轮。
+	id := runGeneration(api)
+
+	// 归因在锁外跑的那段时间里，用户换了工作区。
+	other := testWorkspace(t)
+	api.setWorkspace(other, other.Dir)
+
+	// 现在它才走到提交那一步。
+	if api.setLastReport(id, &rep) {
+		t.Fatal("被取代的那一轮在换工作区之后提交了它的报告")
+	}
+
+	api.mu.Lock()
+	leftover, divs := api.lastReport, api.lastDivs
+	api.mu.Unlock()
+	if leftover != nil || divs != nil {
+		t.Errorf("新工作区拿到了上一轮的报告: report=%v divs=%d", leftover, len(divs))
+	}
+	if _, err := api.FailureReport("tgt-north", "case-ping", "", 0); err == nil {
+		t.Error("「复制报告」仍然交得出上一个工作区的现场")
+	}
+
+	// 反面：当前代次的报告当然要提交得了，否则上面那条只是把功能关死了。
+	current := runGeneration(api)
+	if !api.setLastReport(current, &rep) {
+		t.Fatal("当前代次的报告被拒绝了")
+	}
+	if _, err := api.FailureReport("tgt-north", "case-ping", "", 0); err != nil {
+		t.Errorf("当前代次的报告读不出来: %v", err)
+	}
 }
