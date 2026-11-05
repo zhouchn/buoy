@@ -82,7 +82,9 @@ type StepRun struct {
 //   - Connection.Status == Error → CaseRun.Status = Error, Steps is empty
 //   - Any step Timeout           → CaseRun.Status = Timeout
 //   - Any step Fail              → CaseRun.Status = Fail
-//   - Status == Blocked          → target was protected and not unlocked
+//   - Status == Blocked          → 这一格被有意跳过，没有发生网络 I/O：
+//     目标受保护且未解锁，或该参数集缺必填参数。原因在 Note 里，
+//     Connection.Status 同样是 Blocked，Steps 为空。
 //   - Otherwise                  → CaseRun.Status = Pass
 type CaseRun struct {
 	TargetID string
@@ -90,9 +92,12 @@ type CaseRun struct {
 	// labels 才是人看得懂的那一面，必须一路带到报告和归因结论里。
 	TargetLabels map[string]string
 	CaseID       string
-	Connection   ConnResult
-	Steps        []StepRun
-	Status       Status
-	Elapsed      time.Duration
-	Note         string // 非错误的说明文字（如受保护目标被跳过的原因）
+	// ParamSetID 是这一格用的参数集 ID。空串表示匿名参数集（调用方没有传
+	// RunOptions.ParamSets）。格子的键是 (TargetID, CaseID, ParamSetID)。
+	ParamSetID string
+	Connection ConnResult
+	Steps      []StepRun
+	Status     Status
+	Elapsed    time.Duration
+	Note       string // 非错误的说明文字（受保护未解锁、缺必填参数的原因）
 }

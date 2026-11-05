@@ -9,6 +9,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/report"
 	"github.com/morn/buoy/core/suite"
 )
@@ -150,7 +151,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	opts := engine.RunOptions{
 		TargetIDs: parseTargets(*targetFlag, *allFlag),
 		Tags:      tags,
-		Inputs:    inputs.m,
+		// --input 给的那张表就是一个匿名参数集。具名参数集（--param-set）
+		// 由后续任务接上，这里只保证行为与扩维前一致。
+		ParamSets: []paramset.Set{{Values: inputs.m}},
 		Unlock:    *unlockFlag,
 	}
 

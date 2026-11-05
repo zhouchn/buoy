@@ -806,14 +806,18 @@ func TestInputResolveFailure(t *testing.T) {
 	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
 	result := runner.RunCase(context.Background(), target, tc, nil)
 
-	if result.Status != Error {
-		t.Fatalf("expected Error, got %s", result.Status)
+	// 缺必填参数是阻塞，不是故障：这一格没跑，但被测系统没有出问题。
+	if result.Status != Blocked {
+		t.Fatalf("expected Blocked, got %s", result.Status)
+	}
+	if result.Connection.Status != Blocked {
+		t.Errorf("connection status = %s, want blocked", result.Connection.Status)
 	}
 	if len(result.Steps) != 0 {
-		t.Errorf("expected 0 steps (pre-dial failure), got %d", len(result.Steps))
+		t.Errorf("expected 0 steps (pre-dial short-circuit), got %d", len(result.Steps))
 	}
-	if !strings.Contains(result.Connection.Error, "设备编号") {
-		t.Errorf("error should contain the input Label '设备编号', got: %s", result.Connection.Error)
+	if !strings.Contains(result.Note, "设备编号") {
+		t.Errorf("note should contain the input Label '设备编号', got: %s", result.Note)
 	}
 }
 

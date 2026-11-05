@@ -16,6 +16,7 @@ import (
 	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/message"
 	"github.com/morn/buoy/core/mqttx"
+	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 	"github.com/morn/buoy/core/vars"
 	"github.com/morn/buoy/core/verify"
@@ -185,15 +186,20 @@ func connError(t config.Target, caseID string, start time.Time, errMsg, detail s
 	}
 }
 
-// RunCase executes a single case against a target and returns the structured result.
+// RunCase executes a single case against a target and returns the structured
+// result. It runs exactly one cell, so it takes a plain input map rather than
+// a parameter set — the 用例 × 目标 × 参数集 三维展开归 Run。
 func (r *Runner) RunCase(ctx context.Context, t config.Target, c suite.Case, inputs map[string]string) CaseRun {
-	return r.runCase(ctx, t, c, inputs, nil)
+	return r.runCase(ctx, t, c, paramset.Set{Values: inputs}, nil)
 }
 
 // runCase is RunCase plus the progress event stream. The exported signature is
 // kept emitter-free: a caller that only wants the result should not have to
 // know the stream exists. A nil emitter emits nothing.
-func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inputs map[string]string, em *emitter) CaseRun {
+//
+// set 是这一格的参数集：实际输入取 set.For(c.ID)（参数集全局值 + 用例级覆盖），
+// 默认值填充与必填检查仍由 suite 的 ResolveInputs 完成。
+func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, set paramset.Set, em *emitter) CaseRun {
 	start := time.Now()
 	defaultTimeout := time.Duration(r.Cfg.DefaultTimeoutMS) * time.Millisecond
 
@@ -204,9 +210,13 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 	}
 
 	// --- Resolve inputs (pre-dial check: fail fast with user-facing message) ---
-	resolvedInputs, err := c.ResolveInputs(inputs)
+	//
+	// 缺必填参数记为 Blocked 而不是 Error：这一格确实没跑，但它不是故障，
+	// 整轮其余格子照常跑完。Error 会让 summarize 和归因把它算成「被测系统
+	// 出问题」，而真实原因只是这个参数集没给这个值。
+	resolvedInputs, err := c.ResolveInputs(set.For(c.ID))
 	if err != nil {
-		return connError(t, c.ID, start, msgInputResolve(c.ID, err), "")
+		return blockedRun(t, c.ID, msgInputResolve(c.ID, err))
 	}
 
 	// --- Build scope (needed before pre-subscribe for wait topic rendering) ---
@@ -248,7 +258,10 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 	if err != nil {
 		cr := connError(t, c.ID, start, msgDial(t.ID), err.Error())
 		cr.Connection.Elapsed = time.Since(connStart)
-		em.emit(Event{Kind: Connected, TargetID: t.ID, CaseID: c.ID, Conn: &cr.Connection})
+		em.emit(Event{
+			Kind: Connected, TargetID: t.ID, CaseID: c.ID,
+			ParamSetID: set.ID, Conn: &cr.Connection,
+		})
 		return cr
 	}
 	defer client.Close()
@@ -274,7 +287,10 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 				Status:       Error,
 				Elapsed:      time.Since(start),
 			}
-			em.emit(Event{Kind: Connected, TargetID: t.ID, CaseID: c.ID, Conn: &cr.Connection})
+			em.emit(Event{
+				Kind: Connected, TargetID: t.ID, CaseID: c.ID,
+				ParamSetID: set.ID, Conn: &cr.Connection,
+			})
 			return cr
 		}
 	}
@@ -285,7 +301,10 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 
 	// 连接层已经定稿，先把它发出去：泳道可以立刻画出「连上了」，
 	// 而不必等第一步跑完。这正是下面 result.Connection 里的那个值。
-	em.emit(Event{Kind: Connected, TargetID: t.ID, CaseID: c.ID, Conn: &conn})
+	em.emit(Event{
+		Kind: Connected, TargetID: t.ID, CaseID: c.ID,
+		ParamSetID: set.ID, Conn: &conn,
+	})
 
 	// --- Execute steps ---
 	steps := make([]StepRun, len(c.Steps))
@@ -304,7 +323,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 		// case, not stop at the one that broke.
 		em.emit(Event{
 			Kind: StepFinished, TargetID: t.ID, CaseID: c.ID,
-			StepIndex: i, Step: &steps[i],
+			ParamSetID: set.ID, StepIndex: i, Step: &steps[i],
 		})
 	}
 
@@ -312,6 +331,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 		TargetID:     t.ID,
 		TargetLabels: t.Labels,
 		CaseID:       c.ID,
+		ParamSetID:   set.ID,
 		Connection:   conn,
 		Steps:        steps,
 	}

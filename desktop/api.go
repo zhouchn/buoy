@@ -11,6 +11,7 @@ import (
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/report"
 	"github.com/morn/buoy/core/suite"
 )
@@ -364,7 +365,8 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 	go a.execute(ctx, cancel, id, sink, &engine.Runner{Cfg: ws.Cfg, Creds: store},
 		&suite.Suite{Cases: cases}, engine.RunOptions{
 			TargetIDs: targetIDs,
-			Inputs:    inputs,
+			// 界面目前只有一张输入表，包成匿名参数集。参数集界面是后续任务。
+			ParamSets: []paramset.Set{{Values: inputs}},
 			Unlock:    unlock,
 		})
 

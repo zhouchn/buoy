@@ -45,13 +45,19 @@ const (
 // Unknown target IDs passed in RunOptions.TargetIDs produce no events: no
 // target was ever started. They still appear as error entries in RunReport.
 type Event struct {
-	Kind      EventKind
-	TargetID  string
-	CaseID    string
-	StepIndex int         // 仅 StepFinished 有意义，从 0 起
-	Step      *StepRun    // 仅 StepFinished
-	Case      *CaseRun    // 仅 CaseFinished
-	Conn      *ConnResult // 仅 Connected
+	Kind     EventKind
+	TargetID string
+	CaseID   string
+	// ParamSetID 标识这一格用的是哪个参数集。空串是匿名参数集（调用方没有
+	// 传 RunOptions.ParamSets）。TargetStarted / TargetFinished 不带它。
+	//
+	// 消费方按 (TargetID, CaseID, ParamSetID) 定位格子——少了它，同一用例
+	// 在不同参数集下的事件会互相覆盖。
+	ParamSetID string
+	StepIndex  int         // 仅 StepFinished 有意义，从 0 起
+	Step       *StepRun    // 仅 StepFinished
+	Case       *CaseRun    // 仅 CaseFinished
+	Conn       *ConnResult // 仅 Connected
 }
 
 // emitter serializes callback invocations across the per-target goroutines.

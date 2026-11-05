@@ -7,6 +7,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/mqttx"
+	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 )
 
@@ -16,10 +17,16 @@ import (
 
 // RunOptions controls which targets and cases to execute.
 type RunOptions struct {
-	TargetIDs []string          // 空 = 全部目标
-	Tags      []string          // 空 = 全部用例
-	Inputs    map[string]string // 用户输入参数
-	Unlock    bool              // 显式解锁受保护目标
+	TargetIDs []string // 空 = 全部目标
+	Tags      []string // 空 = 全部用例
+	// ParamSets 是本轮要跑的参数集维度。结果是 用例 × 目标 × 参数集 的三维。
+	//
+	// 空切片等价于一个匿名空参数集（ID 为 ""），因此不认识参数集的调用方
+	// 行为与扩维之前完全一致。它取代了原先的 Inputs：参数集必须在同一轮
+	// Run 里展开，否则「同一时刻其他环境/其他参数」这个归因前提不成立，
+	// 取消与并发度也无处定义。
+	ParamSets []paramset.Set
+	Unlock    bool // 显式解锁受保护目标
 
 	// OnEvent receives execution events while the run is in progress.
 	// nil 表示不发射。回调由引擎串行调用（见 emitter），消费方无需加锁。
@@ -55,6 +62,11 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 
 	targets, missing := r.resolveTargets(o.TargetIDs)
 	cases := s.FilterByTags(o.Tags)
+	sets := o.ParamSets
+	if len(sets) == 0 {
+		// 匿名空参数集：保持「没有参数集」这个调用方的行为不变。
+		sets = []paramset.Set{{}}
+	}
 
 	// Produce error entries for unknown target IDs (user-facing: typo feedback).
 	var missingRuns []CaseRun
@@ -94,11 +106,15 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 			// 消费方按 (TargetID, CaseID) 定位格子，空 CaseID 会长出一条
 			// 用例 id 为空的泳道，而 FailureReport(t, "", n) 永远解析不到它。
 			var currentCaseID string
+			// 同理，panic 时正在跑的那个参数集的 ID 也要带上：格子的键是
+			// (TargetID, CaseID, ParamSetID)，少一维就会错位到别的参数集上。
+			var currentParamSetID string
 			defer func() {
 				if rv := recover(); rv != nil {
 					panicked := CaseRun{
 						TargetID:     t.ID,
 						CaseID:       currentCaseID,
+						ParamSetID:   currentParamSetID,
 						TargetLabels: t.Labels,
 						Connection: ConnResult{
 							TargetID: t.ID,
@@ -110,7 +126,8 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 					runs = append(runs, panicked)
 					em.emit(Event{
 						Kind: CaseFinished, TargetID: t.ID,
-						CaseID: currentCaseID, Case: &panicked,
+						CaseID: currentCaseID, ParamSetID: currentParamSetID,
+						Case: &panicked,
 					})
 				}
 				results[idx] = targetResult{runs: runs}
@@ -121,19 +138,25 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 			em.emit(Event{Kind: TargetStarted, TargetID: t.ID})
 			for _, c := range cases {
 				currentCaseID = c.ID
-				// Protection lock: short-circuit before dial.
-				// 没有拨号，所以不发 Connected；但 CaseFinished 必须照发，
-				// 否则 GUI 的这一格永远等不到结果。
-				var cr CaseRun
-				if t.Protected && !o.Unlock {
-					cr = blockedRun(t, c.ID)
-				} else {
-					cr = r.runCase(ctx, t, c, o.Inputs, em)
+				// 目标内依旧串行：用例 × 参数集两层都在这一个 goroutine 里跑完。
+				for _, set := range sets {
+					currentParamSetID = set.ID
+					// Protection lock: short-circuit before dial.
+					// 没有拨号，所以不发 Connected；但 CaseFinished 必须照发，
+					// 否则 GUI 的这一格永远等不到结果。
+					var cr CaseRun
+					if t.Protected && !o.Unlock {
+						cr = blockedRun(t, c.ID, msgTargetBlocked(t.ID, c.ID))
+					} else {
+						cr = r.runCase(ctx, t, c, set, em)
+					}
+					cr.ParamSetID = set.ID
+					runs = append(runs, cr)
+					em.emit(Event{
+						Kind: CaseFinished, TargetID: t.ID, CaseID: c.ID,
+						ParamSetID: set.ID, Case: &cr,
+					})
 				}
-				runs = append(runs, cr)
-				em.emit(Event{
-					Kind: CaseFinished, TargetID: t.ID, CaseID: c.ID, Case: &cr,
-				})
 			}
 		}(i, tgt)
 	}
@@ -155,11 +178,13 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 	return report
 }
 
-// blockedRun produces a CaseRun for a protected target that was not unlocked.
+// blockedRun produces a CaseRun for a cell that was deliberately not executed.
 // No network I/O occurs — this is the pre-dial short-circuit.
-// The explanation goes into Note (not ConnResult.Error) because this is a
-// safe, expected outcome, not an error.
-func blockedRun(t config.Target, caseID string) CaseRun {
+//
+// 两种阻塞共用它：受保护目标未解锁，以及该参数集缺必填参数。两者都不是故障，
+// 只是「这一格没跑」，所以原因走 Note 而不是 ConnResult.Error；调用方传入
+// note 说明是哪一种。
+func blockedRun(t config.Target, caseID, note string) CaseRun {
 	targetID := t.ID
 	return CaseRun{
 		TargetID:     targetID,
@@ -170,7 +195,7 @@ func blockedRun(t config.Target, caseID string) CaseRun {
 			Status:   Blocked,
 		},
 		Status: Blocked,
-		Note:   msgTargetBlocked(targetID, caseID),
+		Note:   note,
 	}
 }
 
