@@ -206,6 +206,59 @@ func TestEmptyParamSetsBehavesAsSingleAnonymousSet(t *testing.T)
 
 ---
 
+### Task 3b: core/report 的格子键扩到三元组
+
+**插入任务**（执行期裁决，不在原计划里）。Task 3 把结果变成三维后，`core/report` 仍按
+二维定位格子，于是：`findCase` 按 `(targetID, caseID)` 取**第一条**匹配 —— N 个参数集下
+取到错的格；`Attribute` 的 `groupKey{caseID, stepIndex, stepName}` 跨目标分组时把不同
+参数集的结果混进同一组 —— 同一个目标会在一组里同时以「通过」和「失败」出现，产出一条
+根本不存在的跨环境差异。这正是规格点名的差异化能力（「同一时刻其他环境」），必须先于
+Task 4（CLI 多参数集输出）和 Task 10（详情面板复制 Markdown）修对。
+
+**Files:**
+- Modify: `core/report/markdown.go:40-46`（`Selection`）、`:160`（`findCase`）、`core/report/attribute.go:60-66`（`groupKey`）、`:111`（`Attribute`）、`core/report/json.go:26`（`jsonCaseRun`）
+- Test: `core/report/paramset_test.go`
+
+**Interfaces:**
+- Consumes: Task 3 的 `engine.CaseRun.ParamSetID`
+- Produces:
+  - `Selection` 增加 `ParamSetID string`
+  - `findCase(rep, targetID, caseID, paramSetID string) *engine.CaseRun`
+  - `groupKey` 增加 `paramSetID string`
+  - `jsonCaseRun` 增加 `ParamSetID`（Task 15 要靠它从存档重建三维矩阵）
+
+**归因的语义**：差异是「同一参数集下，一些目标通过而另一些失败」。跨参数集的差别不是
+环境差异，是参数差异，不归 `Attribute` 管。连接层聚合键同样加上参数集（`(targetID,
+paramSetID)`）：原有的「一个连不上的目标跑 N 条用例只报一条结论」的去重理由在一个
+参数集内部照样成立。
+
+- [ ] **Step 1: 写失败测试** `core/report/paramset_test.go`
+
+```go
+func TestFindCaseDistinguishesParamSets(t *testing.T)
+// 同一 (target, case) 两个参数集，一个 Pass 一个 Fail
+// → Markdown(sel{ParamSetID: "b"}) 渲染的是 b 那一格的失败，不是 a 的
+
+func TestAttributeDoesNotTreatParamSetsAsTargetDivergence(t *testing.T)
+// 两个目标 × 两个参数集，参数集 a 下全通过、参数集 b 下全失败
+// → 零条 Divergence（全失败不是差异），且绝不出现「同一目标既通过又失败」
+
+func TestAttributeFindsDivergenceWithinOneParamSet(t *testing.T)
+// 参数集 b 下只有欧洲失败 → 一条 Divergence，失败方只有欧洲
+
+func TestJSONCaseRunCarriesParamSetID(t *testing.T)
+```
+
+- [ ] **Step 2: 跑测试确认失败** —— `go test ./core/report -run ParamSet -v`，预期编译失败
+
+- [ ] **Step 3: 实现**
+
+- [ ] **Step 4: 跑全部测试** —— `go test ./...`，预期 PASS（既有 report 测试若因 `findCase` 签名变化而编译失败，一并改；`desktop/api.go` 构造 `Selection` 的地方补 `ParamSetID`，本轮传空串即可，Task 10 才给它真值）
+
+- [ ] **Step 5: 提交** —— `git commit -m "fix(core): report 的格子键扩到 (目标,用例,参数集) 三元组"`
+
+---
+
 ### Task 4: CLI 暴露参数集
 
 **Files:**
