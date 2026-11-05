@@ -400,3 +400,55 @@ func TestValidateStillRejectsUnclosedTemplates(t *testing.T) {
 		})
 	}
 }
+
+// I1 复现：必填项判的是「键存在」而不是「有值」，于是一个被清空的必填框
+// 一路通过到引擎，渲染出 devices//battery 这样的地址。如果该用例的断言
+// 恰好不依赖它，这次运行会在什么都没测到的情况下报绿。
+func TestResolveInputsRejectsEmptyRequiredValue(t *testing.T) {
+	c := Case{
+		ID: "c1",
+		Inputs: []Input{
+			{Name: "sn", Label: "设备编号", Required: true},
+		},
+	}
+
+	if _, err := c.ResolveInputs(map[string]string{"sn": ""}); err == nil {
+		t.Fatal("清空的必填项被接受了")
+	}
+}
+
+// 规则必须三处一致：有效值 = 给了键就用给的值，没给才落到默认值；
+// 必填指的是有效值非空。显式给空值不等于「用默认值」——界面上那个框里
+// 显示的就是空，运行却用默认值跑，是「界面说一套、实际跑另一套」。
+func TestResolveInputsGivenValueWinsOverDefault(t *testing.T) {
+	c := Case{
+		ID: "c1",
+		Inputs: []Input{
+			{Name: "sn", Label: "设备编号", Default: "SN-DEFAULT", Required: true},
+			{Name: "note", Label: "备注", Default: "none"},
+		},
+	}
+
+	// 键缺席 → 落到默认值。
+	got, err := c.ResolveInputs(nil)
+	if err != nil {
+		t.Fatalf("缺席的必填项有默认值，不该报错: %v", err)
+	}
+	if got["sn"] != "SN-DEFAULT" {
+		t.Errorf("sn = %q, want %q", got["sn"], "SN-DEFAULT")
+	}
+
+	// 显式给了空值的必填项 → 报错，而不是悄悄用默认值。
+	if _, err := c.ResolveInputs(map[string]string{"sn": ""}); err == nil {
+		t.Fatal("被清空的必填项（有默认值）被接受了")
+	}
+
+	// 非必填项显式给空值 → 就是空，不回落默认值。
+	got, err = c.ResolveInputs(map[string]string{"sn": "SN-1", "note": ""})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got["note"] != "" {
+		t.Errorf("note = %q, want \"\"（显式给空就是空）", got["note"])
+	}
+}

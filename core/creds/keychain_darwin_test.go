@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -211,5 +212,39 @@ func TestKeychainSpecialChars(t *testing.T) {
 				t.Errorf("Password = %q, want %q", got.Password, tc.cred.Password)
 			}
 		})
+	}
+}
+
+// I6：写入失败时不得毁掉已有凭证。
+//
+// 旧实现是「先无条件删除，再新增」，于是任何一次新增失败都会让用户在
+// 「保存失败」之后连旧凭证也一起丢掉。这里用一个必定被 security(1) 拒绝的
+// 超长账户名制造失败，然后检查原有凭证是否还在。
+func TestKeychainFailedSetKeepsExistingCredential(t *testing.T) {
+	keychainSetup(t)
+	s := NewKeychainStore(testService)
+	w := s.(Writer)
+
+	alias := "survive-test"
+	t.Cleanup(func() { _ = w.Delete(alias) })
+
+	original := Credential{Username: "alice", Password: "original-pass"}
+	if err := w.Set(alias, original); err != nil {
+		t.Fatalf("Set original: %v", err)
+	}
+
+	// 4096 个字节的密码会让 security(1) 失败（钥匙串条目有长度上限）。
+	huge := Credential{Username: "alice", Password: strings.Repeat("x", 1<<20)}
+	if err := w.Set(alias, huge); err == nil {
+		t.Skip("这台机器上的 security(1) 接受了超长密码，无法制造写入失败")
+	}
+
+	got, err := s.Resolve(alias)
+	if err != nil {
+		t.Fatalf("写入失败之后原有凭证不见了: %v", err)
+	}
+	if got.Password != original.Password {
+		t.Errorf("Password = %q, want %q（写入失败不该改动已有凭证）",
+			got.Password, original.Password)
 	}
 }

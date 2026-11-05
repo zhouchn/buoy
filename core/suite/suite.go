@@ -185,21 +185,33 @@ func templateFault(s string) string {
 }
 
 // ResolveInputs merges user-given values with defaults and checks required inputs.
+//
+// 规则只有一条，界面、绑定层和这里都用它：有效值 = 给了这个键就用给的值，
+// 没给才落到默认值；「必填」指的是有效值非空。
+//
+// 判「键存在」而不判「有值」会放过一个被清空的必填框：`--input sn=` 和界面上
+// 清空的输入框都会一路通到引擎，把 devices/{{sn}}/battery 渲染成
+// devices//battery，发给「没有设备」这个地址。如果该用例的断言恰好不依赖它，
+// 这次运行会在什么都没测到的情况下报绿。
+//
+// 空值不回落到默认值也是有意的：界面上那个框显示的就是空，运行却偷偷用默认值
+// 跑，是另一种「界面说一套、实际跑另一套」。
 func (c Case) ResolveInputs(given map[string]string) (map[string]string, error) {
 	result := make(map[string]string, len(c.Inputs))
 
 	for _, inp := range c.Inputs {
-		if v, ok := given[inp.Name]; ok {
-			result[inp.Name] = v
-			continue
+		v, ok := given[inp.Name]
+		if !ok {
+			v = inp.Default
 		}
-		if inp.Default != "" {
-			result[inp.Name] = inp.Default
-			continue
-		}
-		if inp.Required {
+		if inp.Required && v == "" {
 			return nil, errors.New(msgMissingInput(inp.Label))
 		}
+		if !ok && v == "" {
+			// 没给也没默认值的非必填项：保持键缺席，与此前的行为一致。
+			continue
+		}
+		result[inp.Name] = v
 	}
 
 	return result, nil

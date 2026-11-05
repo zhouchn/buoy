@@ -386,3 +386,58 @@ func (s stubCreds) Resolve(alias string) (creds.Credential, error) {
 	}
 	return c, nil
 }
+
+// I1：有默认值的必填项被清空之后，运行照常发起。effectiveValues 只在键缺席
+// 时才填默认值，于是 "" 被送到这里，而这里此前只在「没有默认值」时才拦。
+func TestRunRejectsClearedRequiredInput(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "targets.yaml"), `
+targets:
+  - id: alpha
+    broker:
+      host: b.local
+      port: 1883
+      protocol: "5"
+`)
+	suitesDir := filepath.Join(dir, "suites")
+	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(suitesDir, "flow.yaml"), `
+name: flow
+cases:
+  - id: c1
+    name: case one
+    inputs:
+      - name: sn
+        label: 设备编号
+        default: SN-DEFAULT
+        required: true
+    steps:
+      - name: s1
+        publish:
+          topic: devices/{{inputs.sn}}/battery
+          payload: "{}"
+        wait:
+          mode: subscribe
+          topic: devices/{{inputs.sn}}/battery/reply
+`)
+
+	api := &API{creds: creds.Chain{}}
+	api.Open(dir)
+
+	err := api.Run([]string{"c1"}, []string{"alpha"}, map[string]string{"sn": ""}, false)
+	if err == nil {
+		t.Fatal("被清空的必填项（有默认值）被接受了——一条消息会发给「没有设备」这个地址")
+	}
+	if !strings.Contains(err.Error(), "设备编号") {
+		t.Errorf("err = %v, want 提到这个参数的标题", err)
+	}
+
+	// 键缺席时仍然落到默认值，运行照常。
+	if err := api.Run([]string{"c1"}, []string{"alpha"}, nil, false); err != nil {
+		t.Errorf("缺席的必填项有默认值，不该被拦: %v", err)
+	}
+	api.Cancel()
+	api.running.Wait()
+}

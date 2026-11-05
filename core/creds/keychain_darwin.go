@@ -84,15 +84,15 @@ func (s *keychainStore) Set(alias string, c Credential) error {
 		return fmt.Errorf("%s: %w", msgKeychainFailed("编码凭证"), err)
 	}
 
-	// 先删除已有条目（若不存在则忽略错误）。
-	_ = exec.Command("/usr/bin/security",
-		"delete-generic-password",
-		"-s", s.service,
-		"-a", alias,
-	).Run()
-
+	// -U 原地更新已有条目，不存在则新建。
+	//
+	// 此前是「先无条件删除，再新增」：一旦新增失败（钥匙串锁定、用户在弹窗里
+	// 拒绝访问、security 不可用），之前能用的凭证已经没了，而用户看到的只有
+	// 「保存凭证 X 失败」——他从此跑不了这个目标，也不知道旧凭证是被毁了，
+	// 而不仅仅是没被替换。
 	if err := exec.Command("/usr/bin/security",
 		"add-generic-password",
+		"-U",
 		"-s", s.service,
 		"-a", alias,
 		"-w", string(payload),

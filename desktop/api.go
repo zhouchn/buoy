@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/report"
@@ -68,6 +69,10 @@ func msgNoRunYet() string {
 
 func msgSelectionNotFound() string {
 	return "所选位置在运行结果中不存在"
+}
+
+func msgPickWorkspaceFailed() string {
+	return "打开目录选择器失败"
 }
 
 // ---------------------------------------------------------------------------
@@ -179,9 +184,24 @@ type API struct {
 	cancel context.CancelFunc
 	runID  int64
 
+	// win is the window native dialogs attach to (a sheet on macOS).
+	win *mygo.Window
+
 	// lastReport holds the most recent completed RunReport so that
 	// FailureReport can render a detail panel for any selection after the run.
+	//
+	// 它必须跟着 runID 一起翻新：详情面板在运行途中就能打开，一份属于上一轮的
+	// 报告在那里被复制走，粘进缺陷单的就是另一次运行的现场。
 	lastReport *engine.RunReport
+
+	// checkCancel stops the health check in progress; checkID identifies it so
+	// a finishing check never clears a newer one's cancel. Both guarded by mu.
+	checkCancel context.CancelFunc
+	checkID     int64
+
+	// pickDir shows the native directory picker. Tests substitute their own;
+	// nil means the real dialog.
+	pickDir func() ([]string, error)
 
 	// running tracks the run goroutine. Tests wait on it to prove the
 	// goroutine actually exits rather than leaking past the run.
@@ -191,6 +211,9 @@ type API struct {
 // setWindow attaches the window that run progress is emitted to. It is
 // unexported on purpose: an exported method would become an IPC binding.
 func (a *API) setWindow(w *mygo.Window) {
+	a.mu.Lock()
+	a.win = w
+	a.mu.Unlock()
 	a.setSink(windowSink(w))
 }
 
@@ -200,15 +223,54 @@ func (a *API) setSink(s runSink) {
 	a.sink = s
 }
 
+// PickWorkspace shows the native directory picker and returns the chosen
+// directory, or "" when the user cancelled. It does not open the workspace —
+// the frontend calls Open with the returned path, so that picking and opening
+// stay separately testable and the recent list has a single writer.
+func (a *API) PickWorkspace() (string, error) {
+	a.mu.Lock()
+	pick := a.pickDir
+	win := a.win
+	a.mu.Unlock()
+
+	if pick == nil {
+		pick = func() ([]string, error) {
+			return mygo.Dialog.Open(mygo.OpenDialogOptions{
+				Parent:      win,
+				Title:       "选择工作区目录",
+				Message:     "工作区是包含 targets.yaml 和 suites 目录的文件夹",
+				ButtonLabel: "打开",
+				Directory:   true,
+			})
+		}
+	}
+
+	paths, err := pick()
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", msgPickWorkspaceFailed(), err)
+	}
+	if len(paths) == 0 {
+		return "", nil
+	}
+	return paths[0], nil
+}
+
 // Open loads a workspace directory and returns a view for the frontend.
+//
+// A workspace that fails to load still returns a *complete* view: every slice
+// is non-nil and the reason sits in Warnings. 这里返回 nil 切片会让前端在
+// `for (const t of null)` 上整棵树卸载——一次坏掉的 targets.yaml 换来一个白窗口，
+// 而这恰恰是用户最需要看见错误原因的时刻。
 func (a *API) Open(dir string) WorkspaceView {
 	ws, warnings, err := OpenWorkspace(dir)
 	if err != nil {
-		return WorkspaceView{
-			Name:     filepath.Base(dir),
-			Dir:      dir,
-			Warnings: []string{err.Error()},
-		}
+		// 失败的打开不能留下一个仍然上膛的旧工作区：界面显示的是新名字，
+		// 后续的 Run 却会打到上一个工作区的目标上。
+		a.mu.Lock()
+		a.ws = nil
+		a.mu.Unlock()
+
+		return a.buildView(&Workspace{Dir: dir}, []string{err.Error()})
 	}
 
 	a.mu.Lock()
@@ -258,13 +320,18 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 	for _, cid := range caseIDs {
 		c, _ := ws.FindCase(cid)
 		for _, inp := range c.Inputs {
-			if inp.Required {
-				v, ok := inputs[inp.Name]
-				if !ok || v == "" {
-					if inp.Default == "" {
-						return fmt.Errorf("%s", msgRequiredInputMissing(inp.Label))
-					}
-				}
+			if !inp.Required {
+				continue
+			}
+			// 与 suite.ResolveInputs 同一条规则：有效值 = 给了这个键就用给的值，
+			// 没给才落到默认值；必填指的是有效值非空。被清空的必填框在这里就要
+			// 被挡住，而不是让引擎拿着空值去渲染一个没有设备的地址。
+			v, ok := inputs[inp.Name]
+			if !ok {
+				v = inp.Default
+			}
+			if v == "" {
+				return fmt.Errorf("%s", msgRequiredInputMissing(inp.Label))
 			}
 		}
 		cases = append(cases, c)
@@ -278,6 +345,9 @@ func (a *API) Run(caseIDs []string, targetIDs []string, inputs map[string]string
 	a.runID++
 	id := a.runID
 	a.cancel = cancel
+	// 上一轮的报告在这一刻作废。详情面板在运行途中就能打开，若把它留着，
+	// 「复制报告」会悄悄交出上一次运行的时间戳、报文和归因结论。
+	a.lastReport = nil
 	sink := a.sink
 	store := a.creds
 	// Add 和 runID 的自增必须在同一个临界区里：WaitGroup.Add 与正在进行的
@@ -315,22 +385,53 @@ func (a *API) Cancel() {
 // Check probes connectivity to the given targets (or all targets when
 // targetIDs is empty). Protected targets are included — a health check
 // connects only and never publishes, so the protection lock does not apply.
+// 巡检必须可取消：Check 并发拨号所有目标，连到一个黑洞主机的 TCP connect 加上
+// 慢 DNS 可以远超 connectTimeoutMs，而「是不是环境挂了」是最高频的动作。没有
+// 取消就意味着界面进得去出不来，用户唯一的出路是杀掉应用。
 func (a *API) Check(targetIDs []string) ([]engine.ConnResult, error) {
 	a.mu.Lock()
 	ws := a.ws
 	store := a.creds
-	a.mu.Unlock()
-
 	if ws == nil {
+		a.mu.Unlock()
 		return nil, fmt.Errorf("%s", msgCheckNoWorkspace())
 	}
+	// 新的一轮巡检取代上一轮，和 Run 同样的规则。
+	if a.checkCancel != nil {
+		a.checkCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.checkID++
+	id := a.checkID
+	a.checkCancel = cancel
+	a.mu.Unlock()
+
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		if a.checkID == id {
+			a.checkCancel = nil
+		}
+		a.mu.Unlock()
+	}()
 
 	runner := &engine.Runner{Cfg: ws.Cfg, Creds: store}
-	results := runner.Check(context.Background(), targetIDs)
+	results := runner.Check(ctx, targetIDs)
 	if results == nil {
 		results = []engine.ConnResult{}
 	}
 	return results, nil
+}
+
+// CancelCheck stops the health check in progress. Calling it when nothing is
+// being checked is a no-op.
+func (a *API) CancelCheck() {
+	a.mu.Lock()
+	c := a.checkCancel
+	a.mu.Unlock()
+	if c != nil {
+		c()
+	}
 }
 
 // execute runs the suite and streams progress to sink. It owns cancel and
@@ -485,8 +586,14 @@ func (a *API) addRecent(dir string) {
 }
 
 func (a *API) buildView(ws *Workspace, warnings []string) WorkspaceView {
-	targets := make([]TargetView, len(ws.Cfg.Targets))
-	for i, t := range ws.Cfg.Targets {
+	// Cfg 可以为 nil：打开失败的工作区也要走这里，才能保证每个切片都非 nil。
+	var cfgTargets []config.Target
+	if ws.Cfg != nil {
+		cfgTargets = ws.Cfg.Targets
+	}
+
+	targets := make([]TargetView, len(cfgTargets))
+	for i, t := range cfgTargets {
 		credReady := true
 		if t.Broker.CredentialRef != "" {
 			credReady = a.CheckCredential(t.Broker.CredentialRef)
