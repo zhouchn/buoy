@@ -64,6 +64,14 @@ type app struct {
 	// Recent through it; nil in headless tests that do not need the dialog.
 	api *API
 
+	// selectedCell is the cell the user clicked in the matrix to drill down
+	// into its swimlane. nil when no cell is selected. Declared here by the
+	// lane task (Task 9), the first consumer that needs it.
+	selectedCell *cellKey
+	// selectedSeg is the segment the user clicked in the lane. The detail
+	// panel (Task 10) reads it; the lane task only writes it.
+	selectedSeg *selectedSegment
+
 	// testLaunchHook, when set, is called by startRun with the RunOptions it
 	// is about to pass to api.launch. Tests use it to assert on the options
 	// without needing a live broker. Nil outside tests.

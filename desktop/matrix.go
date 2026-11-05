@@ -315,20 +315,25 @@ func (a *app) matrixView(c *ui.Context) {
 				return
 			}
 			t := targets[col-1]
-			matrixCell(c, r, report.TargetDisplay(t.ID, t.Labels), r.Cells[t.ID])
+			a.matrixCell(c, r, t.ID, report.TargetDisplay(t.ID, t.Labels), r.Cells[t.ID])
 		}).Grow(1)
+
+		// Swimlane: when a cell is selected, show its lane below the matrix.
+		if a.selectedCell != nil {
+			a.laneView(c, *a.selectedCell)
+		}
 	})
 }
 
 // matrixCell draws one cell: the status word on a tinted background, labeled
 // for assistive technology and the tooltip with the full conclusion, reason
-// included.
-func matrixCell(c *ui.Context, r matrixRow, targetLabel string, st cellState) {
+// included. Clicking a cell selects it for the swimlane drill-down below.
+func (a *app) matrixCell(c *ui.Context, r matrixRow, targetID, targetLabel string, st cellState) {
 	theme := *c.Theme()
 	color := statusColor(theme, st.Status)
 	label := msgCellLabel(r.Label, targetLabel, st)
 
-	ui.Box(c).
+	box := ui.Box(c).
 		Background(color.Alpha(cellBackgroundTint)).
 		Radius(cellCornerRadius).
 		Label(label).
@@ -338,6 +343,18 @@ func matrixCell(c *ui.Context, r matrixRow, targetLabel string, st cellState) {
 				ui.Text(c, statusText(st.Status)).SingleLine()
 			})
 		})
+
+	if box.Clicked() {
+		k := cellKey{CaseID: r.CaseID, ParamSetID: r.ParamSetID, TargetID: targetID}
+		// Toggle: clicking the same cell again closes the lane.
+		if a.selectedCell != nil && *a.selectedCell == k {
+			a.selectedCell = nil
+			a.selectedSeg = nil
+		} else {
+			a.selectedCell = &k
+			a.selectedSeg = nil
+		}
+	}
 }
 
 // summaryBar is the one line above the matrix: how many targets this
