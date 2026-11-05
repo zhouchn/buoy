@@ -26,11 +26,9 @@ var sidebarItems = []sidebarItem{
 func (a *app) view(c *ui.Context) {
 	ui.Row(c).Fill().Children(func() {
 		ui.Sidebar(c, &a.section, func() {
-			ui.SidebarSection(c, "Buoy", nil, func() {
-				for _, it := range sidebarItems {
-					ui.SidebarItem(c, it.id, nil, it.label)
-				}
-			})
+			for _, it := range sidebarItems {
+				ui.SidebarItem(c, it.id, nil, it.label)
+			}
 		}).Width(200)
 		ui.Column(c).Grow(1).Fill().Children(func() {
 			a.main(c)
