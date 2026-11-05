@@ -4,6 +4,7 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/morn/buoy/core/creds"
 )
 
@@ -13,7 +14,8 @@ func main() {
 		creds:      creds.Chain{ks},
 		credWriter: ks.(creds.Writer),
 	}
-	mygo.Bind(api)
+
+	a := &app{section: "results"}
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
@@ -24,7 +26,7 @@ func main() {
 			MinHeight:       360,
 			BackgroundColor: "light-dark(#f6f7f9, #0f1115)",
 			StateKey:        "main",
-			URL:             "/",
+			Content:         ui.View(a.view),
 		})
 		api.setWindow(win)
 	})
