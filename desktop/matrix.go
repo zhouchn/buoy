@@ -318,9 +318,14 @@ func (a *app) matrixView(c *ui.Context) {
 			a.matrixCell(c, r, t.ID, report.TargetDisplay(t.ID, t.Labels), r.Cells[t.ID])
 		}).Grow(1)
 
-		// Swimlane: when a cell is selected, show its lane below the matrix.
+		// The drill-down chain: 哪几格挂了 → 时间花在哪一步 → 这一步到底
+		// 发生了什么. Each step appears only once the one above it has been
+		// answered, so the screen never opens with three panels of nothing.
 		if a.selectedCell != nil {
 			a.laneView(c, *a.selectedCell)
+		}
+		if a.selectedSeg != nil {
+			a.detailView(c, a.selectedSeg.Cell, a.selectedSeg.StepIndex)
 		}
 	})
 }

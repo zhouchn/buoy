@@ -206,7 +206,7 @@ func TestEndToEndRunProducesReportAndEvents(t *testing.T) {
 	// For a passing run there is no failure, but the rendering path must not
 	// panic or return an internal error. The test verifies the API endpoint
 	// itself is wired up through the full Open → Run → FailureReport chain.
-	_, frErr := api.FailureReport("pier-1", "signal-1", 0)
+	_, frErr := api.FailureReport("pier-1", "signal-1", "", 0)
 	if frErr != nil {
 		t.Errorf("FailureReport after passing run: %v", frErr)
 	}

@@ -51,11 +51,18 @@ const minSegmentPx float32 = 4
 //     the failure reason is in Connection.Error. Drawing only business
 //     segments would render an empty lane with a name.
 //
-//  2. Blocked targets span the full axis, not Connection.Elapsed. A blocked
-//     target never dialed; its Connection.Elapsed may be non-zero but is
-//     meaningless. Drawing it by elapsed would produce a sliver whose width
-//     has no relationship to reality.
-func layout(run engine.CaseRun, axis time.Duration, pxPerMs float32) []segment {
+//  2. Targets that never dialed span the full axis, not Connection.Elapsed.
+//     Their Connection.Elapsed may be non-zero but is meaningless. Drawing
+//     them by elapsed would produce a sliver whose width has no relationship
+//     to reality.
+//
+// dialed says whether this cell actually attempted a dial — that is, whether
+// the run produced a Connected event for it. It is a parameter and not
+// something read off run, because run cannot answer it: a dial that failed
+// and a dial that never happened both leave Connection.Connected false.
+// Conflating them draws a target that spent 300ms failing to connect as if
+// it had spent the whole run doing nothing.
+func layout(run engine.CaseRun, dialed bool, axis time.Duration, pxPerMs float32) []segment {
 	conn := run.Connection
 
 	safePx := func(d time.Duration) float32 {
@@ -73,17 +80,12 @@ func layout(run engine.CaseRun, axis time.Duration, pxPerMs float32) []segment {
 		return b
 	}
 
-	// Did a dial actually happen? A blocked or pre-check-failed target has
-	// no Connected event. Its conclusion lives in the final CaseRun.Connection,
-	// but .Elapsed there is unreliable for blocked targets.
-	dialed := conn.Connected
-
 	// Connection segment (StepIndex == -1) — always present.
 	var connWidth float32
 	if dialed {
 		connWidth = safePx(conn.Elapsed)
 	} else {
-		// Blocked / pre-dial-failure: fill the entire axis.
+		// 从未拨号（受保护未解锁、拨号之前就失败的预检）：填满整条轴。
 		connWidth = safePx(axis)
 	}
 	segs := []segment{{
@@ -165,7 +167,10 @@ func (a *app) laneView(c *ui.Context, k cellKey) {
 	const laneWidthPx float32 = 700
 	pxPerMs := laneWidthPx / float32(axis.Milliseconds())
 
-	segs := layout(*run, axis, pxPerMs)
+	// 「这一格有没有收到过 Connected 事件」——不是「连接成不成功」。
+	_, dialed := a.conns[k]
+
+	segs := layout(*run, dialed, axis, pxPerMs)
 	theme := *c.Theme()
 
 	ui.Row(c).Gap(laneGap).Height(laneHeight).Children(func() {

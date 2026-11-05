@@ -39,8 +39,16 @@ func msgNothingToRun() string {
 type runInbox struct {
 	mu       sync.Mutex
 	runs     []engine.CaseRun
+	conns    []connObservation
 	report   *engine.RunReport
 	finished bool
+}
+
+// connObservation is one Connected event: which cell dialed, and what that
+// dial produced.
+type connObservation struct {
+	Key  cellKey
+	Conn engine.ConnResult
 }
 
 // accept records one event. It runs on a target's goroutine, so it touches
@@ -48,18 +56,42 @@ type runInbox struct {
 // reassigns on every 取消 and every new run.
 //
 // 只有 CaseFinished 会改矩阵：一格的结论就是它的 CaseRun，和最终 RunReport 里
-// 的那一条是同一个值。TargetStarted / Connected / StepFinished 属于泳道和详情
-// 面板（Task 9、Task 10），在这里被有意丢掉——绝不能顺手拿它们去填格子，那等于
-// 在还没有结论的时候先写一个结论。
+// 的那一条是同一个值。TargetStarted / StepFinished 属于泳道和详情面板，在这里
+// 被有意丢掉——绝不能顺手拿它们去填格子，那等于在还没有结论的时候先写一个结论。
+//
+// Connected 是唯一的例外，而且它同样不碰格子的结论：它留存的是「这一格真的
+// 拨过号」这个事实。这个事实只存在于事件流里，最终的 CaseRun.Connection 分辨
+// 不出「拨号失败」和「从未拨号」，泳道却必须分得出。
 func (in *runInbox) accept(ev engine.Event) {
-	if in == nil || ev.Kind != engine.CaseFinished || ev.Case == nil {
+	if in == nil {
 		return
 	}
-	// Copy the value out: the pointer belongs to the engine's goroutine.
-	cr := *ev.Case
-	in.mu.Lock()
-	in.runs = append(in.runs, cr)
-	in.mu.Unlock()
+	switch ev.Kind {
+	case engine.CaseFinished:
+		if ev.Case == nil {
+			return
+		}
+		// Copy the value out: the pointer belongs to the engine's goroutine.
+		cr := *ev.Case
+		in.mu.Lock()
+		in.runs = append(in.runs, cr)
+		in.mu.Unlock()
+	case engine.Connected:
+		if ev.Conn == nil {
+			return
+		}
+		obs := connObservation{
+			Key: cellKey{
+				CaseID:     ev.CaseID,
+				ParamSetID: ev.ParamSetID,
+				TargetID:   ev.TargetID,
+			},
+			Conn: *ev.Conn,
+		}
+		in.mu.Lock()
+		in.conns = append(in.conns, obs)
+		in.mu.Unlock()
+	}
 }
 
 // finish records the run's final report.
@@ -71,12 +103,12 @@ func (in *runInbox) finish(rep engine.RunReport) {
 }
 
 // take removes and returns everything waiting.
-func (in *runInbox) take() (runs []engine.CaseRun, rep *engine.RunReport, finished bool) {
+func (in *runInbox) take() (runs []engine.CaseRun, conns []connObservation, rep *engine.RunReport, finished bool) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	runs, rep, finished = in.runs, in.report, in.finished
-	in.runs, in.report = nil, nil
-	return runs, rep, finished
+	runs, conns, rep, finished = in.runs, in.conns, in.report, in.finished
+	in.runs, in.conns, in.report = nil, nil, nil
+	return runs, conns, rep, finished
 }
 
 // ---------------------------------------------------------------------------
@@ -146,6 +178,7 @@ func (a *app) beginRun() *runInbox {
 	a.inbox = in
 	a.cells = nil
 	a.runs = nil
+	a.conns = nil
 	a.summary = engine.Summary{}
 	a.running = true
 	return in
@@ -161,7 +194,15 @@ func (a *app) drainRun() {
 	if a.inbox == nil {
 		return
 	}
-	runs, rep, finished := a.inbox.take()
+	runs, conns, rep, finished := a.inbox.take()
+	if len(conns) > 0 {
+		if a.conns == nil {
+			a.conns = make(map[cellKey]engine.ConnResult, len(conns))
+		}
+		for _, obs := range conns {
+			a.conns[obs.Key] = obs.Conn
+		}
+	}
 	if len(runs) > 0 {
 		a.runs = append(a.runs, runs...)
 		if a.cells == nil {

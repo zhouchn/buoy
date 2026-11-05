@@ -123,11 +123,12 @@ func (a *app) openWorkspace(dir string) {
 		warnings = []string{err.Error()}
 	}
 	if a.api != nil {
-		// 切换工作区会取消还在跑的那一轮：它打的是上一个工作区的目标，
-		// 界面却已经换了名字，再跑下去只是在为没人看的结果占着连接。
-		if a.running {
-			a.api.Cancel()
-		}
+		// 切换工作区会取消并取代还在跑的那一轮：它打的是上一个工作区的目标，
+		// 界面却已经换了名字，再跑下去只是在为没人看的结果占着连接。取消与
+		// 代次推进都在 setWorkspace 里，和 a.ws 的赋值在同一个临界区——
+		// 这里曾经写成 `if a.running { a.api.Cancel() }`，而 a.running 是界面
+		// 的旗子：取消之后它立刻翻成 false，可那一轮还要把当前步骤走完才收尾，
+		// 于是正在收尾的那一轮根本不会被取消，它的报告落在了新工作区上。
 		a.api.setWorkspace(ws, dir)
 	}
 	*a = app{

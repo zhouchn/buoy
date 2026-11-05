@@ -45,6 +45,15 @@ type app struct {
 	// runs are the finished cells of the current run, in arrival order. The
 	// summary is engine.Summarize of exactly this slice.
 	runs []engine.CaseRun
+	// conns is the ConnResult each cell's Connected event carried. A missing
+	// key means that cell never dialed.
+	//
+	// 这张表存在的理由只有一个：「有没有发生过拨号尝试」这件事只存在于事件流
+	// 里。引擎在真的拨过号时才发 Connected（拨号前就失败的预检、受保护未解锁
+	// 的目标都不发），而最终的 CaseRun.Connection 分辨不出「拨号失败」和
+	// 「从未拨号」——两者的 Connected 都是 false。泳道拿它判断连接段该按自己
+	// 的耗时画，还是按整条轴画。
+	conns map[cellKey]engine.ConnResult
 
 	// selectedSets is the parameter sets the next run covers, by ID. The
 	// zero value (nil or empty) means 全选 — a workspace whose sets have
@@ -69,8 +78,20 @@ type app struct {
 	// lane task (Task 9), the first consumer that needs it.
 	selectedCell *cellKey
 	// selectedSeg is the segment the user clicked in the lane. The detail
-	// panel (Task 10) reads it; the lane task only writes it.
+	// panel reads it; the lane task only writes it.
 	selectedSeg *selectedSegment
+
+	// detailSentTab / detailRecvTab are which of 结构 / 十六进制 / 文本 each
+	// of the detail panel's two message columns shows. detailTabsFor is the
+	// segment they belong to: drilling into another segment resets them, so
+	// one undecodable payload does not leave every later message stuck on
+	// 十六进制.
+	detailSentTab, detailRecvTab int
+	detailTabsFor                selectedSegment
+	// detailCopyNote is what the 复制为 Markdown button last had to say —
+	// 已复制, or why it could not. 静默失败的复制按钮是最坏的一种：用户会把
+	// 上一次的剪贴板内容粘进缺陷单。
+	detailCopyNote string
 
 	// testLaunchHook, when set, is called by startRun with the RunOptions it
 	// is about to pass to api.launch. Tests use it to assert on the options

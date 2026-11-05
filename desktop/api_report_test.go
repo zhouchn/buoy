@@ -102,7 +102,7 @@ func TestFailureReportUsesLastRun(t *testing.T) {
 	rep := fakeReport()
 	api.setLastReport(&rep)
 
-	md, err := api.FailureReport("tgt-north", "case-ping", 0)
+	md, err := api.FailureReport("tgt-north", "case-ping", "", 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestFailureReportUsesLastRun(t *testing.T) {
 func TestFailureReportBeforeAnyRun(t *testing.T) {
 	api := &API{}
 
-	_, err := api.FailureReport("tgt-north", "case-ping", 0)
+	_, err := api.FailureReport("tgt-north", "case-ping", "", 0)
 	if err == nil {
 		t.Fatal("expected error when no run has been performed")
 	}
@@ -136,7 +136,7 @@ func TestFailureReportUnknownSelection(t *testing.T) {
 	rep := fakeReport()
 	api.setLastReport(&rep)
 
-	_, err := api.FailureReport("nonexistent-target", "case-ping", 0)
+	_, err := api.FailureReport("nonexistent-target", "case-ping", "", 0)
 	if err == nil {
 		t.Fatal("expected error for unknown target ID")
 	}
@@ -151,7 +151,7 @@ func TestRunInvalidatesPreviousReport(t *testing.T) {
 	rep := fakeReport()
 	api.setLastReport(&rep)
 
-	if _, err := api.FailureReport("tgt-north", "case-ping", 0); err != nil {
+	if _, err := api.FailureReport("tgt-north", "case-ping", "", 0); err != nil {
 		t.Fatalf("前置条件不成立，上一轮报告应当可读: %v", err)
 	}
 
@@ -165,11 +165,52 @@ func TestRunInvalidatesPreviousReport(t *testing.T) {
 		api.running.Wait()
 	})
 
-	_, err := api.FailureReport("tgt-north", "case-ping", 0)
+	_, err := api.FailureReport("tgt-north", "case-ping", "", 0)
 	if err == nil {
 		t.Fatal("运行途中仍然能复制到上一轮的报告")
 	}
 	if !strings.Contains(err.Error(), msgNoRunYet()) {
 		t.Errorf("err = %v, want %q", err, msgNoRunYet())
 	}
+}
+
+// C1：切换工作区必须让还在跑的那一轮彻底闭嘴。
+//
+// openWorkspace 调 Cancel 但不推进代次时，将死的那一轮仍然通过 isCurrentRun，
+// 于是在新工作区已经装好之后才写 setLastReport。详情面板是第一个真正读
+// lastReport 的消费者，「复制报告」会因此交出上一个工作区的报文与归因结论。
+func TestSwitchingWorkspaceSupersedesTheRunInFlight(t *testing.T) {
+	api := openRunnableWorkspace(t, 30000)
+	rec := newRecorder()
+	api.setSink(rec.sink())
+
+	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	waitForEvents(t, rec, 1, 5*time.Second)
+
+	// 换工作区：这一轮打的是上一个工作区的目标，它的结论不再属于界面。
+	other := testWorkspace(t)
+	api.setWorkspace(other, other.Dir)
+
+	// setWorkspace 自己取消在跑的那一轮——不依赖调用方记得先调 Cancel。
+	waitFor(t, &api.running, 10*time.Second)
+
+	api.mu.Lock()
+	leftover := api.lastReport
+	api.mu.Unlock()
+	if leftover != nil {
+		t.Fatal("将死的那一轮在新工作区装好之后写进了 lastReport")
+	}
+
+	if _, _, doneCalls := recSnapshot(rec); doneCalls != 0 {
+		t.Errorf("被工作区切换取代的那一轮发了 %d 次报告，want 0", doneCalls)
+	}
+}
+
+// recSnapshot adapts recorder.snapshot to also report the event count, so the
+// test above reads as one line.
+func recSnapshot(rec *recorder) (*engine.RunReport, int, int) {
+	rep, done := rec.snapshot()
+	return rep, len(rec.kinds()), done
 }

@@ -375,3 +375,57 @@ cases:
 		}
 	}
 }
+
+// TestConnectedEventIsKeptPerCell：Connected 事件带来的 ConnResult 必须按格
+// 留存。泳道靠「这一格有没有收到过 Connected」来分辨「拨号失败」和「从未
+// 拨号」；标志只存在于事件流里，编排不留存就等于把它丢了。
+func TestConnectedEventIsKeptPerCell(t *testing.T) {
+	a := &app{ws: matrixWorkspace(t), section: "results"}
+	a.beginRun()
+
+	k := cellKey{CaseID: "c1", ParamSetID: "set-a", TargetID: "alpha"}
+	a.onRunEvent(engine.Event{Kind: engine.TargetStarted, TargetID: "alpha"})
+	a.onRunEvent(engine.Event{
+		Kind: engine.Connected, TargetID: "alpha", CaseID: "c1", ParamSetID: "set-a",
+		Conn: &engine.ConnResult{
+			TargetID: "alpha", Connected: false, Status: engine.Error,
+			Elapsed: 300 * time.Millisecond, Error: "连不上这个环境的服务器",
+		},
+	})
+	a.onRunEvent(caseFinished("alpha", "c1", "set-a", engine.Error, ""))
+	a.drainRun()
+
+	conn, ok := a.conns[k]
+	if !ok {
+		t.Fatalf("Connected 事件没有按格留存；conns: %+v", a.conns)
+	}
+	if conn.Elapsed != 300*time.Millisecond || conn.Error == "" {
+		t.Errorf("留存的 ConnResult 不是事件里的那个值: %+v", conn)
+	}
+
+	// 没发过 Connected 的格子不许凭空出现。
+	never := cellKey{CaseID: "c2", ParamSetID: "set-b", TargetID: "beta"}
+	if _, ok := a.conns[never]; ok {
+		t.Error("没有收到 Connected 的格子也被记成拨过号了")
+	}
+}
+
+// TestNewRunForgetsPreviousConnections：上一轮的拨号记录必须随矩阵一起清空，
+// 否则这一轮从未拨号的格子会借上一轮的标志画出一条假泳道。
+func TestNewRunForgetsPreviousConnections(t *testing.T) {
+	a := &app{ws: matrixWorkspace(t), section: "results"}
+	a.beginRun()
+	a.onRunEvent(engine.Event{
+		Kind: engine.Connected, TargetID: "alpha", CaseID: "c1", ParamSetID: "set-a",
+		Conn: &engine.ConnResult{TargetID: "alpha", Connected: true, Status: engine.Pass},
+	})
+	a.drainRun()
+	if len(a.conns) == 0 {
+		t.Fatal("前置条件不成立：第一轮没有留下拨号记录")
+	}
+
+	a.beginRun()
+	if len(a.conns) != 0 {
+		t.Errorf("新一轮开始后仍留着上一轮的拨号记录: %+v", a.conns)
+	}
+}

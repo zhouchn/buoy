@@ -190,6 +190,10 @@ type API struct {
 	// 它必须跟着 runID 一起翻新：详情面板在运行途中就能打开，一份属于上一轮的
 	// 报告在那里被复制走，粘进缺陷单的就是另一次运行的现场。
 	lastReport *engine.RunReport
+	// lastDivs is report.Attribute(*lastReport), computed once when the
+	// report lands rather than on every frame: 详情面板每帧都要问「同一时刻
+	// 其他环境怎么样」，而归因要扫完整份报告。
+	lastDivs []report.Divergence
 
 	// checkCancel stops the health check in progress; checkID identifies it so
 	// a finishing check never clears a newer one's cancel. Both guarded by mu.
@@ -220,12 +224,35 @@ func (a *API) setSink(s runSink) {
 	a.sink = s
 }
 
-// setWorkspace updates the API's workspace pointer and records dir in the
-// recent list. The native UI calls this through app.openWorkspace so that
-// API methods like Run see the same workspace the window shows.
-// Task 16 will remove this when API and app merge.
+// setWorkspace adopts ws as the open workspace and records dir in the recent
+// list. It is the single writer of a.ws: both the native UI (through
+// app.openWorkspace) and the IPC entry point (Open) go through it, so that
+// "what happens to the run in flight when the workspace changes" is answered
+// in exactly one place.
+// Task 16 will remove the API/app split entirely.
+//
+// 换工作区推进代次（runID），和 launch 用的是同一个机制和同一个理由：还在跑
+// 的那一轮打的是上一个工作区的目标，它的结论不再属于这个界面。
+//
+// 只调 Cancel 不够，这是一个真实的泄漏而不是防御：取消不是立刻的，将死的那
+// 一轮还要把当前步骤走完才会收尾，期间它仍然通过 isCurrentRun，于是在新工作
+// 区已经装好之后才写 setLastReport——详情面板的「复制为 Markdown」交出的就是
+// 上一个工作区的报文、时间戳和归因结论。同理，在这里把 lastReport 清成 nil
+// 也挡不住它：那一次写发生在清空之后。只有代次推进能让那一轮彻底闭嘴。
+//
+// 取消本身（API.Cancel）刻意不推进代次：取消过的那一轮仍然要发它的最终报告，
+// 界面靠它知道这一轮结束了（见 TestCancelStopsRunInProgress）。换工作区不同
+// ——那份报告没有地方可去了。
 func (a *API) setWorkspace(ws *Workspace, dir string) {
 	a.mu.Lock()
+	if a.cancel != nil {
+		a.cancel()
+		// 代次已经推进，clearRun 不会再认领这个 cancel；留着它只会让
+		// 「API 手上还攥着一个 cancel 吗」这个不变量永远为真。
+		a.cancel = nil
+	}
+	a.runID++
+	a.lastReport, a.lastDivs = nil, nil
 	a.ws = ws
 	if ws != nil && dir != "" {
 		a.addRecent(dir)
@@ -275,19 +302,13 @@ func (a *API) Open(dir string) WorkspaceView {
 	ws, warnings, err := OpenWorkspace(dir)
 	if err != nil {
 		// 失败的打开不能留下一个仍然上膛的旧工作区：界面显示的是新名字，
-		// 后续的 Run 却会打到上一个工作区的目标上。
-		a.mu.Lock()
-		a.ws = nil
-		a.mu.Unlock()
-
+		// 后续的 Run 却会打到上一个工作区的目标上。dir 不入最近列表——
+		// 打不开的目录不是「最近打开的工作区」。
+		a.setWorkspace(nil, "")
 		return a.buildView(&Workspace{Dir: dir}, []string{err.Error()})
 	}
 
-	a.mu.Lock()
-	a.ws = ws
-	a.addRecent(dir)
-	a.mu.Unlock()
-
+	a.setWorkspace(ws, dir)
 	return a.buildView(ws, warnings)
 }
 
@@ -369,7 +390,7 @@ func (a *API) launch(s *suite.Suite, opts engine.RunOptions, sink runSink) error
 	a.cancel = cancel
 	// 上一轮的报告在这一刻作废。详情面板在运行途中就能打开，若把它留着，
 	// 「复制报告」会悄悄交出上一次运行的时间戳、报文和归因结论。
-	a.lastReport = nil
+	a.lastReport, a.lastDivs = nil, nil
 	if sink.event == nil {
 		sink = a.sink
 	}
@@ -512,29 +533,43 @@ func (a *API) clearRun(id int64) {
 // setLastReport stores a completed report for FailureReport to use.
 // It is unexported: production code sets it in execute; tests call it directly.
 func (a *API) setLastReport(rep *engine.RunReport) {
+	var divs []report.Divergence
+	if rep != nil {
+		divs = report.Attribute(*rep)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.lastReport = rep
+	a.lastReport, a.lastDivs = rep, divs
 }
 
-// FailureReport renders a Markdown failure report for the given (target, case, step).
+// divergences returns the completed run's cross-target conclusions, or nil
+// when no run has completed. The detail panel reads them to show the
+// 「同一时刻其他环境」 line; 它和「复制为 Markdown」交出的那一行来自同一份
+// 归因结果，所以面板上写的和粘进缺陷单的不可能是两句话。
+func (a *API) divergences() []report.Divergence {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastDivs
+}
+
+// FailureReport renders a Markdown failure report for the given cell and step.
 // stepIndex == -1 denotes a connection-layer failure. Returns an error when no
 // run has been completed yet or the selection does not match any result.
-func (a *API) FailureReport(targetID string, caseID string, stepIndex int) (string, error) {
+//
+// paramSetID 是格子键的一部分，不是可选的过滤条件：同一个 (目标, 用例) 在一份
+// 报告里会出现 N 次，每个参数集一次。匿名参数集（工作区没有定义参数集）的 ID
+// 是空串，和 engine.CaseRun.ParamSetID 同一约定。
+func (a *API) FailureReport(targetID string, caseID string, paramSetID string, stepIndex int) (string, error) {
 	a.mu.Lock()
-	rep := a.lastReport
+	rep, divs := a.lastReport, a.lastDivs
 	a.mu.Unlock()
 
 	if rep == nil {
 		return "", fmt.Errorf("%s", msgNoRunYet())
 	}
 
-	divs := report.Attribute(*rep)
-	// ParamSetID 暂时是空串——匿名参数集。多参数集运行时这会定位到匿名那一格
-	// 并在找不到时报「所选位置不存在」，而不是悄悄返回别的参数集的失败。
-	// Task 10 让详情面板把它点开的那一格的参数集传进来。
 	sel := report.Selection{
-		TargetID: targetID, CaseID: caseID, ParamSetID: "", StepIndex: stepIndex,
+		TargetID: targetID, CaseID: caseID, ParamSetID: paramSetID, StepIndex: stepIndex,
 	}
 	md, ok := report.Markdown(*rep, divs, sel)
 	if !ok {
