@@ -27,7 +27,7 @@ type jsonCaseRun struct {
 	TargetID   string            `json:"target_id"`
 	Labels     map[string]string `json:"labels,omitempty"`
 	CaseID     string            `json:"case_id"`
-	ParamSetID string            `json:"param_set_id,omitempty"`
+	ParamSetID string            `json:"param_set_id"`
 	Connection jsonConnResult    `json:"connection"`
 	Steps      []jsonStepRun     `json:"steps"`
 	Status     string            `json:"status"`
@@ -83,7 +83,7 @@ type jsonSummary struct {
 
 type jsonDivergence struct {
 	CaseID        string   `json:"case_id"`
-	ParamSetID    string   `json:"param_set_id,omitempty"`
+	ParamSetID    string   `json:"param_set_id"`
 	StepIndex     int      `json:"step_index"`
 	StepName      string   `json:"step_name,omitempty"`
 	FailedTargets []string `json:"failed_targets"`

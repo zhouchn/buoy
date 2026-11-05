@@ -291,3 +291,54 @@ func TestJSONCaseRunCarriesParamSetID(t *testing.T) {
 			got.Cases[0].ParamSetID, got.Cases[1].ParamSetID)
 	}
 }
+
+// TestJSONParamSetIDKeyAlwaysPresent: param_set_id 不许带 omitempty。
+// 这是持久化格式，「字段缺席」和「字段为空串」不该是同一件事——存档的读者
+// 必须能分辨「这是匿名参数集」和「这是一份还不知道参数集的旧存档」。
+func TestJSONParamSetIDKeyAlwaysPresent(t *testing.T) {
+	eu := map[string]string{"region": "欧洲", "env": "线上"}
+	us := map[string]string{"region": "美国", "env": "线上"}
+
+	// 匿名参数集（ParamSetID 为空串）+ 一条差异，同时覆盖 case 和 divergence。
+	rep := psReport(
+		psCase("tgt-eu", "c1", "", eu, true, psFailStep("verify", "ttl 不对")),
+		psCase("tgt-us", "c1", "", us, true, psPassStep("verify")),
+	)
+
+	divs := Attribute(rep)
+	if len(divs) != 1 {
+		t.Fatalf("got %d divergences, want 1 (fixture broken)", len(divs))
+	}
+
+	var buf bytes.Buffer
+	if err := WriteJSON(&buf, rep, divs); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+
+	var raw struct {
+		Cases       []map[string]json.RawMessage `json:"cases"`
+		Divergences []map[string]json.RawMessage `json:"divergences"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &raw); err != nil {
+		t.Fatalf("Unmarshal: %v\n%s", err, buf.String())
+	}
+
+	for i, c := range raw.Cases {
+		v, ok := c["param_set_id"]
+		if !ok {
+			t.Fatalf("cases[%d] has no param_set_id key (omitempty?):\n%s", i, buf.String())
+		}
+		if string(v) != `""` {
+			t.Fatalf("cases[%d].param_set_id = %s, want \"\"", i, v)
+		}
+	}
+	for i, d := range raw.Divergences {
+		v, ok := d["param_set_id"]
+		if !ok {
+			t.Fatalf("divergences[%d] has no param_set_id key (omitempty?):\n%s", i, buf.String())
+		}
+		if string(v) != `""` {
+			t.Fatalf("divergences[%d].param_set_id = %s, want \"\"", i, v)
+		}
+	}
+}
