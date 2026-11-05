@@ -1,6 +1,7 @@
 import { useState, useCallback, useMemo } from "react";
-import type { Message, Result, StepRun, ConnResult } from "../mygo";
+import type { Message, Result, ConnResult } from "../mygo";
 import { API } from "../mygo";
+import type { CaseLane } from "../state";
 
 // ---------------------------------------------------------------------------
 // Selection identifies which segment the user clicked.
@@ -14,10 +15,14 @@ export type Selection = {
 
 type Props = {
   selection: Selection;
-  /** The step data; undefined when not yet received (sparse array hole). */
-  step: StepRun | undefined;
-  /** Connection result for this (target, case) cell. */
-  conn: ConnResult | undefined;
+  /**
+   * 被选中的那一格。面板自己从格子里取步骤、连接结果和说明文字：这三者
+   * 来自哪个字段是「连接层失败怎么呈现」这件事的一部分，不该由每个调用方
+   * 各自拼一遍。
+   */
+  cell: CaseLane | undefined;
+  /** 本轮运行是否仍在进行。运行中不允许复制报告。 */
+  running: boolean;
   onClose: () => void;
 };
 
@@ -255,12 +260,39 @@ function AssertionColumn({ assertions }: { assertions: Result[] }) {
 // Connection failure panel
 // ---------------------------------------------------------------------------
 
-function ConnectionFailure({ conn }: { conn: ConnResult | undefined }) {
+/**
+ * 连接层那一段的详情。这是每一次连接失败用户都会落到的视图，所以它不能
+ * 只有一个标题：失败原因在 conn.Error，被保护目标的说明在 CaseRun.Note，
+ * 两者都没有时也要给出一句能据以行动的话，而不是留一片空白。
+ */
+function ConnectionFailure({
+  conn,
+  note,
+}: {
+  conn: ConnResult | undefined;
+  note: string;
+}) {
+  const blocked = conn?.Status === "blocked";
+  const title = blocked ? "未执行" : conn?.Status === "pass" ? "连接成功" : "连接失败";
+  const text = conn?.Error || note;
+
   return (
     <div className="detail-conn-fail">
-      <p className="detail-conn-title">连接失败</p>
-      {conn?.Error && <p className="detail-conn-error">{conn.Error}</p>}
-      {!conn && <p className="detail-conn-error">连接未建立</p>}
+      <p className="detail-conn-title">{title}</p>
+      {text && <p className="detail-conn-error">{text}</p>}
+      {!text && (
+        <p className="detail-conn-error">
+          {conn?.Status === "pass"
+            ? "已连接到该目标，本次没有记录到连接层问题。"
+            : "没有拿到失败原因。可在上方「一键巡检」中复核该目标是否可达。"}
+        </p>
+      )}
+      {conn?.Detail && (
+        <details className="detail-conn-detail">
+          <summary>详细信息</summary>
+          <pre>{conn.Detail}</pre>
+        </details>
+      )}
     </div>
   );
 }
@@ -269,10 +301,19 @@ function ConnectionFailure({ conn }: { conn: ConnResult | undefined }) {
 // DetailPanel
 // ---------------------------------------------------------------------------
 
-export function DetailPanel({ selection, step, conn, onClose }: Props) {
+export function DetailPanel({ selection, cell, running, onClose }: Props) {
   const [copyState, setCopyState] = useState<CopyState>("idle");
+  const [copyError, setCopyError] = useState<string | null>(null);
+
+  const step = selection.stepIndex >= 0 ? cell?.steps[selection.stepIndex] : undefined;
+  // 拨号真的发生过时结果在 cell.conn；拨号之前就失败的路径和被阻塞的目标
+  // 没有 Connected 事件，结论只在最终的 CaseRun.Connection 里。读它的
+  // .Error / .Status 是安全的，.Elapsed 不是（被阻塞的目标那里是非零值）。
+  const conn = cell?.conn ?? cell?.run?.Connection;
+  const note = cell?.run?.Note ?? "";
 
   const handleCopy = useCallback(async () => {
+    setCopyError(null);
     try {
       const md = await API.failureReport(
         selection.targetID,
@@ -282,7 +323,10 @@ export function DetailPanel({ selection, step, conn, onClose }: Props) {
       await navigator.clipboard.writeText(md);
       setCopyState("copied");
       setTimeout(() => setCopyState("idle"), 2000);
-    } catch {
+    } catch (e) {
+      // 失败原因必须露出来：「还没有执行过运行」和「剪贴板不可用」是两件
+      // 完全不同的事，一个裸的「复制失败」把它们抹平了。
+      setCopyError(e instanceof Error ? e.message : String(e));
       setCopyState("error");
       setTimeout(() => setCopyState("idle"), 2000);
     }
@@ -290,19 +334,36 @@ export function DetailPanel({ selection, step, conn, onClose }: Props) {
 
   const copyLabel = copyState === "copied" ? "已复制" : copyState === "error" ? "复制失败" : "复制报告";
 
-  // Connection-layer failure (stepIndex === -1): no business-layer columns.
+  // 运行途中的报告属于上一轮：后端在接受新一轮时就把它作废了，这里也不该
+  // 把按钮摆在那里让人点出一个错误。
+  const copyButton = (
+    <button
+      className="detail-copy-btn"
+      onClick={handleCopy}
+      disabled={running}
+      title={running ? "运行结束后才能生成报告" : undefined}
+      data-testid="copy-report"
+    >
+      {copyLabel}
+    </button>
+  );
+
+  const copyErrorLine = copyError && (
+    <p className="detail-copy-error" data-testid="copy-error">{copyError}</p>
+  );
+
+  // Connection-layer segment (stepIndex === -1): no business-layer columns.
   if (selection.stepIndex === -1) {
     return (
       <div className="detail-panel" data-testid="detail-panel">
         <div className="detail-toolbar">
-          <button className="detail-copy-btn" onClick={handleCopy} data-testid="copy-report">
-            {copyLabel}
-          </button>
+          {copyButton}
           <button className="detail-close-btn" onClick={onClose} aria-label="关闭">
             ×
           </button>
         </div>
-        <ConnectionFailure conn={conn} />
+        <ConnectionFailure conn={conn} note={note} />
+        {copyErrorLine}
       </div>
     );
   }
@@ -327,15 +388,21 @@ export function DetailPanel({ selection, step, conn, onClose }: Props) {
     <div className="detail-panel" data-testid="detail-panel">
       <div className="detail-toolbar">
         <span className="detail-step-name">{step.Name || `步骤 ${selection.stepIndex + 1}`}</span>
-        <button className="detail-copy-btn" onClick={handleCopy} data-testid="copy-report">
-          {copyLabel}
-        </button>
+        {copyButton}
         <button className="detail-close-btn" onClick={onClose} aria-label="关闭">
           ×
         </button>
       </div>
 
+      {copyErrorLine}
+
       {step.Error && <p className="detail-step-error">{step.Error}</p>}
+      {step.Detail && (
+        <details className="detail-step-detail">
+          <summary>详细信息</summary>
+          <pre>{step.Detail}</pre>
+        </details>
+      )}
 
       {step.SkippedUndecodable > 0 && (
         <p className="detail-decode-warn">

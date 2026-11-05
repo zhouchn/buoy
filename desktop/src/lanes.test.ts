@@ -11,6 +11,7 @@ function makeConn(over: Partial<ConnResult> = {}): ConnResult {
     Elapsed: 50,
     Status: "pass",
     Error: "",
+    Detail: "",
     ...over,
   };
 }
@@ -24,6 +25,7 @@ function makeStep(name: string, elapsed: number, status: Status = "pass"): StepR
     Elapsed: elapsed,
     Status: status,
     Error: "",
+    Detail: "",
     SkippedUndecodable: 0,
   };
 }
@@ -107,7 +109,10 @@ describe("layout", () => {
     expect(runningSeg!.width).toBe(140);
   });
 
-  test("连接层失败的目标不产生任何步骤段", () => {
+  // C1：连接层失败不产生任何*步骤*段——但连接段必须永远画得出来。
+  // 只画业务段会渲染出一条有名字的空白泳道：摘要说「错误 1」，而用户没有
+  // 任何可点的东西，失败原因就在一个字段之外却从未被渲染。
+  test("连接层失败只抑制步骤段，连接段仍然可点", () => {
     // conn undefined → connection-layer failure (blocked or pre-dial failure)
     const blocked = makeLane({
       conn: undefined,
@@ -123,28 +128,49 @@ describe("layout", () => {
         Note: "",
       },
     });
-    expect(layout(blocked, 1000, 1)).toEqual([]);
+    const blockedSegs = layout(blocked, 1000, 1);
+    expect(blockedSegs.filter((s) => s.stepIndex >= 0)).toEqual([]);
+    expect(blockedSegs).toHaveLength(1);
+    expect(blockedSegs[0].stepIndex).toBe(-1);
+    expect(blockedSegs[0].status).toBe("error");
+    // 没拨过号，耗时未知：这一段按整条轴画满，而不是按一个不存在的耗时画。
+    expect(blockedSegs[0].width).toBe(1000);
 
     // conn exists but Connected false + status error → also connection-layer failure
     const errorConn = makeLane({
       conn: makeConn({ Connected: false, Status: "error", Error: "refused" }),
       steps: [],
     });
-    expect(layout(errorConn, 1000, 1)).toEqual([]);
+    const errorSegs = layout(errorConn, 1000, 1);
+    expect(errorSegs.filter((s) => s.stepIndex >= 0)).toEqual([]);
+    expect(errorSegs).toHaveLength(1);
+    expect(errorSegs[0].status).toBe("error");
+    expect(errorSegs[0].width).toBeGreaterThan(0);
 
     // conn exists but Connected false + status timeout → connection-layer failure
     const timedOut = makeLane({
       conn: makeConn({ Connected: false, Status: "timeout", Elapsed: 5000 }),
       steps: [],
     });
-    expect(layout(timedOut, 1000, 1)).toEqual([]);
+    const timedOutSegs = layout(timedOut, 1000, 1);
+    expect(timedOutSegs.filter((s) => s.stepIndex >= 0)).toEqual([]);
+    expect(timedOutSegs).toHaveLength(1);
+    expect(timedOutSegs[0].status).toBe("timeout");
 
     // conn exists but Connected false + status fail → connection-layer failure
     const refused = makeLane({
       conn: makeConn({ Connected: false, Status: "fail" }),
       steps: [],
     });
-    expect(layout(refused, 1000, 1)).toEqual([]);
+    const refusedSegs = layout(refused, 1000, 1);
+    expect(refusedSegs.filter((s) => s.stepIndex >= 0)).toEqual([]);
+    expect(refusedSegs).toHaveLength(1);
+    expect(refusedSegs[0].status).toBe("fail");
+  });
+
+  // 什么都还不知道的格子（连 CaseFinished 都没到）才是真的无段可画。
+  test("连一条结论都没有的格子不画任何段", () => {
+    expect(layout(makeLane({ conn: undefined, steps: [] }), 1000, 1)).toEqual([]);
   });
 
   test("axisMs 为 0 时不产生 NaN 或 Infinity", () => {
@@ -221,11 +247,13 @@ describe("layout", () => {
     const s0 = segs.find((s) => s.stepIndex === 0);
     expect(s0).toBeDefined();
 
-    // The hole should produce a placeholder at stepIndex 1 with status "skipped"
+    // 空洞是「还不知道」，不能和引擎真正的 Skipped（引擎决定不跑）同名——
+    // 按 class 或 data- 属性查询的工具分不清这相反的两个结论。
     const hole = segs.find((s) => s.stepIndex === 1);
     expect(hole).toBeDefined();
     expect(hole!.width).toBeGreaterThan(0);
-    expect(hole!.status).toBe("skipped");
+    expect(hole!.status).toBe("pending");
+    expect(hole!.status).not.toBe("skipped");
 
     // Step 2's x must be greater than step 0's x + step 0's width
     // (the hole is between them, so step 2 can't start right after step 0)

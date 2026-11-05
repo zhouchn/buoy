@@ -426,3 +426,76 @@ func mustContain(t *testing.T, haystack, needle string) {
 		t.Errorf("output missing %q:\n%s", needle, haystack)
 	}
 }
+
+// ledger #26 的报告侧：连接失败的报告不能只有一个标题。
+// 这是每一次连接失败用户都会粘进缺陷单的那一段。
+func TestMarkdownConnFailureAlwaysStatesAReason(t *testing.T) {
+	rep := engine.RunReport{
+		StartedAt: time.Now(),
+		Cases: []engine.CaseRun{
+			{
+				TargetID:     "t1",
+				TargetLabels: map[string]string{"region": "北岸", "env": "预发"},
+				CaseID:       "c1",
+				Connection:   engine.ConnResult{TargetID: "t1", Status: engine.Error},
+				Status:       engine.Error,
+			},
+			{
+				TargetID:   "t2",
+				CaseID:     "c1",
+				Connection: engine.ConnResult{TargetID: "t2", Status: engine.Blocked},
+				Status:     engine.Blocked,
+				Note:       "目标 t2 受保护，用例 c1 未执行（需先解锁该目标）",
+			},
+		},
+	}
+
+	md, ok := Markdown(rep, nil, Selection{TargetID: "t1", CaseID: "c1", StepIndex: -1})
+	if !ok {
+		t.Fatal("Markdown 没有渲染出连接失败")
+	}
+	if !strings.Contains(md, msgNoReason()) {
+		t.Errorf("Error 和 Note 都为空时报告没有给出任何说明:\n%s", md)
+	}
+	// 目标身份用统一的写法：区域/环境在前，ID 在括号里。
+	if !strings.Contains(md, "北岸/预发（t1）") {
+		t.Errorf("目标身份不是统一写法:\n%s", md)
+	}
+
+	md, ok = Markdown(rep, nil, Selection{TargetID: "t2", CaseID: "c1", StepIndex: -1})
+	if !ok {
+		t.Fatal("Markdown 没有渲染出被阻塞的目标")
+	}
+	if strings.Contains(md, msgConnFailed()) {
+		t.Errorf("被保护未解锁的目标根本没拨号，不该说「连接失败」:\n%s", md)
+	}
+	if !strings.Contains(md, "受保护") {
+		t.Errorf("被阻塞的说明（Note）没有进入报告:\n%s", md)
+	}
+}
+
+// Detail 是技术细节的去处。它不上屏（只在折叠里），但缺陷单需要它。
+func TestMarkdownConnFailureCarriesDetail(t *testing.T) {
+	rep := engine.RunReport{
+		StartedAt: time.Now(),
+		Cases: []engine.CaseRun{{
+			TargetID: "t1",
+			CaseID:   "c1",
+			Connection: engine.ConnResult{
+				TargetID: "t1",
+				Status:   engine.Error,
+				Error:    "目标 t1 连接失败",
+				Detail:   "dial tcp 127.0.0.1:1: connect: connection refused",
+			},
+			Status: engine.Error,
+		}},
+	}
+
+	md, ok := Markdown(rep, nil, Selection{TargetID: "t1", CaseID: "c1", StepIndex: -1})
+	if !ok {
+		t.Fatal("Markdown 没有渲染出连接失败")
+	}
+	if !strings.Contains(md, "connection refused") {
+		t.Errorf("Detail 没有进入可粘贴的报告:\n%s", md)
+	}
+}

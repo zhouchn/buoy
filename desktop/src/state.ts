@@ -136,11 +136,34 @@ function placeStep(cell: CaseLane, index: number, run: StepRun): (StepRun | unde
   return steps;
 }
 
+/**
+ * mergeSteps 把 CaseRun 里的权威步骤列表并回稀疏的实时列表。按索引覆盖，
+ * 报告优先。
+ *
+ * 没有这一步，任何一条没抵达的 StepFinished 都会在泳道里留下一个永久的空洞
+ * ——在运行结束之后、真相已知之后：摘要说失败 1，泳道里没有失败的步骤，
+ * 详情面板永远显示「步骤数据加载中…」。而权威列表当时就在手里。
+ * 实时视图与最终报告被允许不一致的地方只有这一处，这里把它关掉。
+ */
+function mergeSteps(
+  existing: (StepRun | undefined)[],
+  authoritative: StepRun[] | null | undefined
+): (StepRun | undefined)[] {
+  if (!authoritative || authoritative.length === 0) return existing;
+  const steps = existing.slice();
+  while (steps.length < authoritative.length) steps.push(undefined);
+  for (let i = 0; i < authoritative.length; i++) steps[i] = authoritative[i];
+  return steps;
+}
+
 /** Folds the CaseRun a CaseFinished (or the final report) carries onto its cell. */
 function applyCase(s: RunState, c: CaseRun): RunState {
   const target = s.targets[c.TargetID] ?? emptyTarget(c.TargetID);
   const labelled = updateTarget(s, c.TargetID, { labels: c.TargetLabels ?? target.labels });
-  const next = updateCase(labelled, c.TargetID, c.CaseID, () => ({ run: c }));
+  const next = updateCase(labelled, c.TargetID, c.CaseID, (cell) => ({
+    run: c,
+    steps: mergeSteps(cell.steps, c.Steps),
+  }));
   return { ...next, summary: summarize(next.targets) };
 }
 

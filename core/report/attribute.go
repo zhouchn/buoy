@@ -71,9 +71,14 @@ type targetOutcome struct {
 	detail   string // first failed assertion message, or connection error
 }
 
-// targetDisplay renders a target for human-facing conclusions: 区域/环境在前，
+// TargetDisplay renders a target for human-facing conclusions: 区域/环境在前，
 // 不透明的 ID 放在括号里作为稳定的机器键。
-func targetDisplay(id string, labels map[string]string) string {
+//
+// 一个目标的身份只允许有这一种写法。这个产品的全部卖点就是并排扫视环境，
+// 四处各写一套（有的用 " · "、有的省掉 ID、有的因为 map 按键排序把环境排到
+// 区域前面）会让同一个目标在报告、归因和泳道上看起来像三个不同的东西。
+// 前端的 TargetDisplay()（src/labels.ts）是这个函数的逐字对应物。
+func TargetDisplay(id string, labels map[string]string) string {
 	region, env := labels["region"], labels["env"]
 	switch {
 	case region != "" && env != "":
@@ -250,7 +255,7 @@ func ids(outcomes []targetOutcome) []string {
 func displays(outcomes []targetOutcome) []string {
 	out := make([]string, len(outcomes))
 	for i, o := range outcomes {
-		out[i] = targetDisplay(o.targetID, o.labels)
+		out[i] = TargetDisplay(o.targetID, o.labels)
 	}
 	return out
 }

@@ -63,6 +63,42 @@ describe("InputForm", () => {
     expect(screen.queryByText("internal_key_xyz")).toBeNull();
   });
 
+  // I1：有默认值的必填项被清空之后，运行按钮此前照常可用——判的是
+  // 「没有用户值且没有默认值」，于是有默认值就永远不算缺失，而送出去的
+  // 却是用户的空值。
+  test("有默认值的必填项被清空时运行按钮禁用", () => {
+    const inputs: InputView[] = [
+      makeInput({ name: "sn", label: "设备编号", required: true, default: "SN-DEFAULT" }),
+    ];
+
+    render(
+      <InputForm
+        inputs={inputs}
+        values={{ sn: "" }}
+        onChange={() => {}}
+        canRun={true}
+        onRun={() => {}}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: /运行/ })).toBeDisabled();
+    expect(screen.getByText(/设备编号.*未填写/)).toBeInTheDocument();
+  });
+
+  test("有默认值的必填项在用户没碰过时不阻止运行", () => {
+    const inputs: InputView[] = [
+      makeInput({ name: "sn", label: "设备编号", required: true, default: "SN-DEFAULT" }),
+    ];
+
+    render(
+      <InputForm inputs={inputs} values={{}} onChange={() => {}} canRun={true} onRun={() => {}} />
+    );
+
+    expect(screen.getByRole("button", { name: /运行/ })).not.toBeDisabled();
+    // 界面上显示的值和实际会跑的值必须是同一个。
+    expect(screen.getByDisplayValue("SN-DEFAULT")).toBeInTheDocument();
+  });
+
   test("非必填项为空不阻止运行", () => {
     const inputs: InputView[] = [
       makeInput({ name: "opt1", label: "Optional", required: false, default: "" }),

@@ -4,6 +4,7 @@ spike-m0/
 # 构建输出
 build/
 dist/
+.mygo/
 
 # 依赖
 node_modules/

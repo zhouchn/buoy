@@ -1,4 +1,5 @@
 import type { HealthGroup } from "../health";
+import { targetDisplay } from "../labels";
 
 interface HealthGridProps {
   groups: HealthGroup[];
@@ -43,20 +44,13 @@ export function HealthGrid({ groups, running }: HealthGridProps) {
                 ? passed ? "pass" : "fail"
                 : "pending";
 
-              // Show env label or other non-region labels for identification.
-              const displayLabels = Object.entries(cell.target.labels)
-                .filter(([k]) => k !== "region")
-                .map(([, v]) => v);
-
               return (
                 <div
                   key={cell.target.id}
                   className={`health-cell ${statusClass}`}
                 >
                   <span className="health-cell-name">
-                    {displayLabels.length > 0
-                      ? displayLabels.join(" / ")
-                      : cell.target.id}
+                    {targetDisplay(cell.target.id, cell.target.labels)}
                   </span>
                   {hasResult && (
                     <span className="health-cell-elapsed">
@@ -65,7 +59,7 @@ export function HealthGrid({ groups, running }: HealthGridProps) {
                   )}
                   {hasResult && !passed && cell.result!.Error && (
                     <span className="health-cell-error" title={cell.result!.Error}>
-                      {passed ? "" : "失败"}
+                      失败
                     </span>
                   )}
                   {!hasResult && (

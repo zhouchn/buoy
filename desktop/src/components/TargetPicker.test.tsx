@@ -87,7 +87,10 @@ describe("TargetPicker", () => {
     expect(checkbox).not.toBeDisabled();
   });
 
-  test("target with only region label does not duplicate region in cell body", () => {
+  // ledger #7：一个目标的身份只有一种写法（src/labels.ts 的 targetDisplay）。
+  // 选择器此前只显示非 region 标签，于是同一个目标在选择器、泳道和报告里
+  // 是三种不同的字符串——而这个产品的全部卖点就是并排扫视环境。
+  test("target cell uses the one shared target-identity format", () => {
     const target = makeTarget({
       id: "solo",
       labels: { region: "north" },
@@ -105,11 +108,12 @@ describe("TargetPicker", () => {
       />
     );
 
-    // The region value appears in the group header (h3), but must not appear
-    // inside the target cell's label area.
+    // querySelector 返回 null 时 toBeDefined() 照样通过——这条断言此前
+    // 什么也没检查。
     const cellLabels = container.querySelector(".target-labels");
-    expect(cellLabels).toBeDefined();
-    expect(cellLabels!.textContent).not.toContain("north");
+    expect(cellLabels).not.toBeNull();
+    expect(cellLabels).toBeInTheDocument();
+    expect(cellLabels!.textContent).toBe("north（solo）");
 
     // The target must still render and be tickable.
     const checkbox = screen.getByRole("checkbox");

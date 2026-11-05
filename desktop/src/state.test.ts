@@ -15,6 +15,7 @@ function step(name: string, status: Status, elapsed = 0): StepRun {
     Elapsed: elapsed,
     Status: status,
     Error: "",
+    Detail: "",
     SkippedUndecodable: 0,
   };
 }
@@ -27,6 +28,7 @@ function conn(targetID: string, status: Status, elapsed: number): ConnResult {
     Elapsed: elapsed,
     Status: status,
     Error: "",
+    Detail: "",
   };
 }
 
@@ -65,6 +67,14 @@ const started = (targetID: string) => ev({ Kind: "target_started", TargetID: tar
 
 const stepDone = (targetID: string, caseID: string, index: number, run: StepRun) =>
   ev({ Kind: "step_finished", TargetID: targetID, CaseID: caseID, StepIndex: index, Step: run });
+
+const connected = (targetID: string, caseID: string, status: Status, elapsed: number) =>
+  ev({
+    Kind: "connected",
+    TargetID: targetID,
+    CaseID: caseID,
+    Conn: conn(targetID, status, elapsed),
+  });
 
 const caseDone = (c: CaseRun) =>
   ev({ Kind: "case_finished", TargetID: c.TargetID, CaseID: c.CaseID, Case: c });
@@ -271,6 +281,54 @@ describe("startRun / finishRun", () => {
     expect(fresh.summary).toEqual(initialState.summary);
     expect(fresh.running).toBe(true);
     expect(initialState.running).toBe(false);
+  });
+
+  // I2 复现：报告里的 c.Steps 是权威列表，已经在手，却从未折回 cell.steps。
+  // 任何未抵达的 StepFinished 在泳道里永久留下空洞——在运行结束之后、
+  // 真相已知之后。摘要说失败 1，泳道里没有失败步骤，详情面板永远显示
+  // 「步骤数据加载中…」。
+  test("finishRun 用报告里的步骤补齐没收到的 StepFinished", () => {
+    const s = play(started("harbor-a"), connected("harbor-a", "c1", "pass", 10));
+
+    const failing = step("验证响应", "fail", 30);
+    const done = finishRun(s, {
+      StartedAt: "2026-11-04T00:00:00Z",
+      Elapsed: 1000,
+      Cases: [
+        caseRun("harbor-a", "c1", "fail", { Steps: [failing] }),
+      ],
+      Summary: { Total: 1, Passed: 0, Failed: 1, TimedOut: 0, Errored: 0, Blocked: 0 },
+    });
+
+    const c = cell(done, "harbor-a", "c1");
+    expect(c.run!.Steps).toHaveLength(1);
+    expect(c.steps).toHaveLength(1);
+    expect(c.steps[0]).toEqual(failing);
+  });
+
+  // 报告优先：一条迟到的、与报告不符的 StepFinished 不该覆盖权威结论，
+  // 而已经收到的步骤也不该被报告之外的内容抹掉。
+  test("报告里的步骤覆盖同索引的实时步骤，并保留报告更长时的全部索引", () => {
+    const stale = step("步骤一", "pass", 5);
+    const s = play(
+      started("harbor-a"),
+      connected("harbor-a", "c1", "pass", 10),
+      stepDone("harbor-a", "c1", 0, stale)
+    );
+
+    const authoritative = step("步骤一", "fail", 7);
+    const second = step("步骤二", "skipped", 0);
+    const done = finishRun(s, {
+      StartedAt: "2026-11-04T00:00:00Z",
+      Elapsed: 1000,
+      Cases: [caseRun("harbor-a", "c1", "fail", { Steps: [authoritative, second] })],
+      Summary: { Total: 1, Passed: 0, Failed: 1, TimedOut: 0, Errored: 0, Blocked: 0 },
+    });
+
+    const c = cell(done, "harbor-a", "c1");
+    expect(c.steps).toHaveLength(2);
+    expect(c.steps[0]).toEqual(authoritative);
+    expect(c.steps[1]).toEqual(second);
   });
 
   test("finishRun 以最终报告为准，并补上没有发过事件的目标", () => {

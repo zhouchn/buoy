@@ -3,6 +3,7 @@ import { render, screen, cleanup, fireEvent, within } from "@testing-library/rea
 import "@testing-library/jest-dom/vitest";
 import { DetailPanel, type Selection } from "./DetailPanel";
 import type { StepRun, ConnResult, Message, Result, Assertion } from "../mygo";
+import type { CaseLane } from "../state";
 
 afterEach(cleanup);
 
@@ -46,6 +47,7 @@ function makeStep(over: Partial<StepRun> = {}): StepRun {
     Elapsed: 100,
     Status: "pass",
     Error: "",
+    Detail: "",
     SkippedUndecodable: 0,
     ...over,
   };
@@ -59,8 +61,14 @@ function makeConn(over: Partial<ConnResult> = {}): ConnResult {
     Elapsed: 50,
     Status: "pass",
     Error: "",
+    Detail: "",
     ...over,
   };
+}
+
+/** 面板现在拿的是整个格子：步骤、连接结果和说明文字都从这里取。 */
+function makeCell(over: Partial<CaseLane> = {}): CaseLane {
+  return { caseID: "case-1", conn: makeConn(), steps: [], ...over };
 }
 
 const sel: Selection = { targetID: "tgt-a", caseID: "case-1", stepIndex: 0 };
@@ -80,7 +88,7 @@ describe("DetailPanel", () => {
       ],
     });
 
-    render(<DetailPanel selection={sel} step={step} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [step] })} running={false} onClose={() => {}} />);
 
     expect(screen.getByText("发出报文")).toBeVisible();
     expect(screen.getByText("收到报文")).toBeVisible();
@@ -88,27 +96,100 @@ describe("DetailPanel", () => {
   });
 
   test("shows '无数据' when no message", () => {
-    render(<DetailPanel selection={sel} step={makeStep()} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [makeStep()] })} running={false} onClose={() => {}} />);
     const empties = screen.getAllByText("无数据");
     expect(empties.length).toBeGreaterThanOrEqual(2);
   });
 
   test("shows loading message when step is undefined (sparse hole)", () => {
-    render(<DetailPanel selection={sel} step={undefined} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell()} running={false} onClose={() => {}} />);
     expect(screen.getByText("步骤数据加载中…")).toBeVisible();
   });
 
   test("shows connection failure for stepIndex -1", () => {
     const conn = makeConn({ Connected: false, Status: "error", Error: "TLS timeout" });
-    render(<DetailPanel selection={connSel} step={undefined} conn={conn} onClose={() => {}} />);
+    render(<DetailPanel selection={connSel} cell={makeCell({ conn })} running={false} onClose={() => {}} />);
     expect(screen.getByText("连接失败")).toBeVisible();
     expect(screen.getByText("TLS timeout")).toBeVisible();
   });
 
-  test("shows connection failure without conn data", () => {
-    render(<DetailPanel selection={connSel} step={undefined} conn={undefined} onClose={() => {}} />);
+  // ledger #26：连接失败的视图不能只有一个标题。这是每一次连接失败用户都会
+  // 落到的地方，一片空白等于「我们知道它红了，但不告诉你为什么」。
+  test("连接层没有任何数据时仍然给出一句能据以行动的话", () => {
+    render(
+      <DetailPanel
+        selection={connSel}
+        cell={{ caseID: "case-1", steps: [] }}
+        running={false}
+        onClose={() => {}}
+      />,
+    );
     expect(screen.getByText("连接失败")).toBeVisible();
-    expect(screen.getByText("连接未建立")).toBeVisible();
+    expect(screen.getByText(/没有拿到失败原因/)).toBeVisible();
+  });
+
+  // 拨号之前就失败的路径和被阻塞的目标没有 Connected 事件，结论只在
+  // CaseRun.Connection / CaseRun.Note 里。面板必须去那里取，否则用户点开
+  // 的是一片空白。
+  test("没有 Connected 事件时从最终结果里取连接层结论", () => {
+    const cell: CaseLane = {
+      caseID: "case-1",
+      steps: [],
+      run: {
+        TargetID: "tgt-a",
+        TargetLabels: {},
+        CaseID: "case-1",
+        Connection: makeConn({
+          Connected: false,
+          Status: "error",
+          Error: "目标 tgt-a 的凭证 \"ops\" 读取失败",
+          Detail: "keychain: item not found",
+        }),
+        Steps: [],
+        Status: "error",
+        Elapsed: 0,
+        Note: "",
+      },
+    };
+
+    render(<DetailPanel selection={connSel} cell={cell} running={false} onClose={() => {}} />);
+    expect(screen.getByText(/凭证/)).toBeVisible();
+    // 技术细节只在「详细信息」折叠里。
+    expect(screen.getByText("详细信息")).toBeVisible();
+  });
+
+  test("被保护未解锁的目标说「未执行」，并显示 Note", () => {
+    const cell: CaseLane = {
+      caseID: "case-1",
+      steps: [],
+      run: {
+        TargetID: "tgt-a",
+        TargetLabels: {},
+        CaseID: "case-1",
+        Connection: makeConn({ Connected: false, Status: "blocked", Error: "" }),
+        Steps: [],
+        Status: "blocked",
+        Elapsed: 0,
+        Note: "目标 tgt-a 受保护，用例 case-1 未执行（需先解锁该目标）",
+      },
+    };
+
+    render(<DetailPanel selection={connSel} cell={cell} running={false} onClose={() => {}} />);
+    expect(screen.getByText("未执行")).toBeVisible();
+    expect(screen.getByText(/受保护/)).toBeVisible();
+  });
+
+  // C2：运行途中的「复制报告」会悄悄交出上一次运行的报告。
+  test("运行途中禁用复制报告", () => {
+    render(
+      <DetailPanel
+        selection={sel}
+        cell={makeCell({ steps: [makeStep()] })}
+        running={true}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("copy-report")).toBeDisabled();
   });
 
   test("falls back to raw view when Body is null but Raw exists", () => {
@@ -116,7 +197,7 @@ describe("DetailPanel", () => {
       Received: makeMessage({ Body: null, Raw: btoa("\x00\xff\xfe") }),
     });
 
-    render(<DetailPanel selection={sel} step={step} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [step] })} running={false} onClose={() => {}} />);
     expect(screen.getByText("无法解码为结构化数据，已切换为原始字节视图")).toBeVisible();
   });
 
@@ -125,7 +206,7 @@ describe("DetailPanel", () => {
       Received: makeMessage({ Body: null, Raw: btoa("binary") }),
     });
 
-    render(<DetailPanel selection={sel} step={step} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [step] })} running={false} onClose={() => {}} />);
 
     // Find all JSON buttons — the one in the received column should be disabled
     const jsonBtns = screen.getAllByRole("button", { name: "JSON" });
@@ -147,7 +228,7 @@ describe("DetailPanel", () => {
       ],
     });
 
-    render(<DetailPanel selection={sel} step={step} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [step] })} running={false} onClose={() => {}} />);
     const highlights = document.querySelectorAll(".detail-highlight");
     expect(highlights.length).toBeGreaterThan(0);
     // The highlighted span should contain "ttl"
@@ -165,7 +246,7 @@ describe("DetailPanel", () => {
       ],
     });
 
-    render(<DetailPanel selection={sel} step={step} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [step] })} running={false} onClose={() => {}} />);
     expect(screen.getByText("ttl wrong")).toBeVisible();
     expect(screen.getByText("name ok")).toBeVisible();
     expect(screen.getByText("失败")).toBeVisible();
@@ -174,7 +255,7 @@ describe("DetailPanel", () => {
 
   test("close button fires onClose", () => {
     const onClose = vi.fn();
-    render(<DetailPanel selection={sel} step={makeStep()} conn={makeConn()} onClose={onClose} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [makeStep()] })} running={false} onClose={onClose} />);
     fireEvent.click(screen.getByLabelText("关闭"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -192,7 +273,7 @@ describe("DetailPanel", () => {
     const { API: MockAPI } = await import("../mygo");
     vi.spyOn(MockAPI, "failureReport").mockResolvedValue("# Report\nfailure details");
 
-    render(<DetailPanel selection={sel} step={makeStep()} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [makeStep()] })} running={false} onClose={() => {}} />);
     fireEvent.click(screen.getByTestId("copy-report"));
 
     // Wait for async operations
@@ -216,12 +297,15 @@ describe("DetailPanel", () => {
     const { API: MockAPI } = await import("../mygo");
     vi.spyOn(MockAPI, "failureReport").mockRejectedValue(new Error("no run"));
 
-    render(<DetailPanel selection={sel} step={makeStep()} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [makeStep()] })} running={false} onClose={() => {}} />);
     fireEvent.click(screen.getByTestId("copy-report"));
 
     await vi.waitFor(() => {
       expect(screen.getByText("复制失败")).toBeVisible();
     });
+    // 「还没有执行过运行」和「剪贴板不可用」是两件完全不同的事，
+    // 一个裸的「复制失败」把它们抹平了。
+    expect(screen.getByTestId("copy-error")).toHaveTextContent("no run");
 
     vi.restoreAllMocks();
   });
@@ -235,7 +319,7 @@ describe("DetailPanel", () => {
     });
 
     const { container } = render(
-      <DetailPanel selection={sel} step={step} conn={makeConn()} onClose={() => {}} />,
+      <DetailPanel selection={sel} cell={makeCell({ steps: [step] })} running={false} onClose={() => {}} />,
     );
 
     const text = container.textContent ?? "";
@@ -260,7 +344,7 @@ describe("DetailPanel", () => {
       Received: makeMessage({ Body: { b: 2 }, Raw: btoa('{"b":2}') }),
     });
 
-    render(<DetailPanel selection={sel} step={step} conn={makeConn()} onClose={() => {}} />);
+    render(<DetailPanel selection={sel} cell={makeCell({ steps: [step] })} running={false} onClose={() => {}} />);
 
     // Find raw buttons and click one
     const rawBtns = screen.getAllByRole("button", { name: "原始字节" });
@@ -274,14 +358,14 @@ describe("DetailPanel", () => {
 
   test("shows step name or fallback index", () => {
     render(
-      <DetailPanel selection={sel} step={makeStep({ Name: "" })} conn={makeConn()} onClose={() => {}} />,
+      <DetailPanel selection={sel} cell={makeCell({ steps: [makeStep({ Name: "" })] })} running={false} onClose={() => {}} />,
     );
     expect(screen.getByText("步骤 1")).toBeVisible();
 
     cleanup();
 
     render(
-      <DetailPanel selection={sel} step={makeStep({ Name: "my-step" })} conn={makeConn()} onClose={() => {}} />,
+      <DetailPanel selection={sel} cell={makeCell({ steps: [makeStep({ Name: "my-step" })] })} running={false} onClose={() => {}} />,
     );
     expect(screen.getByText("my-step")).toBeVisible();
   });

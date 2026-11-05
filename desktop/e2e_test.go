@@ -225,9 +225,11 @@ func TestEndToEndRunProducesReportAndEvents(t *testing.T) {
 		if !ok {
 			t.Error("Markdown returned not-found for existing case")
 		}
-		// The report must carry the label, not just the raw ID.
-		if !strings.Contains(md, "harbor") && !strings.Contains(md, "pier-1") {
-			t.Errorf("Markdown missing target identification: %s", md)
+		// 报告必须带上人读得懂的标签，而不只是裸 ID。这是唯一一个针对
+		// 「可粘贴报告的形状」的自动化检查；写成 OR 的话，即使标签渲染
+		// 退化成裸 ID 它也照样通过——而那正是 §5.7 坚持绝不能发生的事。
+		if !strings.Contains(md, "harbor") {
+			t.Errorf("Markdown missing target label: %s", md)
 		}
 	}
 }

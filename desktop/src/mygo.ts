@@ -61,7 +61,13 @@ export interface ConnResult {
   Subscribed: boolean;
   Elapsed: number;
   Status: Status;
+  /** Error 是一句面向 QA 的结论，直接上屏。 */
   Error: string;
+  /**
+   * Detail 是同一件事的技术细节（原始错误、具体地址、协议名词）。
+   * 界面只在「详细信息」折叠里展示它。
+   */
+  Detail: string;
 }
 
 /**
@@ -140,8 +146,11 @@ export interface StepRun {
   Received: Message | null;
   Assertions: Result[];
   Elapsed: number;
-  Status: Status;
+  /** 面向 QA 的结论，直接上屏 */
   Error: string;
+  /** 技术细节，仅在「详细信息」折叠里展示 */
+  Detail: string;
+  Status: Status;
   /** 等待期间跳过的无法解码的消息数量 */
   SkippedUndecodable: number;
 }
@@ -193,9 +202,19 @@ export const API = {
     return call("API.Cancel");
   },
   /**
+   * CancelCheck stops the health check in progress. Calling it when nothing is
+   * being checked is a no-op.
+   */
+  cancelCheck(): Promise<void> {
+    return call("API.CancelCheck");
+  },
+  /**
    * Check probes connectivity to the given targets (or all targets when
    * targetIDs is empty). Protected targets are included — a health check
    * connects only and never publishes, so the protection lock does not apply.
+   * 巡检必须可取消：Check 并发拨号所有目标，连到一个黑洞主机的 TCP connect 加上
+   * 慢 DNS 可以远超 connectTimeoutMs，而「是不是环境挂了」是最高频的动作。没有
+   * 取消就意味着界面进得去出不来，用户唯一的出路是杀掉应用。
    */
   check(targetIDs: string[]): Promise<ConnResult[]> {
     return call("API.Check", targetIDs);
@@ -212,9 +231,25 @@ export const API = {
   failureReport(targetID: string, caseID: string, stepIndex: number): Promise<string> {
     return call("API.FailureReport", targetID, caseID, stepIndex);
   },
-  /** Open loads a workspace directory and returns a view for the frontend. */
+  /**
+   * Open loads a workspace directory and returns a view for the frontend.
+   *
+   * A workspace that fails to load still returns a *complete* view: every slice
+   * is non-nil and the reason sits in Warnings. 这里返回 nil 切片会让前端在
+   * `for (const t of null)` 上整棵树卸载——一次坏掉的 targets.yaml 换来一个白窗口，
+   * 而这恰恰是用户最需要看见错误原因的时刻。
+   */
   open(dir: string): Promise<WorkspaceView> {
     return call("API.Open", dir);
+  },
+  /**
+   * PickWorkspace shows the native directory picker and returns the chosen
+   * directory, or "" when the user cancelled. It does not open the workspace —
+   * the frontend calls Open with the returned path, so that picking and opening
+   * stay separately testable and the recent list has a single writer.
+   */
+  pickWorkspace(): Promise<string> {
+    return call("API.PickWorkspace");
   },
   /** Recent returns the list of recently opened workspace directories. */
   recent(): Promise<string[]> {

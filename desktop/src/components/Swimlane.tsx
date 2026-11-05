@@ -26,11 +26,28 @@ const statusColor: Record<string, string> = {
   error: "var(--lane-error, #fb923c)",
   blocked: "var(--lane-blocked, #94a3b8)",
   skipped: "var(--lane-skipped, #cbd5e1)",
+  // pending 是「还不知道」：既不是引擎决定跳过，也不是通过。
+  pending: "var(--lane-pending, #d4d4d8)",
 };
+
+/** 未知状态（core 以后新加的 Status）不涂成任何已有结论的颜色。 */
+const UNKNOWN_FILL = "var(--lane-unknown, #a1a1aa)";
+
+function isKnown(status: string): boolean {
+  return Object.prototype.hasOwnProperty.call(statusColor, status);
+}
 
 function segmentFill(seg: Segment): string {
   if (seg.running) return "var(--lane-running, #60a5fa)";
-  return statusColor[seg.status] ?? "var(--lane-pass, #4ade80)";
+  // reducer 和两侧的 summarize 都刻意不猜未知状态；渲染层也不许猜，
+  // 尤其不许猜成「通过」——那是把一个没人知道结论的格子涂成绿色。
+  return isKnown(seg.status) ? statusColor[seg.status] : UNKNOWN_FILL;
+}
+
+function segmentClass(seg: Segment): string {
+  return isKnown(seg.status)
+    ? `swimlane-seg swimlane-seg-${seg.status}`
+    : "swimlane-seg swimlane-seg-unknown";
 }
 
 /** Swimlane renders one horizontal lane from pre-computed segments. No layout math here. */
@@ -78,7 +95,7 @@ export function Swimlane({
               rx={3}
               fill={segmentFill(seg)}
               opacity={seg.running ? 0.5 : 1}
-              className={`swimlane-seg swimlane-seg-${seg.status}`}
+              className={segmentClass(seg)}
               data-step-index={seg.stepIndex}
               style={{ cursor: onSegmentClick ? "pointer" : undefined }}
               onClick={onSegmentClick ? () => onSegmentClick(seg.stepIndex) : undefined}

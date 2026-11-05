@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { TargetView } from "../mygo";
 import type { TargetGroup } from "../grouping";
+import { targetDisplay } from "../labels";
 
 interface TargetPickerProps {
   groups: TargetGroup[];
@@ -77,10 +78,9 @@ function TargetCell({
   const isLocked = isProtected && !unlocked;
   const needsCred = target.credAlias !== "" && !target.credReady;
 
-  // Labels rendered as human-readable values (never the ID).
-  const labelEntries = Object.entries(target.labels).filter(
-    ([k]) => k !== "region"
-  );
+  // 目标身份只有一种写法（见 src/labels.ts）：此前这里只显示非 region 标签，
+  // 于是同一个目标在选择器、泳道和报告里是三种不同的字符串。
+  const displayName = targetDisplay(target.id, target.labels);
 
   function handleUnlock() {
     if (window.confirm("确认解锁此受保护目标？解锁后可对其运行用例。")) {
@@ -107,12 +107,7 @@ function TargetCell({
           onChange={onToggle}
         />
         <span className="target-labels">
-          {labelEntries.map(([k, v]) => (
-            <span key={k} className="target-label-value">{v}</span>
-          ))}
-          {labelEntries.length === 0 && Object.keys(target.labels).length === 0 && (
-            <span className="target-label-value">(未标注)</span>
-          )}
+          <span className="target-label-value">{displayName}</span>
         </span>
 
         {isLocked && (

@@ -14,6 +14,7 @@ function makeResult(targetID: string, status: "pass" | "error", elapsed: number)
     Elapsed: elapsed,
     Status: status,
     Error: status === "error" ? "dial failed" : "",
+    Detail: "",
   };
 }
 

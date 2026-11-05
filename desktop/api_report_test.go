@@ -142,3 +142,34 @@ func TestFailureReportUnknownSelection(t *testing.T) {
 	}
 	t.Logf("error: %v", err)
 }
+
+// C2：详情面板在运行途中就能打开，而 FailureReport 读的是 a.lastReport。
+// 新的一轮被接受的那一刻，上一轮的报告必须作废——否则「复制报告」交出的是
+// 上一次运行的时间戳、报文、断言值和归因结论，一份自信地错误的产物。
+func TestRunInvalidatesPreviousReport(t *testing.T) {
+	api := openRunnableWorkspace(t, 3000)
+	rep := fakeReport()
+	api.setLastReport(&rep)
+
+	if _, err := api.FailureReport("tgt-north", "case-ping", 0); err != nil {
+		t.Fatalf("前置条件不成立，上一轮报告应当可读: %v", err)
+	}
+
+	rec := newRecorder()
+	api.setSink(rec.sink())
+	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	t.Cleanup(func() {
+		api.Cancel()
+		api.running.Wait()
+	})
+
+	_, err := api.FailureReport("tgt-north", "case-ping", 0)
+	if err == nil {
+		t.Fatal("运行途中仍然能复制到上一轮的报告")
+	}
+	if !strings.Contains(err.Error(), msgNoRunYet()) {
+		t.Errorf("err = %v, want %q", err, msgNoRunYet())
+	}
+}

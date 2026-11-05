@@ -1,6 +1,7 @@
 import { useMemo, useRef } from "react";
 import type { RunState } from "../state";
 import { Swimlane } from "./Swimlane";
+import { targetDisplay } from "../labels";
 
 type Props = {
   run: RunState;
@@ -36,10 +37,13 @@ export function SwimlaneDeck({ run, onSegmentClick }: Props) {
     const result: { targetID: string; caseID: string; label: string }[] = [];
     for (const [targetID, target] of Object.entries(run.targets)) {
       for (const [caseID, cell] of Object.entries(target.cases)) {
-        const regionLabel = Object.values(target.labels).join(" / ") || targetID;
+        // 目标身份只有一种写法（见 src/labels.ts）。此前这里 join 的是
+        // Object.values(labels)，而 Go 按键排序序列化 map，于是渲染成
+        // 「线上 / 欧洲」——环境在区域之前，与报告和归因里的顺序相反。
+        const name = targetDisplay(targetID, target.labels);
         const label = Object.keys(target.cases).length > 1
-          ? `${regionLabel} · ${caseID}`
-          : regionLabel;
+          ? `${name} · ${caseID}`
+          : name;
         result.push({ targetID, caseID, label });
       }
     }

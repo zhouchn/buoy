@@ -3,7 +3,6 @@ package report
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/morn/buoy/core/engine"
@@ -22,6 +21,9 @@ func msgNoResponse() string  { return "未收到响应" }
 func msgAssertFail() string  { return "断言失败" }
 func msgActual() string      { return "实际" }
 func msgConnFailed() string  { return "连接失败" }
+func msgNotRun() string      { return "未执行" }
+func msgDetail() string      { return "详细信息" }
+func msgNoReason() string    { return "没有拿到失败原因" }
 func msgCrossTarget() string { return "同一时刻其他环境" }
 
 func msgStepRef(name string, index int) string {
@@ -67,7 +69,7 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 	var b strings.Builder
 
 	// Line 1: environment / target identification + timestamp.
-	envLabel := renderLabels(cr.TargetLabels, cr.TargetID)
+	envLabel := TargetDisplay(cr.TargetID, cr.TargetLabels)
 	ts := rep.StartedAt.Format("2006-01-02 15:04:05")
 	fmt.Fprintf(&b, "**%s**:%s · %s\n", msgEnv(), envLabel, ts)
 
@@ -91,7 +93,26 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 
 func renderConnFailure(b *strings.Builder, cr *engine.CaseRun) {
 	fmt.Fprintf(b, "**%s**:%s\n", msgCase(), cr.CaseID)
-	fmt.Fprintf(b, "**%s**:%s\n", msgConnFailed(), cr.Connection.Error)
+
+	// 标题跟着结论走：被保护未解锁的目标没有「连接失败」，它根本没拨号。
+	title := msgConnFailed()
+	if cr.Connection.Status == engine.Blocked {
+		title = msgNotRun()
+	}
+	// 原因可能在 Connection.Error（失败），也可能在 Note（被跳过的说明）。
+	// 两者都空时也要说一句话——一份只有标题的报告什么都没告诉接手的人。
+	reason := cr.Connection.Error
+	if reason == "" {
+		reason = cr.Note
+	}
+	if reason == "" {
+		reason = msgNoReason()
+	}
+	fmt.Fprintf(b, "**%s**:%s\n", title, reason)
+
+	if cr.Connection.Detail != "" {
+		fmt.Fprintf(b, "**%s**:%s\n", msgDetail(), cr.Connection.Detail)
+	}
 }
 
 func renderStepFailure(b *strings.Builder, cr *engine.CaseRun, idx int) {
@@ -118,31 +139,6 @@ func renderStepFailure(b *strings.Builder, cr *engine.CaseRun, idx int) {
 			fmt.Fprintf(b, "**%s**:%s\n", msgAssertFail(), a.Message)
 		}
 	}
-}
-
-func renderLabels(labels map[string]string, targetID string) string {
-	if len(labels) == 0 {
-		return targetID
-	}
-	var parts []string
-	if v, ok := labels["region"]; ok {
-		parts = append(parts, v)
-	}
-	if v, ok := labels["env"]; ok {
-		parts = append(parts, v)
-	}
-	// Include any other label values in sorted key order.
-	if len(parts) == 0 {
-		keys := make([]string, 0, len(labels))
-		for k := range labels {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			parts = append(parts, labels[k])
-		}
-	}
-	return strings.Join(parts, " · ")
 }
 
 func compactBody(m *message.Message) string {
