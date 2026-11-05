@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/morn/buoy/core/assert"
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/mqttx/testbroker"
@@ -79,8 +80,100 @@ func TestEventStreamFoldsToSameReport(t *testing.T) {
 	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
 	report := runner.Run(context.Background(), s, RunOptions{OnEvent: c.on})
 
-	fromEvents := map[[2]string]*CaseRun{}
+	assertFoldsToReport(t, report, c.snapshot())
+}
+
+// 分支的招牌保证是「实时视图与最终报告在构造上不可能不一致」。只在全通过的
+// 路径上钉住它，等于只保证「什么都没出错的时候一致」——而失败路径才是这个
+// 工具存在的理由。下面两个用例把断言失败和拨号失败也钉进同一条等价性。
+func TestEventStreamFoldsToSameReportOnStepFailure(t *testing.T) {
+	// 回声应答端把请求原样回来，而断言要求 v == 99：确定性地失败。
+	h, p := testbroker.Start(t)
+	startEchoForRun(t, h, p, "ev/req-1", "ev/res-1", "5")
+	startEchoForRun(t, h, p, "ev/req-2", "ev/res-2", "5")
+
+	c1 := twoStepCase("case-1")
+	c1.Steps[0].Assertions = []assert.Assertion{{
+		Path: "body.v", Kind: assert.Equals, Expected: "99",
+	}}
+
+	cfg := &config.Config{
+		Targets:          []config.Target{makeTarget("tgt-a", h, p, false)},
+		DefaultTimeoutMS: 3000,
+		ClientIDPrefix:   "buoy-test",
+	}
+
+	var c collector
+	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	report := runner.Run(context.Background(), &suite.Suite{Cases: []suite.Case{c1}},
+		RunOptions{OnEvent: c.on})
+
+	if report.Summary.Failed != 1 {
+		t.Fatalf("前置条件不成立，期望 1 个失败: %+v", report.Summary)
+	}
+	assertFoldsToReport(t, report, c.snapshot())
+
+	// 失败那一步的结论也必须逐字抵达界面，而不只是「这个用例红了」。
+	var failedStep *StepRun
 	for _, ev := range c.snapshot() {
+		if ev.Kind == StepFinished && ev.Step != nil && ev.Step.Status == Fail {
+			failedStep = ev.Step
+		}
+	}
+	if failedStep == nil {
+		t.Fatal("没有任何 StepFinished 事件带着失败状态")
+	}
+	if !reflect.DeepEqual(*failedStep, report.Cases[0].Steps[0]) {
+		t.Errorf("事件与报告对失败步骤的说法不同:\n event: %+v\nreport: %+v",
+			*failedStep, report.Cases[0].Steps[0])
+	}
+}
+
+func TestEventStreamFoldsToSameReportOnDialFailure(t *testing.T) {
+	// 端口 1 上没有任何东西在听：拨号确定性地失败，一个步骤都跑不了。
+	cfg := &config.Config{
+		Targets:          []config.Target{makeTarget("tgt-dead", "127.0.0.1", 1, false)},
+		DefaultTimeoutMS: 1000,
+		ConnectTimeoutMS: 500,
+		ClientIDPrefix:   "buoy-test",
+	}
+
+	var c collector
+	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	report := runner.Run(context.Background(), &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}},
+		RunOptions{OnEvent: c.on})
+
+	if report.Summary.Errored != 1 {
+		t.Fatalf("前置条件不成立，期望 1 个错误: %+v", report.Summary)
+	}
+	assertFoldsToReport(t, report, c.snapshot())
+
+	// 拨号失败也要发 Connected，而且它带的 ConnResult 就是报告里的那个值：
+	// 界面只有拿到它才画得出可点的连接段，失败原因才有地方显示。
+	var connEv *ConnResult
+	for _, ev := range c.snapshot() {
+		if ev.Kind == Connected && ev.Conn != nil {
+			connEv = ev.Conn
+		}
+	}
+	if connEv == nil {
+		t.Fatal("拨号失败没有发出 Connected 事件，界面无从知道连接层的结论")
+	}
+	if connEv.Error == "" {
+		t.Error("连接失败的 Error 为空，界面上那一段将没有任何可说的话")
+	}
+	if !reflect.DeepEqual(*connEv, report.Cases[0].Connection) {
+		t.Errorf("事件与报告对连接层的说法不同:\n event: %+v\nreport: %+v",
+			*connEv, report.Cases[0].Connection)
+	}
+}
+
+// assertFoldsToReport 检查事件流折叠出来的结论与最终报告逐字相同。
+func assertFoldsToReport(t *testing.T, report RunReport, events []Event) {
+	t.Helper()
+
+	fromEvents := map[[2]string]*CaseRun{}
+	for _, ev := range events {
 		if ev.Kind != CaseFinished {
 			continue
 		}
@@ -321,10 +414,33 @@ func TestPanicKeepsAlreadyFinishedCasesInReport(t *testing.T) {
 	for i := range report.Cases {
 		if strings.HasPrefix(report.Cases[i].Connection.Error, panicPrefix) {
 			panicSeen = true
+			// 合成的记录必须认领它正在跑的那个用例：消费方按
+			// (TargetID, CaseID) 定位格子，空 CaseID 会长出一条用例 id 为空的
+			// 泳道，而 FailureReport(t, "", n) 永远解析不到它。
+			if report.Cases[i].CaseID != "case-panic" {
+				t.Errorf("panic 记录的 CaseID = %q, want %q",
+					report.Cases[i].CaseID, "case-panic")
+			}
 		}
 	}
 	if !panicSeen {
 		t.Fatalf("expected a panic entry in the report, got %+v", report.Cases)
+	}
+
+	// 同一条结论也必须经由事件流抵达界面，带着同一个 CaseID。
+	panicEventSeen := false
+	for _, ev := range c.snapshot() {
+		if ev.Kind == CaseFinished && ev.Case != nil &&
+			strings.HasPrefix(ev.Case.Connection.Error, panicPrefix) {
+			panicEventSeen = true
+			if ev.CaseID != "case-panic" || ev.Case.CaseID != "case-panic" {
+				t.Errorf("panic 事件的 CaseID = %q / %q, want %q",
+					ev.CaseID, ev.Case.CaseID, "case-panic")
+			}
+		}
+	}
+	if !panicEventSeen {
+		t.Error("panic 没有经由 CaseFinished 事件抵达界面")
 	}
 
 	// ...and so must the case that had already finished before the panic.

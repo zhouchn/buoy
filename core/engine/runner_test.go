@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -634,11 +635,20 @@ func TestProtocolPrecheckCorrelationOn311(t *testing.T) {
 	if len(result.Steps) != 0 {
 		t.Errorf("expected 0 steps (pre-check failure), got %d", len(result.Steps))
 	}
-	if !strings.Contains(result.Connection.Error, "correlation") {
-		t.Errorf("error should mention correlation, got: %s", result.Connection.Error)
+	// Error 直接上屏，受众是 QA：协议名词只允许出现在 Detail 的「详细信息」里。
+	if strings.Contains(result.Connection.Error, "correlation") {
+		t.Errorf("面向界面的结论里出现了协议名词: %s", result.Connection.Error)
 	}
-	if !strings.Contains(result.Connection.Error, "3.1.1") {
-		t.Errorf("error should mention 3.1.1, got: %s", result.Connection.Error)
+	if !strings.Contains(result.Connection.Detail, "correlation-data") {
+		t.Errorf("Detail should mention correlation-data, got: %s", result.Connection.Detail)
+	}
+	if !strings.Contains(result.Connection.Detail, "3.1.1") {
+		t.Errorf("Detail should mention 3.1.1, got: %s", result.Connection.Detail)
+	}
+	// CLI 的受众是开发者，err.Error() 必须仍然带上细节。
+	if err := ProtocolPrecheck(tc, target); err == nil ||
+		!strings.Contains(err.Error(), "correlation-data") {
+		t.Errorf("ProtocolPrecheck 的 error 文本丢了细节: %v", err)
 	}
 	// Must complete near-instantly — no dial attempt.
 	if elapsed > 500*time.Millisecond {
@@ -1137,5 +1147,73 @@ func TestTargetLabelsReachCaseRun(t *testing.T) {
 	}
 	if result.TargetID != "tgt-b" {
 		t.Errorf("TargetID = %q，ID 仍应作为稳定的机器键保留", result.TargetID)
+	}
+}
+
+// C3：core 的错误字符串会被桌面端原样渲染进详情面板和泳道。受众从开发者
+// 变成了 QA，字符串就必须跟着变——协议名词和 CLI 参数只允许留在 Detail 里。
+func TestUserFacingMessagesCarryNoProtocolJargon(t *testing.T) {
+	banned := []string{
+		"topic", "payload", "qos", "retain", "correlation",
+		"clean session", "订阅", "--unlock", "subscribe",
+	}
+
+	msgs := map[string]string{
+		"msgProtocolPrecheck": msgProtocolPrecheck("c1", "s1", "t1"),
+		"msgCredResolve":      msgCredResolve("t1", "alias"),
+		"msgDial":             msgDial("t1"),
+		"msgSubscribe":        msgSubscribe("t1"),
+		"msgRenderTopic":      msgRenderTopic("c1", "s1"),
+		"msgRenderPayload":    msgRenderPayload("c1", "s1"),
+		"msgEncode":           msgEncode("c1", "s1"),
+		"msgPublish":          msgPublish("c1", "s1"),
+		"msgVerify":           msgVerify("c1", "s1"),
+		"msgGetVerifier":      msgGetVerifier("c1", "s1"),
+		"msgGetCodec":         msgGetCodec("c1", "s1"),
+		"msgRenderWaitTopic":  msgRenderWaitTopic("c1", "s1"),
+		"msgAssert":           msgAssert("c1", "s1", "t1"),
+		"msgTimeout":          msgTimeout("c1", "s1", "t1", 10*time.Second),
+		"msgTargetBlocked":    msgTargetBlocked("t1", "c1"),
+		"msgTargetNotFound":   msgTargetNotFound("t1"),
+		"msgCancelled":        msgCancelled("c1", "s1"),
+		"msgCheckDial":        msgCheckDial("t1", errors.New("boom")),
+	}
+
+	for name, m := range msgs {
+		low := strings.ToLower(m)
+		for _, b := range banned {
+			if strings.Contains(low, b) {
+				t.Errorf("%s 把 %q 带上了屏幕: %s", name, b, m)
+			}
+		}
+	}
+}
+
+// 失败结论与技术细节必须分开：超时是这个工具最常见的失败路径，它的结论
+// 直接渲染进详情面板，而具体等的是哪个地址只属于「详细信息」。
+func TestTimeoutSplitsConclusionFromDetail(t *testing.T) {
+	host, port := testbroker.Start(t)
+	cfg := &config.Config{
+		Targets:          []config.Target{makeTarget("t1", host, port, false)},
+		DefaultTimeoutMS: 150,
+		ClientIDPrefix:   "buoy-test",
+	}
+	tc := makeCase("quiet-case", "jargon/req", "jargon/res", `{"v":1}`, nil)
+
+	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	result := runner.RunCase(context.Background(), cfg.Targets[0], tc, nil)
+
+	if len(result.Steps) != 1 {
+		t.Fatalf("step count = %d, want 1", len(result.Steps))
+	}
+	step := result.Steps[0]
+	if step.Status != Timeout {
+		t.Fatalf("status = %s, want timeout", step.Status)
+	}
+	if strings.Contains(step.Error, "jargon/res") {
+		t.Errorf("等待地址出现在了上屏的结论里: %s", step.Error)
+	}
+	if !strings.Contains(step.Detail, "jargon/res") {
+		t.Errorf("Detail 里没有等待地址，细节无处可查: %s", step.Detail)
 	}
 }

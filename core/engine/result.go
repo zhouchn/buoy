@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"errors"
 	"time"
 
 	"github.com/morn/buoy/core/assert"
@@ -21,6 +22,33 @@ const (
 	Skipped Status = "skipped"
 )
 
+// DetailedError 是「一句结论 + 它的技术细节」。
+//
+// 同一个失败有两个受众：桌面端的 QA 只该看到结论，CLI 的开发者要看到全部。
+// 把两者并在一个字符串里，就只能二选一——这正是 topic、payload、
+// correlation-data 和 --unlock 出现在界面上的原因。
+type DetailedError struct {
+	Msg    string
+	Detail string
+}
+
+func (e *DetailedError) Error() string {
+	if e.Detail == "" {
+		return e.Msg
+	}
+	return e.Msg + ": " + e.Detail
+}
+
+// splitDetail 取出 err 的结论与细节。不是 *DetailedError 的错误整条当作结论，
+// 这样调用方不必分两条路径写。
+func splitDetail(err error) (msg, detail string) {
+	var de *DetailedError
+	if errors.As(err, &de) {
+		return de.Msg, de.Detail
+	}
+	return err.Error(), ""
+}
+
 // ConnResult captures the connection-layer outcome: can we reach the broker,
 // complete TLS/auth, and subscribe to the required topics?
 type ConnResult struct {
@@ -29,7 +57,11 @@ type ConnResult struct {
 	Subscribed bool
 	Elapsed    time.Duration
 	Status     Status
-	Error      string
+	// Error 是一句面向 QA 的结论，直接上屏。
+	Error string
+	// Detail 是同一件事的技术细节（原始错误、具体地址、协议名词）。
+	// 界面只在「详细信息」折叠里展示它。
+	Detail string
 }
 
 // StepRun captures one publish-wait-assert cycle in the business layer.
@@ -39,8 +71,9 @@ type StepRun struct {
 	Received           *message.Message
 	Assertions         []assert.Result
 	Elapsed            time.Duration
+	Error              string // 面向 QA 的结论，直接上屏
+	Detail             string // 技术细节，仅在「详细信息」折叠里展示
 	Status             Status
-	Error              string
 	SkippedUndecodable int // 等待期间跳过的无法解码的消息数量
 }
 

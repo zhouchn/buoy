@@ -23,68 +23,88 @@ import (
 
 // ---------------------------------------------------------------------------
 // User-facing message templates (centralized for future i18n)
+//
+// 这些字符串会原样出现在桌面端的详情面板和泳道上，受众是 QA，不是开发者。
+// 因此它们分两层：msgXxx 给的是一句读得懂的结论，detailXxx 给的是技术细节，
+// 后者只出现在界面的「详细信息」折叠里（以及面向开发者的 CLI 输出）。
+//
+// 协议名词（地址模板、payload、订阅、correlation-data）和 CLI 参数只允许出现在
+// detailXxx 里，绝不进入 Error。msgCancelled 就是按这个标准写的。
 // ---------------------------------------------------------------------------
 
 func msgProtocolPrecheck(caseID, stepName, targetID string) string {
 	return fmt.Sprintf(
-		"用例 %s 步骤 %q 使用 correlation 模式，但目标 %s 的协议为 3.1.1，不支持 correlation-data",
+		"用例 %s 步骤 %q 需要的应答方式，目标 %s 不支持",
 		caseID, stepName, targetID,
 	)
 }
 
-func msgCredResolve(targetID, alias string, err error) string {
-	return fmt.Sprintf("目标 %s 解析凭证 %q 失败: %v", targetID, alias, err)
+func detailProtocolPrecheck(protocol string) string {
+	return fmt.Sprintf("目标协议为 %s，该协议没有 correlation-data", protocol)
 }
 
-func msgDial(targetID string, err error) string {
-	return fmt.Sprintf("目标 %s 连接失败: %v", targetID, err)
+func msgCredResolve(targetID, alias string) string {
+	return fmt.Sprintf("目标 %s 的凭证 %q 读取失败", targetID, alias)
 }
 
-func msgSubscribe(targetID, topic string, err error) string {
-	return fmt.Sprintf("目标 %s 订阅 %s 失败: %v", targetID, topic, err)
+func msgDial(targetID string) string {
+	return fmt.Sprintf("目标 %s 连接失败", targetID)
 }
 
-func msgRenderTopic(caseID, stepName string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 渲染 topic 失败: %v", caseID, stepName, err)
+func msgSubscribe(targetID string) string {
+	return fmt.Sprintf("目标 %s 已连接，但无法开始接收回应", targetID)
 }
 
-func msgRenderPayload(caseID, stepName string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 渲染 payload 失败: %v", caseID, stepName, err)
+func detailSubscribe(topic string) string {
+	return fmt.Sprintf("订阅 %s 失败", topic)
 }
 
-func msgEncode(caseID, stepName string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 编码 payload 失败: %v", caseID, stepName, err)
+func msgRenderTopic(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 的发送地址填写有误", caseID, stepName)
 }
 
-func msgPublish(caseID, stepName string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 发布消息失败: %v", caseID, stepName, err)
+func msgRenderPayload(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 的发送内容填写有误", caseID, stepName)
 }
 
-func msgVerify(caseID, stepName string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 验证失败: %v", caseID, stepName, err)
+func msgEncode(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 的发送内容无法编码", caseID, stepName)
 }
 
-func msgGetVerifier(caseID, stepName string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 获取验证器失败: %v", caseID, stepName, err)
+func msgPublish(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 发送失败", caseID, stepName)
 }
 
-func msgGetCodec(caseID, stepName string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 获取编解码器失败: %v", caseID, stepName, err)
+func msgVerify(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 等待回应时出错", caseID, stepName)
 }
 
-func msgRenderWaitTopic(caseID, stepName string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 渲染 wait.topic 失败: %v", caseID, stepName, err)
+func msgGetVerifier(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 的等待方式不可用", caseID, stepName)
 }
 
-func msgAssert(caseID, stepName, targetID string, err error) string {
-	return fmt.Sprintf("用例 %s 步骤 %q 在目标 %s 上断言求值失败: %v", caseID, stepName, targetID, err)
+func msgGetCodec(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 的编码方式不可用", caseID, stepName)
 }
 
-func msgTimeout(caseID, stepName, targetID, topic string, timeout time.Duration) string {
+func msgRenderWaitTopic(caseID, stepName string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 的接收地址填写有误", caseID, stepName)
+}
+
+func msgAssert(caseID, stepName, targetID string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q 在目标 %s 上断言求值失败", caseID, stepName, targetID)
+}
+
+func msgTimeout(caseID, stepName, targetID string, timeout time.Duration) string {
 	return fmt.Sprintf(
-		"用例 %s 步骤 %q 在目标 %s 上等待 %s 的响应超时（%v）",
-		caseID, stepName, targetID, topic, timeout,
+		"用例 %s 步骤 %q 在目标 %s 上等待回应超时（%v 内没有收到响应）",
+		caseID, stepName, targetID, timeout,
 	)
+}
+
+// detailWaitAddress 是超时那条结论的技术细节：具体在等哪个地址。
+func detailWaitAddress(topic string) string {
+	return fmt.Sprintf("等待地址：%s", topic)
 }
 
 func msgInputResolve(caseID string, err error) string {
@@ -96,7 +116,7 @@ func msgTargetNotFound(id string) string {
 }
 
 func msgTargetBlocked(targetID, caseID string) string {
-	return fmt.Sprintf("目标 %s 受保护，用例 %s 被跳过（如需执行请使用 --unlock）", targetID, caseID)
+	return fmt.Sprintf("目标 %s 受保护，用例 %s 未执行（需先解锁该目标）", targetID, caseID)
 }
 
 func msgCheckDial(targetID string, err error) string {
@@ -145,7 +165,9 @@ func targetEnv(t config.Target) map[string]string {
 }
 
 // connError builds a CaseRun with a connection-layer error and empty Steps.
-func connError(t config.Target, caseID string, start time.Time, errMsg string) CaseRun {
+// errMsg is the conclusion the user reads; detail is the technical text that
+// only the "详细信息" fold (and the CLI) shows.
+func connError(t config.Target, caseID string, start time.Time, errMsg, detail string) CaseRun {
 	targetID := t.ID
 	return CaseRun{
 		TargetID:     targetID,
@@ -156,6 +178,7 @@ func connError(t config.Target, caseID string, start time.Time, errMsg string) C
 			Status:   Error,
 			Elapsed:  time.Since(start),
 			Error:    errMsg,
+			Detail:   detail,
 		},
 		Status:  Error,
 		Elapsed: time.Since(start),
@@ -176,13 +199,14 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 
 	// --- Protocol pre-check (cheapest, earliest fail) ---
 	if err := ProtocolPrecheck(c, t); err != nil {
-		return connError(t, c.ID, start, err.Error())
+		msg, detail := splitDetail(err)
+		return connError(t, c.ID, start, msg, detail)
 	}
 
 	// --- Resolve inputs (pre-dial check: fail fast with user-facing message) ---
 	resolvedInputs, err := c.ResolveInputs(inputs)
 	if err != nil {
-		return connError(t, c.ID, start, msgInputResolve(c.ID, err))
+		return connError(t, c.ID, start, msgInputResolve(c.ID, err), "")
 	}
 
 	// --- Build scope (needed before pre-subscribe for wait topic rendering) ---
@@ -196,7 +220,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 	if t.Broker.CredentialRef != "" {
 		cred, err := r.Creds.Resolve(t.Broker.CredentialRef)
 		if err != nil {
-			return connError(t, c.ID, start, msgCredResolve(t.ID, t.Broker.CredentialRef, err))
+			return connError(t, c.ID, start, msgCredResolve(t.ID, t.Broker.CredentialRef), err.Error())
 		}
 		username = cred.Username
 		password = cred.Password
@@ -205,7 +229,8 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 	// --- Render and collect all wait topics that need pre-subscription ---
 	subTopics, err := renderSubscribeTopics(c, scope)
 	if err != nil {
-		return connError(t, c.ID, start, err.Error())
+		msg, detail := splitDetail(err)
+		return connError(t, c.ID, start, msg, detail)
 	}
 
 	// --- Dial ---
@@ -221,7 +246,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 		ConnectTimeout: r.Cfg.ConnectTimeout(),
 	})
 	if err != nil {
-		cr := connError(t, c.ID, start, msgDial(t.ID, err))
+		cr := connError(t, c.ID, start, msgDial(t.ID), err.Error())
 		cr.Connection.Elapsed = time.Since(connStart)
 		em.emit(Event{Kind: Connected, TargetID: t.ID, CaseID: c.ID, Conn: &cr.Connection})
 		return cr
@@ -239,7 +264,8 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, inp
 			conn.Subscribed = false
 			conn.Status = Error
 			conn.Elapsed = time.Since(connStart)
-			conn.Error = msgSubscribe(t.ID, topic, err)
+			conn.Error = msgSubscribe(t.ID)
+			conn.Detail = fmt.Sprintf("%s: %v", detailSubscribe(topic), err)
 			cr := CaseRun{
 				TargetID:     t.ID,
 				TargetLabels: t.Labels,
@@ -305,7 +331,10 @@ func ProtocolPrecheck(c suite.Case, t config.Target) error {
 	}
 	for _, step := range c.Steps {
 		if step.Wait.Mode == "correlation" {
-			return errors.New(msgProtocolPrecheck(c.ID, step.Name, t.ID))
+			return &DetailedError{
+				Msg:    msgProtocolPrecheck(c.ID, step.Name, t.ID),
+				Detail: detailProtocolPrecheck(t.Broker.Protocol),
+			}
 		}
 	}
 	return nil
@@ -323,7 +352,10 @@ func renderSubscribeTopics(c suite.Case, scope vars.Scope) ([]string, error) {
 		}
 		rendered, err := vars.Render(step.Wait.Topic, scope)
 		if err != nil {
-			return nil, errors.New(msgRenderWaitTopic(c.ID, step.Name, err))
+			return nil, &DetailedError{
+				Msg:    msgRenderWaitTopic(c.ID, step.Name),
+				Detail: err.Error(),
+			}
 		}
 		if !seen[rendered] {
 			seen[rendered] = true
@@ -359,7 +391,8 @@ func (r *Runner) executeStep(
 	topic, err := vars.Render(step.Publish.Topic, *scope)
 	if err != nil {
 		sr.Status = Error
-		sr.Error = msgRenderTopic(c.ID, step.Name, err)
+		sr.Error = msgRenderTopic(c.ID, step.Name)
+		sr.Detail = err.Error()
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
@@ -371,7 +404,8 @@ func (r *Runner) executeStep(
 	waitTopic, err := vars.Render(step.Wait.Topic, *scope)
 	if err != nil {
 		sr.Status = Error
-		sr.Error = msgRenderWaitTopic(c.ID, step.Name, err)
+		sr.Error = msgRenderWaitTopic(c.ID, step.Name)
+		sr.Detail = err.Error()
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
@@ -382,7 +416,8 @@ func (r *Runner) executeStep(
 	payloadStr, err := vars.Render(step.Publish.Payload, *scope)
 	if err != nil {
 		sr.Status = Error
-		sr.Error = msgRenderPayload(c.ID, step.Name, err)
+		sr.Error = msgRenderPayload(c.ID, step.Name)
+		sr.Detail = err.Error()
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
@@ -390,7 +425,8 @@ func (r *Runner) executeStep(
 	enc, err := codec.Get(step.Publish.Codec)
 	if err != nil {
 		sr.Status = Error
-		sr.Error = msgGetCodec(c.ID, step.Name, err)
+		sr.Error = msgGetCodec(c.ID, step.Name)
+		sr.Detail = err.Error()
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
@@ -408,7 +444,8 @@ func (r *Runner) executeStep(
 	payloadBytes, err := enc.Encode(structured)
 	if err != nil {
 		sr.Status = Error
-		sr.Error = msgEncode(c.ID, step.Name, err)
+		sr.Error = msgEncode(c.ID, step.Name)
+		sr.Detail = err.Error()
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
@@ -448,7 +485,8 @@ func (r *Runner) executeStep(
 	// --- Publish ---
 	if err := client.Publish(ctx, pubMsg); err != nil {
 		sr.Status = Error
-		sr.Error = msgPublish(c.ID, step.Name, err)
+		sr.Error = msgPublish(c.ID, step.Name)
+		sr.Detail = err.Error()
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
@@ -457,7 +495,8 @@ func (r *Runner) executeStep(
 	v, err := verify.Get(wait.Verifier)
 	if err != nil {
 		sr.Status = Error
-		sr.Error = msgGetVerifier(c.ID, step.Name, err)
+		sr.Error = msgGetVerifier(c.ID, step.Name)
+		sr.Detail = err.Error()
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
@@ -472,7 +511,8 @@ func (r *Runner) executeStep(
 	})
 	if err != nil {
 		sr.Status = Error
-		sr.Error = msgVerify(c.ID, step.Name, err)
+		sr.Error = msgVerify(c.ID, step.Name)
+		sr.Detail = err.Error()
 		sr.Elapsed = time.Since(stepStart)
 		return sr
 	}
@@ -495,7 +535,8 @@ func (r *Runner) executeStep(
 		res, aErr := assert.Evaluate(noMsgAssertion, outcome.Message, *scope)
 		if aErr != nil {
 			sr.Status = Error
-			sr.Error = msgAssert(c.ID, step.Name, t.ID, aErr)
+			sr.Error = msgAssert(c.ID, step.Name, t.ID)
+			sr.Detail = aErr.Error()
 		} else {
 			sr.Assertions = []assert.Result{res}
 			if res.Passed {
@@ -519,7 +560,8 @@ func (r *Runner) executeStep(
 			sr.Error = msgCancelled(c.ID, step.Name)
 		} else {
 			sr.Status = Timeout
-			sr.Error = msgTimeout(c.ID, step.Name, t.ID, waitTopic, timeout)
+			sr.Error = msgTimeout(c.ID, step.Name, t.ID, timeout)
+			sr.Detail = detailWaitAddress(waitTopic)
 		}
 		scope.Steps = append(scope.Steps, vars.StepData{Request: sentMsg})
 		sr.Elapsed = time.Since(stepStart)
@@ -532,7 +574,8 @@ func (r *Runner) executeStep(
 		res, aErr := assert.Evaluate(a, outcome.Message, *scope)
 		if aErr != nil {
 			sr.Status = Error
-			sr.Error = msgAssert(c.ID, step.Name, t.ID, aErr)
+			sr.Error = msgAssert(c.ID, step.Name, t.ID)
+			sr.Detail = aErr.Error()
 			scope.Steps = append(scope.Steps, vars.StepData{
 				Request:  sentMsg,
 				Response: outcome.Message,
