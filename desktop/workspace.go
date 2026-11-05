@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 )
 
@@ -27,11 +28,13 @@ func msgSuitesDirReadFailed() string {
 	return "读取 suites 目录失败"
 }
 
-// Workspace is a directory containing targets.yaml and suites/*.yaml.
+// Workspace is a directory containing targets.yaml, suites/*.yaml and
+// optionally paramsets.yaml.
 type Workspace struct {
-	Dir    string
-	Cfg    *config.Config
-	Suites []*suite.Suite
+	Dir       string
+	Cfg       *config.Config
+	Suites    []*suite.Suite
+	ParamSets []paramset.Set
 }
 
 // HasCase returns true if any loaded suite contains a case with the given ID.
@@ -62,7 +65,10 @@ func OpenWorkspace(dir string) (*Workspace, []string, error) {
 
 	suites, warnings := loadSuites(dir)
 
-	return &Workspace{Dir: dir, Cfg: cfg, Suites: suites}, warnings, nil
+	paramSets, psWarnings, _ := paramset.Load(dir)
+	warnings = append(warnings, psWarnings...)
+
+	return &Workspace{Dir: dir, Cfg: cfg, Suites: suites, ParamSets: paramSets}, warnings, nil
 }
 
 // loadTargets loads targets.yaml from dir. If the file does not exist, an

@@ -15,7 +15,7 @@ func main() {
 		credWriter: ks.(creds.Writer),
 	}
 
-	a := &app{section: "results"}
+	a := &app{section: "results", api: api}
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
