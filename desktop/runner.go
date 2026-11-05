@@ -100,15 +100,20 @@ func (a *app) startRun() {
 		return
 	}
 
+	opts := engine.RunOptions{
+		// 空 TargetIDs = 全部目标。目标多选是 Task 11 的界面。
+		ParamSets: sets,
+		Unlock:    a.unlockAll(),
+	}
+	if a.testLaunchHook != nil {
+		a.testLaunchHook(opts)
+	}
+
 	inbox := a.beginRun()
 	// services is copied out now: the sink closure runs on the engine's
 	// goroutines, where reading a.services would race with the next frame.
 	svc := a.services
-	err := a.api.launch(&suite.Suite{Cases: cases}, engine.RunOptions{
-		// 空 TargetIDs = 全部目标。目标多选是 Task 11 的界面。
-		ParamSets: sets,
-		Unlock:    a.unlockAll(),
-	}, runSink{
+	err := a.api.launch(&suite.Suite{Cases: cases}, opts, runSink{
 		event: func(ev engine.Event) error {
 			// inbox，不是 a.inbox：这个闭包跑在引擎的 goroutine 上，而 UI
 			// 线程会在取消和下一轮开始时改写 a.inbox。读它就是一个数据竞争，

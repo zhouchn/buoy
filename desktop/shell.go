@@ -12,10 +12,11 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgOpenWorkspace() string { return "打开工作区…" }
-func msgRecentLabel() string   { return "最近打开" }
-func msgWarningLabel() string  { return "警告" }
-func msgMenuFile() string      { return "文件" }
+func msgOpenWorkspace() string   { return "打开工作区…" }
+func msgRecentLabel() string     { return "最近打开" }
+func msgWarningLabel() string    { return "警告" }
+func msgMenuFile() string        { return "文件" }
+func msgParamSetsButton() string { return "参数集 ▾" }
 
 // sidebarItem is one row of the sidebar: the section ID it chooses and the
 // label the user reads.
@@ -61,6 +62,7 @@ func (a *app) view(c *ui.Context) {
 			}
 		}).Width(200)
 		ui.Column(c).Grow(1).Fill().Children(func() {
+			a.toolbar(c)
 			a.main(c)
 		})
 	})
@@ -138,6 +140,64 @@ func (a *app) openWorkspace(dir string) {
 	}
 }
 
+// toolbar renders the persistent toolbar at the top of the main area. It is
+// visible in every sidebar section: testers pick a param set and hit 跑一轮
+// without navigating away from whatever section they are looking at.
+func (a *app) toolbar(c *ui.Context) {
+	ui.Row(c).Gap(8).Children(func() {
+		a.paramSetPicker(c)
+		a.runBar(c)
+	})
+}
+
+// paramSetPicker renders the parameter-set multi-select dropdown. When no
+// param sets are defined (the common case for workspaces that haven't
+// adopted parameterization), nothing renders — the button would open an
+// empty menu.
+//
+// Implementation choice: PopoverMenuButton with Checked items. The
+// alternatives were CheckboxGroup (takes too much vertical space for a
+// toolbar) and a custom multi-select combo (more code for no extra value).
+// PopoverMenuButton gives a compact dropdown whose items show check marks
+// for the selected sets, matching the "多选 + 默认全选" requirement with
+// the least code.
+func (a *app) paramSetPicker(c *ui.Context) {
+	if a.ws == nil || len(a.ws.ParamSets) == 0 {
+		return
+	}
+	ui.PopoverMenuButton(c.Key("paramset-picker"), msgParamSetsButton(), func(m *ui.Menu) {
+		for _, ps := range a.ws.ParamSets {
+			selected := a.isParamSetSelected(ps.ID)
+			if m.Item(ps.Name).Checked(selected).Chosen() {
+				a.toggleParamSet(ps.ID)
+			}
+		}
+	})
+}
+
+// isParamSetSelected reports whether the given param set is selected for the
+// next run. The zero-value selectedSets (nil) means all are selected.
+func (a *app) isParamSetSelected(id string) bool {
+	if len(a.selectedSets) == 0 {
+		return true // 零值 = 全选
+	}
+	return a.selectedSets[id]
+}
+
+// toggleParamSet flips the selection state of one parameter set. On the
+// first toggle, the map is initialized from "all selected" so that
+// deselecting one set selects the rest explicitly.
+func (a *app) toggleParamSet(id string) {
+	if a.selectedSets == nil {
+		// 从全选状态初始化：把每个参数集标记为已选，然后翻转目标。
+		a.selectedSets = make(map[string]bool, len(a.ws.ParamSets))
+		for _, ps := range a.ws.ParamSets {
+			a.selectedSets[ps.ID] = true
+		}
+	}
+	a.selectedSets[id] = !a.selectedSets[id]
+}
+
 // main builds the main area for the section chosen. Warnings from workspace
 // loading are shown at the top; sections that have not been built yet say so
 // rather than showing an empty panel.
@@ -160,7 +220,6 @@ func (a *app) main(c *ui.Context) {
 // tester has is 「哪几格挂了」.
 func (a *app) results(c *ui.Context) {
 	ui.Column(c).Fill().Gap(8).Children(func() {
-		a.runBar(c)
 		a.matrixView(c)
 	})
 }

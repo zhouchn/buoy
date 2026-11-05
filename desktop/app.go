@@ -63,4 +63,9 @@ type app struct {
 	// api is the bound API surface. The native UI calls PickWorkspace and
 	// Recent through it; nil in headless tests that do not need the dialog.
 	api *API
+
+	// testLaunchHook, when set, is called by startRun with the RunOptions it
+	// is about to pass to api.launch. Tests use it to assert on the options
+	// without needing a live broker. Nil outside tests.
+	testLaunchHook func(engine.RunOptions)
 }
