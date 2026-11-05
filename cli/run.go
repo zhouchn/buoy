@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/morn/buoy/core/config"
@@ -73,6 +74,26 @@ func msgDivergenceLine(summary string) string {
 	return "  ⚠ " + summary
 }
 
+func msgRunHeaderWithParamSets(suiteName string, targetCount, caseCount, paramSetCount int) string {
+	return fmt.Sprintf("运行: %s（%d 个目标 × %d 条用例 × %d 组参数）", suiteName, targetCount, caseCount, paramSetCount)
+}
+
+func msgCaseResultWithParamSet(targetID, caseID, paramSetID string, status engine.Status, elapsed string) string {
+	return fmt.Sprintf("  [%s] %s / %s / %s（%s）", msgStatusLabel(status), targetID, caseID, paramSetID, elapsed)
+}
+
+func msgDivergenceLineWithParamSet(paramSetID, summary string) string {
+	return fmt.Sprintf("  ⚠ [%s] %s", paramSetID, summary)
+}
+
+func msgParamSetNotFound(ids []string) string {
+	return fmt.Sprintf("参数集 %s 未在 paramsets.yaml 中找到", strings.Join(ids, "、"))
+}
+
+func msgParamSetNoFile() string {
+	return "指定了 --param-set 但未找到 paramsets.yaml 文件"
+}
+
 func msgJSONWriteError(path string, err error) string {
 	return fmt.Sprintf("写入 JSON 报告 %s 失败: %v", path, err)
 }
@@ -124,6 +145,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	var inputs inputList
 	fs.Var(&inputs, "input", "用例输入参数（key=value，可重复）")
 
+	var paramSetFilter paramSetList
+	fs.Var(&paramSetFilter, "param-set", "参数集 ID（可重复）")
+
 	if err := fs.Parse(flagArgs); err != nil {
 		return exitUsageError
 	}
@@ -147,13 +171,53 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		tags = strings.Split(*tagFlag, ",")
 	}
 
+	// ---------------------------------------------------------------
+	// Load param sets from the workspace (same directory as config).
+	// ---------------------------------------------------------------
+	workDir := filepath.Dir(*cfgPath)
+	loadedSets, psWarnings, err := paramset.Load(workDir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsageError
+	}
+	for _, w := range psWarnings {
+		fmt.Fprintln(stderr, w)
+	}
+
+	// Determine which param sets to use.
+	var finalSets []paramset.Set
+	useAnonymous := false // true → single anonymous set from --input only
+
+	if len(loadedSets) > 0 {
+		if len(paramSetFilter.ids) > 0 {
+			finalSets, err = filterParamSets(loadedSets, paramSetFilter.ids)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return exitUsageError
+			}
+		} else {
+			finalSets = loadedSets
+		}
+		// --input overlays on every param set (CI 临时改一个值).
+		finalSets = applyInputOverrides(finalSets, inputs.m)
+	} else {
+		if len(paramSetFilter.ids) > 0 {
+			fmt.Fprintln(stderr, msgParamSetNoFile())
+			return exitUsageError
+		}
+		// No param set file → anonymous set from --input (backward compat).
+		finalSets = []paramset.Set{{Values: inputs.m}}
+		useAnonymous = true
+	}
+
+	// Does the final set contain named (non-anonymous) param sets?
+	hasNamed := hasNamedParamSets(finalSets)
+
 	// Build options.
 	opts := engine.RunOptions{
 		TargetIDs: parseTargets(*targetFlag, *allFlag),
 		Tags:      tags,
-		// --input 给的那张表就是一个匿名参数集。具名参数集（--param-set）
-		// 由后续任务接上，这里只保证行为与扩维前一致。
-		ParamSets: []paramset.Set{{Values: inputs.m}},
+		ParamSets: finalSets,
 		Unlock:    *unlockFlag,
 	}
 
@@ -164,10 +228,15 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	cases := s.FilterByTags(tags)
 	targets := selectedTargets(cfg, opts.TargetIDs)
 	for _, c := range cases {
-		// 缺必填参数。
-		if _, err := c.ResolveInputs(inputs.m); err != nil {
-			fmt.Fprintln(stderr, msgMissingInput(c.ID, err))
-			return exitUsageError
+		// 缺必填参数：仅在匿名参数集（纯 --input）时预校验。
+		//
+		// 有具名参数集时，某个参数集缺一个值不该整轮拒绝启动——引擎会把
+		// 那一格标为 Blocked + Note，其余格照常跑完。
+		if useAnonymous {
+			if _, err := c.ResolveInputs(inputs.m); err != nil {
+				fmt.Fprintln(stderr, msgMissingInput(c.ID, err))
+				return exitUsageError
+			}
 		}
 		// correlation 模式配 3.1.1 目标：和缺参数一样，此刻就能知道。
 		for _, t := range targets {
@@ -190,11 +259,19 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		targetCount = len(opts.TargetIDs)
 	}
 	caseCount := len(s.FilterByTags(tags))
-	fmt.Fprintln(stdout, msgRunHeader(s.Name, targetCount, caseCount))
+	if hasNamed {
+		fmt.Fprintln(stdout, msgRunHeaderWithParamSets(s.Name, targetCount, caseCount, len(finalSets)))
+	} else {
+		fmt.Fprintln(stdout, msgRunHeader(s.Name, targetCount, caseCount))
+	}
 	fmt.Fprintln(stdout)
 
 	for _, cr := range rep.Cases {
-		fmt.Fprintln(stdout, msgCaseResult(cr.TargetID, cr.CaseID, cr.Status, cr.Elapsed.Round(1e6).String()))
+		if hasNamed {
+			fmt.Fprintln(stdout, msgCaseResultWithParamSet(cr.TargetID, cr.CaseID, cr.ParamSetID, cr.Status, cr.Elapsed.Round(1e6).String()))
+		} else {
+			fmt.Fprintln(stdout, msgCaseResult(cr.TargetID, cr.CaseID, cr.Status, cr.Elapsed.Round(1e6).String()))
+		}
 		if cr.Status != engine.Pass {
 			// Show step details for non-passing cases.
 			for _, step := range cr.Steps {
@@ -225,7 +302,11 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout)
 		fmt.Fprintln(stdout, msgDivergenceHeader())
 		for _, d := range divs {
-			fmt.Fprintln(stdout, msgDivergenceLine(d.Summary))
+			if hasNamed && d.ParamSetID != "" {
+				fmt.Fprintln(stdout, msgDivergenceLineWithParamSet(d.ParamSetID, d.Summary))
+			} else {
+				fmt.Fprintln(stdout, msgDivergenceLine(d.Summary))
+			}
 		}
 	}
 
@@ -278,4 +359,88 @@ func exitCodeFromSummary(s engine.Summary) int {
 		return exitFail
 	}
 	return exitOK
+}
+
+// ---------------------------------------------------------------------------
+// Param-set helpers
+// ---------------------------------------------------------------------------
+
+// filterParamSets returns only the sets whose IDs match the given filter list.
+// Returns an error naming any IDs not found in the loaded sets.
+func filterParamSets(loaded []paramset.Set, ids []string) ([]paramset.Set, error) {
+	byID := make(map[string]paramset.Set, len(loaded))
+	for _, s := range loaded {
+		byID[s.ID] = s
+	}
+
+	var result []paramset.Set
+	var missing []string
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue // deduplicate
+		}
+		seen[id] = true
+		if s, ok := byID[id]; ok {
+			result = append(result, s)
+		} else {
+			missing = append(missing, id)
+		}
+	}
+
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("%s", msgParamSetNotFound(missing))
+	}
+	return result, nil
+}
+
+// applyInputOverrides returns a copy of each param set with --input values
+// merged at the highest priority. This ensures --input overrides both the
+// param set's global Values and its per-case Cases entries.
+func applyInputOverrides(sets []paramset.Set, inputs map[string]string) []paramset.Set {
+	if len(inputs) == 0 {
+		return sets
+	}
+	out := make([]paramset.Set, len(sets))
+	for i, s := range sets {
+		// Values: original + inputs overlay.
+		values := make(map[string]string, len(s.Values)+len(inputs))
+		for k, v := range s.Values {
+			values[k] = v
+		}
+		for k, v := range inputs {
+			values[k] = v
+		}
+
+		// Cases: for each existing entry, overlay inputs.
+		cases := make(map[string]map[string]string, len(s.Cases))
+		for caseID, overrides := range s.Cases {
+			merged := make(map[string]string, len(overrides)+len(inputs))
+			for k, v := range overrides {
+				merged[k] = v
+			}
+			for k, v := range inputs {
+				merged[k] = v
+			}
+			cases[caseID] = merged
+		}
+
+		out[i] = paramset.Set{
+			ID:     s.ID,
+			Name:   s.Name,
+			Values: values,
+			Cases:  cases,
+		}
+	}
+	return out
+}
+
+// hasNamedParamSets returns true if any set in the slice has a non-empty ID.
+func hasNamedParamSets(sets []paramset.Set) bool {
+	for _, s := range sets {
+		if s.ID != "" {
+			return true
+		}
+	}
+	return false
 }

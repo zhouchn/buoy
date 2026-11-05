@@ -35,7 +35,8 @@ const (
 func msgUsage() string {
 	return `用法:
   buoy run <suite.yaml> [--config buoy.yaml] [--target id,id|--all] [--tag smoke]
-                        [--input k=v ...] [--unlock] [--json out.json] [--creds path]
+                        [--input k=v ...] [--param-set id ...] [--unlock]
+                        [--json out.json] [--creds path]
   buoy check [--config buoy.yaml] [--target id,id|--all] [--creds path]`
 }
 
@@ -70,6 +71,21 @@ func (il *inputList) Set(val string) error {
 		il.m = make(map[string]string)
 	}
 	il.m[k] = v
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// paramSetList implements flag.Value for repeatable --param-set flags.
+// ---------------------------------------------------------------------------
+
+type paramSetList struct {
+	ids []string
+}
+
+func (pl *paramSetList) String() string { return "" }
+
+func (pl *paramSetList) Set(val string) error {
+	pl.ids = append(pl.ids, val)
 	return nil
 }
 
