@@ -140,23 +140,11 @@ func (a *app) main(c *ui.Context) {
 	}
 }
 
-// results is the inspection-results section: the matrix of cases against
-// targets. Only the scale of the open workspace is shown so far; the matrix
-// itself is still to be built.
+// results is the inspection-results section: the matrix of 用例 × 参数集
+// against targets. It is the main screen of this tool — the first question a
+// tester has is 「哪几格挂了」.
 func (a *app) results(c *ui.Context) {
-	cases := 0
-	targets := 0
-	if a.ws != nil {
-		for _, s := range a.ws.Suites {
-			cases += len(s.Cases)
-		}
-		if a.ws.Cfg != nil {
-			targets = len(a.ws.Cfg.Targets)
-		}
-	}
-	ui.Column(c).Fill().Center().Gap(8).Children(func() {
-		ui.Textf(c, "%d 条用例 · %d 个目标", cases, targets)
-	})
+	a.matrixView(c)
 }
 
 // buildMenu returns the application menu bar. On macOS the File menu sits

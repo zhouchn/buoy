@@ -57,8 +57,10 @@ cases:
 	if !tt.HasText("broken.yaml") {
 		t.Errorf("expected warning mentioning broken.yaml, texts: %q", tt.Texts())
 	}
-	if !tt.HasText("1 条用例") {
-		t.Errorf("expected '1 条用例' from the good suite, texts: %q", tt.Texts())
+	// The good suite's case still reaches the matrix: a broken file next to
+	// it must not cost the user the cases that did load.
+	if !tt.HasText("正常用例") {
+		t.Errorf("expected the good suite's case row, texts: %q", tt.Texts())
 	}
 }
 
