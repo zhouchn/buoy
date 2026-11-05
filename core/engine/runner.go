@@ -257,6 +257,10 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, set
 	})
 	if err != nil {
 		cr := connError(t, c.ID, start, msgDial(t.ID), err.Error())
+		// 拨号确实发生了，只是失败了：Elapsed 是真花掉的时间，Dialed 是
+		// 「这段时间花在哪」的那半句话。它和下面这条 Connected 事件是同一个
+		// 判断——发事件的地方就是置位的地方。
+		cr.Connection.Dialed = true
 		cr.Connection.Elapsed = time.Since(connStart)
 		em.emit(Event{
 			Kind: Connected, TargetID: t.ID, CaseID: c.ID,
@@ -266,8 +270,11 @@ func (r *Runner) runCase(ctx context.Context, t config.Target, c suite.Case, set
 	}
 	defer client.Close()
 
+	// 拨号成功。Dialed 在这里置位，和下面两条 Connected 事件（订阅失败、
+	// 连接层定稿）共用这一个值。
 	conn := ConnResult{
 		TargetID:  t.ID,
+		Dialed:    true,
 		Connected: true,
 	}
 

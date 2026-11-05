@@ -318,8 +318,11 @@ func (r *Runner) probeTarget(ctx context.Context, t config.Target) ConnResult {
 		ConnectTimeout: r.Cfg.ConnectTimeout(),
 	})
 	if err != nil {
+		// 健康检查同样要说清「拨过号但没连上」：Check 没有事件流，这个字段
+		// 是它唯一能把这件事说出口的地方。
 		return ConnResult{
 			TargetID: t.ID,
+			Dialed:   true,
 			Status:   Error,
 			Elapsed:  time.Since(start),
 			Error:    msgCheckDial(t.ID, err),
@@ -329,6 +332,7 @@ func (r *Runner) probeTarget(ctx context.Context, t config.Target) ConnResult {
 
 	return ConnResult{
 		TargetID:  t.ID,
+		Dialed:    true,
 		Connected: true,
 		Status:    Pass,
 		Elapsed:   time.Since(start),

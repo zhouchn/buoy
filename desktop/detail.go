@@ -40,8 +40,6 @@ func msgTabStructured() string { return "结构" }
 func msgTabHex() string        { return "十六进制" }
 func msgTabText() string       { return "文本" }
 
-func msgOtherEnvironments() string { return "同一时刻其他环境" }
-
 // msgParamSetContext marks which parameter set a cross-target conclusion holds
 // under. 参数集是结论的前提，不是结论的一部分——core/report 的文案刻意不提它，
 // 因为同一句话在另一个参数集下可能根本不成立。标明它是呈现层的事。
@@ -178,31 +176,6 @@ func textView(raw []byte) string {
 // ---------------------------------------------------------------------------
 // Cross-target divergence lookup
 // ---------------------------------------------------------------------------
-
-// matchDivergence picks the cross-target conclusion that applies to sel.
-//
-// 这是 core/report 里同名未导出函数的对应物。重复一份判定逻辑是债，不是选择：
-// 面板要显示这一行，而 report 只把它编进 Markdown 字符串里，没有导出查询入口。
-// 正确形态是 core/report 导出 Match(divs, sel) *Divergence，面板和 Markdown
-// 共用它；那是 core 的改动，不在本任务范围内，已在报告里标出。
-func matchDivergence(divs []report.Divergence, sel report.Selection) *report.Divergence {
-	for i := range divs {
-		d := &divs[i]
-		if d.StepIndex != sel.StepIndex || d.ParamSetID != sel.ParamSetID {
-			continue
-		}
-		// 连接层的差异是整个目标的事，不属于某条用例，所以它的 CaseID 是空的。
-		if sel.StepIndex != -1 && d.CaseID != sel.CaseID {
-			continue
-		}
-		for _, t := range d.FailedTargets {
-			if t == sel.TargetID {
-				return d
-			}
-		}
-	}
-	return nil
-}
 
 // paramSetName is the name the user gave a parameter set, falling back to its
 // ID. 匿名参数集（工作区没有定义参数集）没有名字，也没有上下文可标。
@@ -450,7 +423,7 @@ func (a *app) divergenceLine(c *ui.Context, k cellKey, stepIndex int) {
 	if a.api == nil {
 		return
 	}
-	d := matchDivergence(a.api.divergences(), report.Selection{
+	d := report.Match(a.api.divergences(), report.Selection{
 		TargetID:   k.TargetID,
 		CaseID:     k.CaseID,
 		ParamSetID: k.ParamSetID,
@@ -461,7 +434,10 @@ func (a *app) divergenceLine(c *ui.Context, k cellKey, stepIndex int) {
 	}
 	theme := *c.Theme()
 	ui.Column(c).Gap(2).Children(func() {
-		ui.Text(c, msgOtherEnvironments()+"："+d.Summary).FontSize(detailBodySize)
+		// 这一行逐字来自 core/report：面板显示的和「复制为 Markdown」交出的
+		// 必须是同一句话。在这里重写一遍文案，就等于让用户在界面上读到一句、
+		// 在缺陷单里读到另一句。
+		ui.Text(c, report.CrossTargetLine(d)).FontSize(detailBodySize)
 		if name := a.paramSetName(d.ParamSetID); name != "" {
 			ui.Text(c, msgParamSetContext(name)).
 				SingleLine().FontSize(detailBodySize).TextColor(theme.TextMuted)

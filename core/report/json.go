@@ -36,6 +36,11 @@ type jsonCaseRun struct {
 }
 
 type jsonConnResult struct {
+	// dialed 不许带 omitempty：持久化格式里「字段缺席」和「字段为 false」
+	// 不是同一件事。缺席意味着这份存档根本不知道拨没拨号（本字段之前写的
+	// 旧档），false 意味着它知道而且确实没拨——历史报告重建泳道时，前者只能
+	// 承认不知道，后者可以放心铺满整条轴。param_set_id 同一裁决。
+	Dialed     bool   `json:"dialed"`
 	Connected  bool   `json:"connected"`
 	Subscribed bool   `json:"subscribed"`
 	ElapsedMs  int64  `json:"elapsed_ms"`
@@ -138,6 +143,7 @@ func toJSONCaseRun(c engine.CaseRun) jsonCaseRun {
 		CaseID:     c.CaseID,
 		ParamSetID: c.ParamSetID,
 		Connection: jsonConnResult{
+			Dialed:     c.Connection.Dialed,
 			Connected:  c.Connection.Connected,
 			Subscribed: c.Connection.Subscribed,
 			ElapsedMs:  c.Connection.Elapsed.Milliseconds(),

@@ -87,11 +87,30 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 	}
 
 	// Cross-target divergence line (omitted when no divergence applies).
-	if d := matchDivergence(div, sel); d != nil {
-		fmt.Fprintf(&b, "**%s**:%s\n", msgCrossTarget(), d.Summary)
+	// 这一行逐字来自 CrossTargetLine：桌面面板显示的和这里粘进缺陷单的必须
+	// 是同一句话，所以它不在这里自己拼。代价是它没有别的行那样的加粗标记——
+	// 加粗是 Markdown 的标记，面板会把星号原样显示出来，而「只许有一份」
+	// 比这一行的字重更重要。
+	if d := Match(div, sel); d != nil {
+		fmt.Fprintf(&b, "%s\n", CrossTargetLine(d))
 	}
 
 	return b.String(), true
+}
+
+// CrossTargetLine renders the 「同一时刻其他环境」 line for d. It returns ""
+// for a nil divergence, so a caller can hand it Match's result directly and
+// treat the empty string as 「这一格没有差异可说」.
+//
+// 这一行是这个工具差异化最浓缩的体现：别的工具只告诉你欧洲挂了，它顺手告诉
+// 你同一时刻其他环境是好的，把「可能是代码 bug」缩小成「是那一套部署的配置
+// 问题」。理由同 TargetDisplay——这句结论只允许有一种写法。面板和 Markdown
+// 共用它，两边逐字相同，不存在「界面一句、缺陷单另一句」。
+func CrossTargetLine(d *Divergence) string {
+	if d == nil {
+		return ""
+	}
+	return msgCrossTarget() + "：" + d.Summary
 }
 
 // ---------------------------------------------------------------------------
@@ -174,7 +193,13 @@ func findCase(rep engine.RunReport, targetID, caseID, paramSetID string) *engine
 	return nil
 }
 
-func matchDivergence(divs []Divergence, sel Selection) *Divergence {
+// Match picks the cross-target conclusion that applies to sel, or nil when no
+// divergence applies to that cell.
+//
+// 它是导出的，因为「这一格适用哪条结论」这个判断只允许有一份。它曾经是未
+// 导出的，于是桌面面板为了在详情里显示同一行，照着重写了一份——两份判定迟早
+// 分叉，而分叉的那一刻，面板上写的和粘进缺陷单的会是两句话。
+func Match(divs []Divergence, sel Selection) *Divergence {
 	for i := range divs {
 		d := &divs[i]
 		if d.StepIndex != sel.StepIndex {

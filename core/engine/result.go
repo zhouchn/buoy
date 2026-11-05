@@ -52,7 +52,19 @@ func splitDetail(err error) (msg, detail string) {
 // ConnResult captures the connection-layer outcome: can we reach the broker,
 // complete TLS/auth, and subscribe to the required topics?
 type ConnResult struct {
-	TargetID   string
+	TargetID string
+	// Dialed 是「这一格真的发起过拨号尝试吗」。它和 Connected（拨号成没成功）
+	// 是两件事：拨号失败是 Dialed==true, Connected==false，而受保护未解锁、
+	// 协议预检失败、参数渲染失败、凭证解析失败都是 Dialed==false。
+	//
+	// 少了它，消费方就只能靠「有没有收到过 Connected 事件」来分辨这两者——
+	// 那个事实只存在于实时事件流里，从磁盘重建的历史报告拿不到，于是每一格
+	// 都会被当成「从未拨号」。泳道必须分得出：花了 300ms 连不上的目标按这段
+	// 耗时画，根本没拨号的目标才铺满整条轴。
+	//
+	// 设置它的位置就是决定发不发 Connected 事件的那个位置：两者是同一个判断
+	// 的两种表达，不允许分叉。
+	Dialed     bool
 	Connected  bool
 	Subscribed bool
 	Elapsed    time.Duration

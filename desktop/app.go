@@ -45,16 +45,6 @@ type app struct {
 	// runs are the finished cells of the current run, in arrival order. The
 	// summary is engine.Summarize of exactly this slice.
 	runs []engine.CaseRun
-	// conns is the ConnResult each cell's Connected event carried. A missing
-	// key means that cell never dialed.
-	//
-	// 这张表存在的理由只有一个：「有没有发生过拨号尝试」这件事只存在于事件流
-	// 里。引擎在真的拨过号时才发 Connected（拨号前就失败的预检、受保护未解锁
-	// 的目标都不发），而最终的 CaseRun.Connection 分辨不出「拨号失败」和
-	// 「从未拨号」——两者的 Connected 都是 false。泳道拿它判断连接段该按自己
-	// 的耗时画，还是按整条轴画。
-	conns map[cellKey]engine.ConnResult
-
 	// selectedSets is the parameter sets the next run covers, by ID. The
 	// zero value (nil or empty) means 全选 — a workspace whose sets have
 	// never been touched runs all of them. Task 8 owns its interface.
