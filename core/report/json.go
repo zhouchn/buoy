@@ -27,6 +27,7 @@ type jsonCaseRun struct {
 	TargetID   string            `json:"target_id"`
 	Labels     map[string]string `json:"labels,omitempty"`
 	CaseID     string            `json:"case_id"`
+	ParamSetID string            `json:"param_set_id,omitempty"`
 	Connection jsonConnResult    `json:"connection"`
 	Steps      []jsonStepRun     `json:"steps"`
 	Status     string            `json:"status"`
@@ -82,6 +83,7 @@ type jsonSummary struct {
 
 type jsonDivergence struct {
 	CaseID        string   `json:"case_id"`
+	ParamSetID    string   `json:"param_set_id,omitempty"`
 	StepIndex     int      `json:"step_index"`
 	StepName      string   `json:"step_name,omitempty"`
 	FailedTargets []string `json:"failed_targets"`
@@ -90,8 +92,9 @@ type jsonDivergence struct {
 }
 
 // WriteJSON writes a structured JSON report to w. The output is
-// deterministic: cases are sorted by (target_id, case_id) and the
-// JSON is indented for readability.
+// deterministic: cases are sorted by (target_id, case_id, param_set_id) and
+// the JSON is indented for readability. 参数集必须进排序键——同一
+// (target_id, case_id) 现在有 N 行，少一维排序就不稳定。
 func WriteJSON(w io.Writer, rep engine.RunReport, div []Divergence) error {
 	// Sort cases for stable output.
 	cases := make([]engine.CaseRun, len(rep.Cases))
@@ -100,7 +103,10 @@ func WriteJSON(w io.Writer, rep engine.RunReport, div []Divergence) error {
 		if cases[i].TargetID != cases[j].TargetID {
 			return cases[i].TargetID < cases[j].TargetID
 		}
-		return cases[i].CaseID < cases[j].CaseID
+		if cases[i].CaseID != cases[j].CaseID {
+			return cases[i].CaseID < cases[j].CaseID
+		}
+		return cases[i].ParamSetID < cases[j].ParamSetID
 	})
 
 	jr := jsonReport{
@@ -127,9 +133,10 @@ func toJSONCaseRun(c engine.CaseRun) jsonCaseRun {
 		steps[i] = toJSONStepRun(s)
 	}
 	return jsonCaseRun{
-		TargetID: c.TargetID,
-		Labels:   c.TargetLabels,
-		CaseID:   c.CaseID,
+		TargetID:   c.TargetID,
+		Labels:     c.TargetLabels,
+		CaseID:     c.CaseID,
+		ParamSetID: c.ParamSetID,
 		Connection: jsonConnResult{
 			Connected:  c.Connection.Connected,
 			Subscribed: c.Connection.Subscribed,
@@ -205,6 +212,7 @@ func toJSONDivergences(divs []Divergence) []jsonDivergence {
 	for i, d := range divs {
 		out[i] = jsonDivergence{
 			CaseID:        d.CaseID,
+			ParamSetID:    d.ParamSetID,
 			StepIndex:     d.StepIndex,
 			StepName:      d.StepName,
 			FailedTargets: d.FailedTargets,

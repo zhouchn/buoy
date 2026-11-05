@@ -37,12 +37,19 @@ func msgStepRef(name string, index int) string {
 // Selection identifies a single failure point in a RunReport.
 // ---------------------------------------------------------------------------
 
-// Selection specifies which failure to render: one (target, case, step) triple.
-// StepIndex == -1 denotes a connection-layer failure for that target and case.
+// Selection specifies which failure to render: one (target, case, param set)
+// cell plus a step inside it. StepIndex == -1 denotes a connection-layer
+// failure for that cell.
+//
+// ParamSetID 是格子键的一部分，不是可选的过滤条件：同一个 (目标, 用例) 在一份
+// 报告里会出现 N 次，每个参数集一次。少了它就只能取第一条匹配——用户点开参数集
+// b 那一格，复制走的是参数集 a 的失败。匿名参数集（调用方没传参数集）的 ID 是
+// 空串，正好对上 engine.CaseRun.ParamSetID 的同一约定。
 type Selection struct {
-	TargetID  string
-	CaseID    string
-	StepIndex int // -1 = connection-layer failure
+	TargetID   string
+	CaseID     string
+	ParamSetID string
+	StepIndex  int // -1 = connection-layer failure
 }
 
 // ---------------------------------------------------------------------------
@@ -54,7 +61,7 @@ type Selection struct {
 // pre-computed cross-target divergence conclusions. Returns ("", false) when
 // the selection does not match any case/step in the report.
 func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bool) {
-	cr := findCase(rep, sel.TargetID, sel.CaseID)
+	cr := findCase(rep, sel.TargetID, sel.CaseID, sel.ParamSetID)
 	if cr == nil {
 		return "", false
 	}
@@ -157,10 +164,11 @@ func compactBody(m *message.Message) string {
 // lookup helpers
 // ---------------------------------------------------------------------------
 
-func findCase(rep engine.RunReport, targetID, caseID string) *engine.CaseRun {
+func findCase(rep engine.RunReport, targetID, caseID, paramSetID string) *engine.CaseRun {
 	for i := range rep.Cases {
-		if rep.Cases[i].TargetID == targetID && rep.Cases[i].CaseID == caseID {
-			return &rep.Cases[i]
+		c := &rep.Cases[i]
+		if c.TargetID == targetID && c.CaseID == caseID && c.ParamSetID == paramSetID {
+			return c
 		}
 	}
 	return nil
@@ -173,7 +181,11 @@ func matchDivergence(divs []Divergence, sel Selection) *Divergence {
 			continue
 		}
 		// Connection-layer divergences (StepIndex == -1) have empty CaseID
-		// because they are target-wide, not case-specific.
+		// because they are target-wide, not case-specific. 参数集不在豁免之列：
+		// 结论只在它成立的那个参数集里成立。
+		if d.ParamSetID != sel.ParamSetID {
+			continue
+		}
 		if sel.StepIndex != -1 && d.CaseID != sel.CaseID {
 			continue
 		}

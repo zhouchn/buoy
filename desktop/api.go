@@ -514,7 +514,12 @@ func (a *API) FailureReport(targetID string, caseID string, stepIndex int) (stri
 	}
 
 	divs := report.Attribute(*rep)
-	sel := report.Selection{TargetID: targetID, CaseID: caseID, StepIndex: stepIndex}
+	// ParamSetID 暂时是空串——匿名参数集。多参数集运行时这会定位到匿名那一格
+	// 并在找不到时报「所选位置不存在」，而不是悄悄返回别的参数集的失败。
+	// Task 10 让详情面板把它点开的那一格的参数集传进来。
+	sel := report.Selection{
+		TargetID: targetID, CaseID: caseID, ParamSetID: "", StepIndex: stepIndex,
+	}
 	md, ok := report.Markdown(*rep, divs, sel)
 	if !ok {
 		return "", fmt.Errorf("%s", msgSelectionNotFound())
