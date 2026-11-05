@@ -136,6 +136,9 @@ cases:
   - id: set-x
     values:
       sn: "ORIGINAL"
+    cases:
+      override-case:
+        sn: "PER-CASE"
 `)
 
 	var stdout, stderr bytes.Buffer

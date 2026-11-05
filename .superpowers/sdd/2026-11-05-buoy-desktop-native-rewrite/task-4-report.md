@@ -89,3 +89,36 @@ PASS
 ## 遗留疑虑
 
 无。
+
+---
+
+## 审查修复
+
+### Important: `TestInputFlagOverridesParamSetValue` 未覆盖 `Cases[caseID]` 层
+
+**问题**：测试中的 paramsets.yaml 只有 `values: {sn: "ORIGINAL"}`，没有 `cases:` 节。`--input` 只证明了胜过 `Values`，没证明胜过 `Cases[caseID]`。
+
+**修复**：在该测试的 paramsets.yaml 中增加 `cases: {override-case: {sn: "PER-CASE"}}`。这样 `Set.For("override-case")` 返回 `PER-CASE`（覆盖了 `Values` 里的 `ORIGINAL`），而断言期望 `OVERRIDE`（来自 `--input`）。测试通过即证明 `--input` 同时胜过两层。
+
+**改了什么**：`cli/run_test.go` 第 135-139 行，paramsets.yaml 字面量增加 `cases` 节。
+
+**覆盖测试**：
+
+```
+$ go test ./cli -run 'TestRunWith|TestInputFlag|TestParamSetOutput|TestAnonymous' -v -count=1
+
+=== RUN   TestInputFlagParsesKeyValue
+--- PASS: TestInputFlagParsesKeyValue (0.00s)
+=== RUN   TestRunWithParamSetFlagSelectsOnlyThatSet
+--- PASS: TestRunWithParamSetFlagSelectsOnlyThatSet (0.00s)
+=== RUN   TestRunWithoutParamSetFlagUsesAll
+--- PASS: TestRunWithoutParamSetFlagUsesAll (0.00s)
+=== RUN   TestInputFlagOverridesParamSetValue
+--- PASS: TestInputFlagOverridesParamSetValue (0.00s)
+=== RUN   TestParamSetOutputShowsIDWhenNamed
+--- PASS: TestParamSetOutputShowsIDWhenNamed (0.00s)
+=== RUN   TestAnonymousParamSetOutputUnchanged
+--- PASS: TestAnonymousParamSetOutputUnchanged (0.00s)
+PASS
+ok  	github.com/morn/buoy/cli	0.282s
+```
