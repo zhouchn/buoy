@@ -224,6 +224,19 @@ func (a *API) setSink(s runSink) {
 	a.sink = s
 }
 
+// setWorkspace updates the API's workspace pointer and records dir in the
+// recent list. The native UI calls this through app.openWorkspace so that
+// API methods like Run see the same workspace the window shows.
+// Task 16 will remove this when API and app merge.
+func (a *API) setWorkspace(ws *Workspace, dir string) {
+	a.mu.Lock()
+	a.ws = ws
+	if ws != nil && dir != "" {
+		a.addRecent(dir)
+	}
+	a.mu.Unlock()
+}
+
 // PickWorkspace shows the native directory picker and returns the chosen
 // directory, or "" when the user cancelled. It does not open the workspace —
 // the frontend calls Open with the returned path, so that picking and opening

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,9 +12,10 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgOpenWorkspace() string  { return "打开工作区…" }
-func msgRecentLabel() string    { return "最近打开" }
-func msgWarningLabel() string   { return "警告" }
+func msgOpenWorkspace() string { return "打开工作区…" }
+func msgRecentLabel() string   { return "最近打开" }
+func msgWarningLabel() string  { return "警告" }
+func msgMenuFile() string      { return "文件" }
 
 // sidebarItem is one row of the sidebar: the section ID it chooses and the
 // label the user reads.
@@ -96,22 +98,28 @@ func (a *app) pickAndOpen() {
 // A workspace that partially fails to load (bad suite files, bad paramsets
 // file) still enters the interface with warnings; the user is never blocked
 // behind an error dialog.
+//
+// The method reconstructs *a rather than assigning fields one by one.
+// Later tasks add workspace-scoped fields to app (cells, selectedSets,
+// unlocked, ...); reconstructing the struct zeros every field not carried
+// forward, so a forgotten clearing line can never silently let one
+// workspace's data bleed into another's view.
 func (a *app) openWorkspace(dir string) {
 	ws, warnings, err := OpenWorkspace(dir)
 	if err != nil {
 		// Total failure (e.g. targets.yaml unreadable): enter the interface
 		// with the error shown as a warning, not a blank screen.
-		a.ws = &Workspace{Dir: dir}
-		a.warnings = []string{err.Error()}
-		return
+		ws = &Workspace{Dir: dir}
+		warnings = []string{err.Error()}
 	}
-	a.ws = ws
-	a.warnings = warnings
 	if a.api != nil {
-		a.api.mu.Lock()
-		a.api.ws = ws
-		a.api.addRecent(dir)
-		a.api.mu.Unlock()
+		a.api.setWorkspace(ws, dir)
+	}
+	*a = app{
+		ws:       ws,
+		section:  a.section,
+		warnings: warnings,
+		api:      a.api,
 	}
 }
 
@@ -149,4 +157,55 @@ func (a *app) results(c *ui.Context) {
 	ui.Column(c).Fill().Center().Gap(8).Children(func() {
 		ui.Textf(c, "%d 条用例 · %d 个目标", cases, targets)
 	})
+}
+
+// buildMenu returns the application menu bar. On macOS the File menu sits
+// beside the standard App/Edit/Window menus; elsewhere it is the first
+// menu. The menu includes "打开工作区" and a "最近打开" submenu, matching
+// spec §7.10's requirement that the menu bar provides workspace access even
+// when a workspace is already open.
+func (a *app) buildMenu() *mygo.Menu {
+	recent := a.recentMenuItems()
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu},
+		{Label: msgMenuFile(), Submenu: []*mygo.MenuItem{
+			{
+				ID:          "open-workspace",
+				Label:       msgOpenWorkspace(),
+				Accelerator: "CmdOrCtrl+O",
+				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+					a.pickAndOpen()
+				},
+			},
+			{
+				ID:      "recent-workspaces",
+				Label:   msgRecentLabel(),
+				Submenu: recent,
+			},
+			mygo.Separator(),
+			{Role: mygo.RoleClose},
+		}},
+		{Role: mygo.RoleEditMenu},
+		{Role: mygo.RoleWindowMenu},
+	})
+}
+
+// recentMenuItems builds the submenu items for the "最近打开" menu. Each
+// item opens its workspace directory when chosen.
+func (a *app) recentMenuItems() []*mygo.MenuItem {
+	if a.api == nil {
+		return nil
+	}
+	dirs := a.api.Recent()
+	items := make([]*mygo.MenuItem, 0, len(dirs))
+	for _, dir := range dirs {
+		dir := dir // capture for closure
+		items = append(items, &mygo.MenuItem{
+			Label: filepath.Base(dir),
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				a.openWorkspace(dir)
+			},
+		})
+	}
+	return items
 }

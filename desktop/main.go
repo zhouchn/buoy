@@ -17,6 +17,8 @@ func main() {
 
 	a := &app{section: "results", api: api}
 
+	mygo.App.SetMenu(a.buildMenu())
+
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:           "Buoy",
