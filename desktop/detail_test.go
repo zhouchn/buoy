@@ -191,18 +191,19 @@ func TestCopyMarkdownIncludesOtherEnvironmentsLine(t *testing.T) {
 		t.Fatal("剪贴板是空的：复制按钮什么都没交出去")
 	}
 
-	// 面板上那一行和粘进缺陷单的那一行必须是同一句话，所以这里拿 core 的
-	// 渲染当基准：面板和 Markdown 都要逐字包含它。桌面侧再写一份文案，
-	// 用户就会在界面上读到一句、在缺陷单里读到另一句。
+	// 面板上那一行和粘进缺陷单的那一行必须是同一份判断、同一份措辞，所以这里
+	// 拿 core 的标签与结论当基准。桌面侧再写一份文案，用户就会在界面上读到
+	// 一句、在缺陷单里读到另一句。排版两边各自说了算。
 	d := report.Match(api.divergences(), report.Selection{
 		TargetID: k.TargetID, CaseID: k.CaseID, ParamSetID: k.ParamSetID, StepIndex: 0,
 	})
 	if d == nil {
 		t.Fatal("前置条件不成立：这一格没有跨环境结论")
 	}
-	line := report.CrossTargetLine(d)
-	if !strings.Contains(md, line) {
-		t.Errorf("复制出的报告没有「%s」那一行:\n%s", line, md)
+	label, content := report.CrossTargetLabel(), report.CrossTargetLine(d)
+	// 缺陷单里那一行是规格 §5.7 的形状：标签加粗。
+	if want := "**" + label + "**:" + content; !strings.Contains(md, want) {
+		t.Errorf("复制出的报告没有「%s」那一行:\n%s", want, md)
 	}
 	if !strings.Contains(md, "alpha") || !strings.Contains(md, "beta") {
 		t.Errorf("跨环境结论没有同时点名失败与正常的环境:\n%s", md)
@@ -213,9 +214,10 @@ func TestCopyMarkdownIncludesOtherEnvironmentsLine(t *testing.T) {
 		t.Errorf("Selection.ParamSetID 没有传真值：面板报了「%s」", msgSelectionNotFound())
 	}
 
-	// 面板自己也要把这一行摆出来（逐字相同），并标明它成立的参数集。
-	if !tt.HasText(line) {
-		t.Errorf("面板显示的不是 core 那一行「%s」；texts: %q", line, tt.Texts())
+	// 面板自己也要把这一行摆出来——同一个标签、同一句结论，按界面自己的排版
+	// 渲染（不带 Markdown 的星号）——并标明它成立的参数集。
+	if want := label + "：" + content; !tt.HasText(want) {
+		t.Errorf("面板显示的不是 core 那一句「%s」；texts: %q", want, tt.Texts())
 	}
 	if !tt.HasText("常规参数") && !tt.HasText("set-a") {
 		t.Errorf("面板没有标明结论成立的参数集；texts: %q", tt.Texts())

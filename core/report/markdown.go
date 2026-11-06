@@ -87,30 +87,38 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 	}
 
 	// Cross-target divergence line (omitted when no divergence applies).
-	// 这一行逐字来自 CrossTargetLine：桌面面板显示的和这里粘进缺陷单的必须
-	// 是同一句话，所以它不在这里自己拼。代价是它没有别的行那样的加粗标记——
-	// 加粗是 Markdown 的标记，面板会把星号原样显示出来，而「只许有一份」
-	// 比这一行的字重更重要。
+	// 标签和结论都来自 core 的导出入口，排版是这里自己的事：共用的是判断与
+	// 措辞，不是渲染出来的字节。这一行要贴进缺陷单给人读，加粗不是装饰，
+	// 是让读的人一眼看到结论（规格 §5.7 的样子）。
 	if d := Match(div, sel); d != nil {
-		fmt.Fprintf(&b, "%s\n", CrossTargetLine(d))
+		fmt.Fprintf(&b, "**%s**:%s\n", CrossTargetLabel(), CrossTargetLine(d))
 	}
 
 	return b.String(), true
 }
 
-// CrossTargetLine renders the 「同一时刻其他环境」 line for d. It returns ""
-// for a nil divergence, so a caller can hand it Match's result directly and
-// treat the empty string as 「这一格没有差异可说」.
+// CrossTargetLabel is the label 「同一时刻其他环境」 that introduces the
+// conclusion. CrossTargetLine is the conclusion itself; it returns "" for a
+// nil divergence, so a caller can hand it Match's result directly and treat
+// the empty string as 「这一格没有差异可说」.
 //
 // 这一行是这个工具差异化最浓缩的体现：别的工具只告诉你欧洲挂了，它顺手告诉
 // 你同一时刻其他环境是好的，把「可能是代码 bug」缩小成「是那一套部署的配置
-// 问题」。理由同 TargetDisplay——这句结论只允许有一种写法。面板和 Markdown
-// 共用它，两边逐字相同，不存在「界面一句、缺陷单另一句」。
+// 问题」。理由同 TargetDisplay——这个判断和这句措辞只允许有一份，所以它们
+// 从这里导出，而不是让每个消费方照着重写。
+//
+// 导出的是内容与标签，不是拼好的整行：排版归呈现层。缺陷单里那一行要加粗
+// （加粗是 Markdown 的标记，面板会把星号原样显示出来），面板按界面自己的
+// 中文排版走。把整行锁成同一串字节，就等于顺手把呈现层的差异也消灭掉，
+// 代价是那一行在缺陷单里丢掉字重——而字重正是它存在的方式。
+func CrossTargetLabel() string { return msgCrossTarget() }
+
+// CrossTargetLine is the conclusion text itself. See CrossTargetLabel.
 func CrossTargetLine(d *Divergence) string {
 	if d == nil {
 		return ""
 	}
-	return msgCrossTarget() + "：" + d.Summary
+	return d.Summary
 }
 
 // ---------------------------------------------------------------------------

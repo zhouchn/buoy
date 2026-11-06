@@ -93,13 +93,18 @@ func TestMatchRespectsParamSetID(t *testing.T) {
 	}
 }
 
-// TestCrossTargetLineIsIdenticalInPanelAndMarkdown：面板上那一行与 Markdown
-// 里那一行逐字相同。
+// TestCrossTargetLineIsIdenticalInPanelAndMarkdown：面板与 Markdown 共用同一份
+// 判断与同一份措辞——但各自排版。
 //
-// 这是本任务的证据核心。两份渲染只要有一个字不同——一个全角冒号、一个加粗
-// 标记——用户就会在面板上看到一句话，在缺陷单里看到另一句话，而这正是这个
-// 产品唯一不可替代的那一行。所以这里断言的不是「两边都包含某个标题串」，
-// 而是 Markdown 的输出里存在一整行与 CrossTargetLine 的输出完全相等。
+// 这是本任务的证据核心，钉的是两件事：
+//
+//  1. 结论内容（以及引出它的标签）在两边逐字相同。它们只允许有一份：措辞一旦
+//     分叉，用户会在面板上读到一句话、在缺陷单里读到另一句，而这正是这个产品
+//     唯一不可替代的那一行。所以断言的不是「两边都含某个标题串」，而是 Markdown
+//     里那一行逐字包含 CrossTargetLine 交出的内容。
+//  2. Markdown 那一行仍是规格 §5.7 的形状：标签加粗。加粗不是装饰，是让贴进
+//     缺陷单的人一眼看到结论。共用内容不等于把排版也锁成同一串字节——真锁死了，
+//     这一行就会丢掉字重。
 func TestCrossTargetLineIsIdenticalInPanelAndMarkdown(t *testing.T) {
 	rep, divs := matchFixture()
 	sel := Selection{TargetID: "tgt-eu", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0}
@@ -109,13 +114,13 @@ func TestCrossTargetLineIsIdenticalInPanelAndMarkdown(t *testing.T) {
 		t.Fatal("前置条件不成立：Match 没有找到结论")
 	}
 
-	// 面板拿到的就是这一行。
-	panelLine := CrossTargetLine(d)
-	if panelLine == "" {
-		t.Fatal("CrossTargetLine 交出了空串：面板将无话可说")
+	// 面板和 Markdown 拿到的是这两样东西，一个字都不多。
+	label, content := CrossTargetLabel(), CrossTargetLine(d)
+	if label == "" || content == "" {
+		t.Fatalf("CrossTargetLabel/CrossTargetLine 交出了空串：label=%q content=%q", label, content)
 	}
-	if !strings.Contains(panelLine, d.Summary) {
-		t.Errorf("CrossTargetLine 没有带上结论本身: %q", panelLine)
+	if content != d.Summary {
+		t.Errorf("CrossTargetLine = %q，应当就是这条结论本身 %q", content, d.Summary)
 	}
 
 	md, ok := Markdown(rep, divs, sel)
@@ -123,19 +128,27 @@ func TestCrossTargetLineIsIdenticalInPanelAndMarkdown(t *testing.T) {
 		t.Fatal("Markdown 没有渲染出这一格")
 	}
 
+	// 1) 内容与标签逐字相同：面板渲染的那两样东西原样出现在 Markdown 里。
+	if !strings.Contains(md, content) {
+		t.Errorf("Markdown 里的结论与 CrossTargetLine 不是同一份措辞。\n"+
+			"CrossTargetLine: %q\nMarkdown:\n%s", content, md)
+	}
+
+	// 2) Markdown 那一行仍是规格 §5.7 的形状：标签加粗，半角冒号，结论在后。
+	wantLine := "**" + label + "**:" + content
 	var found bool
 	for _, line := range strings.Split(md, "\n") {
-		if line == panelLine {
+		if line == wantLine {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Errorf("Markdown 里没有一行与 CrossTargetLine 逐字相同。\n"+
-			"CrossTargetLine: %q\nMarkdown:\n%s", panelLine, md)
+		t.Errorf("Markdown 里没有规格 §5.7 那一行（标签加粗）。\nwant: %q\nMarkdown:\n%s",
+			wantLine, md)
 	}
 
-	// nil 结论没有行可渲染：调用方按空串判断「这一格没有差异可说」。
+	// nil 结论没有内容可渲染：调用方按空串判断「这一格没有差异可说」。
 	if got := CrossTargetLine(nil); got != "" {
 		t.Errorf("CrossTargetLine(nil) = %q, want \"\"", got)
 	}

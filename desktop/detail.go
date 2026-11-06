@@ -434,10 +434,14 @@ func (a *app) divergenceLine(c *ui.Context, k cellKey, stepIndex int) {
 	}
 	theme := *c.Theme()
 	ui.Column(c).Gap(2).Children(func() {
-		// 这一行逐字来自 core/report：面板显示的和「复制为 Markdown」交出的
-		// 必须是同一句话。在这里重写一遍文案，就等于让用户在界面上读到一句、
-		// 在缺陷单里读到另一句。
-		ui.Text(c, report.CrossTargetLine(d)).FontSize(detailBodySize)
+		// 标签和结论都来自 core/report：面板显示的和「复制为 Markdown」交出的
+		// 必须是同一份判断、同一份措辞。在这里重写一遍文案，就等于让用户在
+		// 界面上读到一句、在缺陷单里读到另一句。
+		//
+		// 排版是面板自己的事：缺陷单那一行用 Markdown 的加粗标记，界面上写
+		// 星号只会让用户看见星号，所以这里按中文排版用全角冒号。
+		ui.Text(c, report.CrossTargetLabel()+"："+report.CrossTargetLine(d)).
+			FontSize(detailBodySize)
 		if name := a.paramSetName(d.ParamSetID); name != "" {
 			ui.Text(c, msgParamSetContext(name)).
 				SingleLine().FontSize(detailBodySize).TextColor(theme.TextMuted)
