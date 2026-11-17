@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -99,12 +100,9 @@ func (a *app) workspaceBar(c *ui.Context) {
 		ui.PopoverMenuButton(c.Key("ws-menu"), label, func(m *ui.Menu) {
 			if a.api != nil {
 				dirs := a.api.Recent()
-				for i, dir := range dirs {
-					if i == 0 {
-						m.Item(msgRecentLabel()).Disabled(true)
-					}
+				for _, dir := range dirs {
 					d := dir
-					if m.Item(shortDir(d)).Checked(a.ws != nil && a.ws.Dir == d).Chosen() {
+					if m.Item(menuLabelForDir(d)).Checked(a.ws != nil && a.ws.Dir == d).Chosen() {
 						a.openWorkspace(d)
 					}
 				}
@@ -336,4 +334,32 @@ func (a *app) recentMenuItems() []*mygo.MenuItem {
 		})
 	}
 	return items
+}
+
+// menuLabelForDir 把一个工作区目录渲染成一行菜单文字。
+//
+// 完整路径又长又难扫（最近打开的几个往往前半截完全一样），只给文件夹名又在
+// 重名时分不清——"Scheduled" 这种名字很容易撞。原生菜单项不支持副标题，所以
+// 压成一行：文件夹名 + 父路径的末两级。
+func menuLabelForDir(dir string) string {
+	base := filepath.Base(dir)
+	parent := filepath.Dir(dir)
+	if parent == "." || parent == string(filepath.Separator) || parent == "" {
+		return base
+	}
+	parts := strings.Split(filepath.ToSlash(parent), "/")
+	// 去掉空段（绝对路径开头的那个）。
+	var kept []string
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	if len(kept) == 0 {
+		return base
+	}
+	if len(kept) > 2 {
+		kept = kept[len(kept)-2:]
+	}
+	return base + "  —  " + strings.Join(kept, "/")
 }

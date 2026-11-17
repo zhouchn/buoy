@@ -247,20 +247,13 @@ func (a *app) needWorkspace(c *ui.Context, what string) {
 			if dirs := a.api.Recent(); len(dirs) > 0 {
 				ui.Text(c, msgRecentLabel()).FontSize(11).TextColor(t.TextMuted)
 				for i, dir := range dirs {
-					if ui.Button(c.Key(fmt.Sprintf("needws-recent-%d", i)), shortDir(dir)).Clicked() {
+					if ui.Button(c.Key(fmt.Sprintf("needws-recent-%d", i)), menuLabelForDir(dir)).Clicked() {
 						a.openWorkspace(dir)
 					}
 				}
 			}
 		}
 	})
-}
-
-func shortDir(dir string) string {
-	if len(dir) <= 48 {
-		return dir
-	}
-	return "…" + dir[len(dir)-47:]
 }
 
 // sectionTitle 是内容区的标题行。
