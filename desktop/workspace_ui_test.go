@@ -8,14 +8,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestNoWorkspaceShowsGuideWithoutSidebar(t *testing.T) {
+// 没有工作区时，侧栏仍在、打开入口仍在。
+//
+// 这条曾经断言的是相反的事（整窗换成引导屏、侧栏不出现）。那个设计在第一次
+// 真的开窗时就被推翻了：它把「连接」也挡在了工作区后面，而那一项按设计与
+// targets.yaml 无关，正是开发最先要用的东西。
+func TestNoWorkspaceKeepsSidebarAndOffersToOpenOne(t *testing.T) {
 	a := &app{}
 	tt := ui.NewTester(a.view, 960, 640)
-	if !tt.HasText("打开工作区") {
-		t.Errorf("expected guide screen with '打开工作区', texts: %q", tt.Texts())
+	if !tt.HasText(msgOpenWorkspace()) {
+		t.Errorf("没有打开工作区的入口，texts: %q", tt.Texts())
 	}
-	if _, found := tt.Find("巡检结果"); found {
-		t.Error("sidebar item '巡检结果' should not appear when no workspace is open")
+	if _, found := tt.Find("巡检结果"); !found {
+		t.Errorf("侧栏不该消失，texts: %q", tt.Texts())
+	}
+	if _, found := tt.Find("连接"); !found {
+		t.Errorf("「连接」必须随时可达，texts: %q", tt.Texts())
 	}
 }
 

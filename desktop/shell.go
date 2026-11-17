@@ -48,13 +48,16 @@ func (a *app) view(c *ui.Context) {
 	// 所以视图读 a.cells 时不会和引擎的 goroutine 撞上。
 	a.drainRun()
 
-	if a.ws == nil {
-		a.guide(c)
-		return
-	}
+	// 侧栏始终显示，没有工作区时也一样。整窗换成引导屏会把「连接」也挡在
+	// 外面，而那一项按设计就不需要工作区——它是随手连一下的台子，和
+	// targets.yaml 无关。需要工作区的几项各自在内容区说明并给出打开入口。
 	ui.Row(c).Fill().Children(func() {
 		ui.Sidebar(c, &a.section, func() {
-			if ui.Button(c.Key("ws-switch"), filepath.Base(a.ws.Dir)).Clicked() {
+			wsLabel := "未打开工作区"
+			if a.ws != nil {
+				wsLabel = filepath.Base(a.ws.Dir)
+			}
+			if ui.Button(c.Key("ws-switch"), wsLabel).Clicked() {
 				a.pickAndOpen()
 			}
 			for _, it := range sidebarItems {
@@ -138,6 +141,8 @@ func (a *app) openWorkspace(dir string) {
 		api:      a.api,
 		// services 是窗口级的，和 api 一样跨工作区存活；它不是工作区状态。
 		services: a.services,
+		// mock 是窗口级的草稿（连接台的输入框等），不属于任何工作区。
+		mock: a.mock,
 	}
 }
 
@@ -206,14 +211,40 @@ func (a *app) main(c *ui.Context) {
 	for _, w := range a.warnings {
 		ui.Text(c, w).FontSize(12).TextColor(c.Theme().TextMuted)
 	}
+	// 「连接」不需要工作区；其余五项需要，没有时各自说明并给出打开入口。
+	if a.section == "connect" {
+		a.mockConnect(c)
+		return
+	}
+	if a.ws == nil {
+		a.needWorkspace(c, sectionLabel(a.section))
+		return
+	}
 	switch a.section {
 	case "results":
 		a.results(c)
+	case "history":
+		a.mockHistoryView(c)
+	case "cases":
+		a.mockCasesView(c)
+	case "targets":
+		a.mockTargetsView(c)
+	case "paramsets":
+		a.mockParamSetsView(c)
 	default:
-		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "尚未实现")
-		})
+		a.results(c)
 	}
+}
+
+// sectionLabel is the sidebar label of a section ID, for messages that name
+// the section the user is looking at.
+func sectionLabel(id string) string {
+	for _, it := range sidebarItems {
+		if it.id == id {
+			return "「" + it.label + "」"
+		}
+	}
+	return "这一项"
 }
 
 // results is the inspection-results section: the matrix of 用例 × 参数集

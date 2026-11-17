@@ -15,7 +15,7 @@ func main() {
 		credWriter: ks.(creds.Writer),
 	}
 
-	a := &app{section: "results", api: api}
+	a := &app{section: "results", api: api, mock: newMockState()}
 
 	mygo.App.SetMenu(a.buildMenu())
 

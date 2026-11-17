@@ -63,6 +63,13 @@ type app struct {
 	// Recent through it; nil in headless tests that do not need the dialog.
 	api *API
 
+	// mock holds the scratch state of the sections that are still interface
+	// skeletons (see mock.go). It is not workspace state — the connection
+	// scratch pad in particular belongs to the window, not to any workspace —
+	// so openWorkspace carries it forward. It disappears with mock.go once
+	// every section is wired to real data.
+	mock mockState
+
 	// selectedCell is the cell the user clicked in the matrix to drill down
 	// into its swimlane. nil when no cell is selected. Declared here by the
 	// lane task (Task 9), the first consumer that needs it.

@@ -17,11 +17,30 @@ func TestSidebarSwitchesSection(t *testing.T) {
 	}
 }
 
-func TestConnectSectionIsNotImplemented(t *testing.T) {
-	a := &app{ws: testWorkspace(t), section: "connect"}
+// 「连接」是开发随手验证 broker 的台子，按设计与工作区无关：没有工作区
+// 时它也必须可用。整窗换成引导屏曾经把它一起挡在外面。
+func TestConnectSectionWorksWithoutWorkspace(t *testing.T) {
+	a := &app{section: "connect"}
 	tt := ui.NewTester(a.view, 960, 640)
-	if !tt.HasText("尚未实现") {
+	if !tt.HasText("地址") || !tt.HasText("消息流") {
+		t.Errorf("连接页没渲染出来，texts %q", tt.Texts())
+	}
+	// 侧栏仍在，不是只剩一个按钮的引导屏。
+	if _, ok := tt.Find("巡检结果"); !ok {
+		t.Errorf("没有工作区时侧栏消失了，texts %q", tt.Texts())
+	}
+}
+
+// 需要工作区的几项，在没有工作区时各自说明并给出打开入口，而不是让整个
+// 窗口无法使用。
+func TestWorkspaceScopedSectionAsksForAWorkspace(t *testing.T) {
+	a := &app{section: "targets"}
+	tt := ui.NewTester(a.view, 960, 640)
+	if !tt.HasText("「目标」需要先打开一个工作区") {
 		t.Errorf("texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find(msgOpenWorkspace()); !ok {
+		t.Errorf("缺少打开工作区的入口，texts %q", tt.Texts())
 	}
 }
 
