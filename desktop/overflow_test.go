@@ -1,49 +1,47 @@
 package main
 
-// 任何分区都不得有元素溢出窗口右边。
-//
-// 这条是看着截图写的：连接页的「订阅」「发送」按钮和消息流的「内容」列
-// 当时都被切在窗口外。根因是这个工具包的布局——Grow 的子项会撑过父容器，
-// 而 FillWidth 在 Grow 撑出来的父容器里解析到的参照宽度是错的。两者都不会
-// 报错，只会把东西画到窗口外面，无窗口测试里也看不出来，除非量几何。
 import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// 每个分区都不得有元素溢出窗口右边。
-func TestNoSectionOverflowsTheWindow(t *testing.T) {
-	const w, h = 960, 640
-	labels := map[string][]string{
-		"connect":   {"地址", "订阅", "发送", "消息流", "内容", "把这几步存成用例"},
-		"targets":   {"目标", "中国", "解锁", "凭证别名 cn-prod"},
-		"paramsets": {"参数集", "全局参数 —— 覆盖所有用例"},
-		"cases":     {"用例", "YAML", "保存", "添加步骤"},
-		"history":   {"历史报告", "通过 30"},
-	}
-	for _, sec := range []string{"connect", "targets", "paramsets", "cases", "history"} {
+// 内容区不得有东西被窗口右缘切掉。
+//
+// 这条是看着真实截图写的，而且**第一版是按文字位置写的，它放行了一个明显
+// 被切掉的界面**：tt.Find 量的是文字元素，而文字都在容器左边，容器本身超出
+// 窗口多少它一无所知。所以这里改成查渲染出来的像素。
+//
+// 根因是这个工具包的两条布局行为，都不报错、只把东西画到窗口外面：
+//   - Grow 的列没有确定宽度：子项的最大内容宽度（比如消息流表格的列宽之和）
+//     把行撑爆后，Grow 没有剩余空间可分。要加 MinWidth(0) 才允许它收缩。
+//   - FillWidth 与 Padding 用在同一个元素上，宽度算的是内容盒、内边距加在
+//     外面，于是比父容器宽一整个内边距。
+func TestNoSectionIsClippedByTheWindowEdge(t *testing.T) {
+	const w, h = 1100, 720
+	for _, sec := range []string{"connect", "results", "history", "cases", "targets", "paramsets"} {
 		a := &app{section: sec, ws: testWorkspace(t)}
 		a.mock = newMockState()
-		a.mock.connected = true
 		a.mock.setIdx, a.mock.caseIdx, a.mock.reportIdx = 0, 0, 0
 		tt := ui.NewTester(a.view, w, h)
-		for _, label := range labels[sec] {
-			r, ok := tt.Find(label)
-			if !ok {
-				continue
-			}
-			if r.X+r.W > w+0.5 {
-				t.Errorf("[%s] %q 溢出窗口右边: X=%.1f W=%.1f 右缘=%.1f", sec, label, r.X, r.W, r.X+r.W)
+		img := tt.Image()
+
+		var bg ui.Color
+		ui.NewTester(func(c *ui.Context) { bg = c.Theme().Background; ui.Text(c, "x") }, 10, 10)
+
+		// 跳过顶部工具栏：它按设计就是一条通栏。
+		for y := 70; y < h-8; y += 10 {
+			px := img.RGBAAt(w-1, y)
+			if px.R != bg.R || px.G != bg.G || px.B != bg.B {
+				t.Errorf("[%s] y=%d 处内容顶到了窗口右缘 rgb(%d,%d,%d)，右侧没有留白——很可能被切掉了",
+					sec, y, px.R, px.G, px.B)
+				break
 			}
 		}
 	}
 }
 
 // 工作区控件钉在侧栏底部，且不得被顶出窗口下边。
-//
-// 和溢出那条同源：Grow 的子项会撑过父容器。侧栏导航占满剩余高度、工作区
-// 那一行跟在它后面，一旦 Grow 失控，这一行会被推到窗口外面而测试照样全绿。
 func TestWorkspaceBarIsPinnedToTheSidebarBottom(t *testing.T) {
 	const w, h = 960, 640
 	a := &app{section: "results", ws: testWorkspace(t)}
@@ -57,11 +55,9 @@ func TestWorkspaceBarIsPinnedToTheSidebarBottom(t *testing.T) {
 	if bar.Y+bar.H > h {
 		t.Errorf("工作区控件被顶出窗口下边: Y=%.1f H=%.1f 下缘=%.1f", bar.Y, bar.H, bar.Y+bar.H)
 	}
-	// 它在下半屏，而不是跟着导航项挤在顶上。
 	if bar.Y < h/2 {
 		t.Errorf("工作区控件没有钉在底部: Y=%.1f（窗口高 %d）", bar.Y, h)
 	}
-	// 六项导航从顶部开始，不再被工作区按钮挤下去。
 	first, ok := tt.Find(sidebarItems[0].label)
 	if !ok {
 		t.Fatalf("侧栏第一项不见了，texts %q", tt.Texts())

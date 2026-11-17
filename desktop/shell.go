@@ -59,9 +59,11 @@ func (a *app) view(c *ui.Context) {
 			a.sidebarNav(c)
 			a.workspaceBar(c)
 		})
-		ui.Column(c).Grow(1).FillHeight().Children(func() {
+		// MinWidth(0)：没有它，内容区按自身最大内容宽度撑开（消息流表格的列
+		// 加起来就超过窗口），Grow 便没有剩余空间可分，右边的东西被画到窗口外。
+		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
 			a.toolbar(c)
-			ui.Column(c).Grow(1).FillWidth().Padding(16).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Padding(16).Children(func() {
 				a.main(c)
 			})
 		})

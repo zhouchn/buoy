@@ -293,27 +293,27 @@ func (a *app) mockConnect(c *ui.Context) {
 		mockBanner(c)
 		sectionTitle(c, "连接", "验证一个 broker 通不通，不建目标")
 
-		// AlignItems(Stretch)：否则两列各按自身内容高度收缩并竖直居中，
-		// 卡片会浮在一片空白中间。MinWidth(0)：Grow 的子项默认不肯收缩到
-		// 内容宽度以下，右列会连同表格一起撑出窗口右边。
-		ui.Row(c).Gap(12).Grow(1).FillWidth().AlignItems(ui.Stretch).Children(func() {
+		// 两列用 Split：这个工具包里 Grow 撑出来的列没有确定宽度，FillWidth
+		// 在它里面解析到的参照宽度是错的，卡片会一路画到窗口右缘被切掉。
+		// Split 给两侧确定宽度，里面的 FillWidth 才算得准。
+		ui.Split(c, &a.mock.connSplit, func() {
 			// 左：连接设置
-			ui.Column(c).Width(320).MinWidth(320).Gap(8).Padding(10).
+			ui.Column(c).Fill().Gap(8).Padding(10).
 				Background(t.Surface).Radius(t.Radius).Children(func() {
 				fieldRow(c, "地址", func() {
-					ui.TextInput(c.Key("mk-host"), &a.mock.host).Grow(1).Placeholder("mqtt.example.com")
+					ui.TextInput(c.Key("mk-host"), &a.mock.host).FillWidth().Placeholder("mqtt.example.com")
 				})
 				fieldRow(c, "端口", func() {
 					ui.TextInput(c.Key("mk-port"), &a.mock.port).Width(90)
 				})
 				fieldRow(c, "用户名", func() {
-					ui.TextInput(c.Key("mk-user"), &a.mock.user).Grow(1)
+					ui.TextInput(c.Key("mk-user"), &a.mock.user).FillWidth()
 				})
 				fieldRow(c, "密码", func() {
-					ui.TextInput(c.Key("mk-pass"), &a.mock.pass).Grow(1).Password()
+					ui.TextInput(c.Key("mk-pass"), &a.mock.pass).FillWidth().Password()
 				})
 				fieldRow(c, "Client ID", func() {
-					ui.TextInput(c.Key("mk-cid"), &a.mock.clientID).Grow(1)
+					ui.TextInput(c.Key("mk-cid"), &a.mock.clientID).FillWidth()
 				})
 				ui.Divider(c)
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -329,7 +329,6 @@ func (a *app) mockConnect(c *ui.Context) {
 						ui.Text(c, "未连接").FontSize(11).TextColor(t.TextMuted)
 					}
 				})
-				ui.Spacer(c).Grow(1)
 				if ui.Button(c.Key("mk-save-case"), "把这几步存成用例").
 					Disabled(!a.mock.connected).Clicked() {
 					a.section = "cases"
@@ -337,22 +336,21 @@ func (a *app) mockConnect(c *ui.Context) {
 				ui.Text(c, "手工试通之后，一键固化成用例").
 					FontSize(11).TextColor(t.TextMuted)
 			})
-
+		}, func() {
 			// 右：订阅 / 发布 / 消息流
-			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-				// 订阅
-				ui.Column(c).Gap(6).FillWidth().Padding(8).
+			// AlignItems(Stretch)：卡片靠父列撑宽，而不是自己 FillWidth——
+			// FillWidth 与 Padding 用在同一个元素上会让它比父容器宽一个内边距，
+			// 右边缘正好被窗口切掉。
+			ui.Column(c).Fill().MinWidth(0).Gap(8).AlignItems(ui.Stretch).Children(func() {
+				ui.Column(c).Gap(6).Padding(8).
 					Background(t.Surface).Radius(t.Radius).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "订阅").FontSize(12).TextColor(t.TextMuted)
 						ui.Button(c.Key("mk-sub-go"), "订阅").Disabled(!a.mock.connected)
 					})
-					// 输入框单独占一行并撑满：这个工具包里 TextInput 按自身内容定宽，
-					// Grow 只分配剩余空间、不强制收缩，和按钮挤在一行会把按钮顶出窗口。
 					ui.TextInput(c.Key("mk-sub"), &a.mock.subTopic).FillWidth()
 				})
-				// 发布
-				ui.Column(c).Gap(6).FillWidth().Padding(8).
+				ui.Column(c).Gap(6).Padding(8).
 					Background(t.Surface).Radius(t.Radius).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "发布").FontSize(12).TextColor(t.TextMuted)
@@ -380,9 +378,9 @@ func (a *app) mockConnect(c *ui.Context) {
 					case 3:
 						ui.Text(c, m.Payload).FontSize(11).SingleLine()
 					}
-				}).Grow(1).FillWidth().MinWidth(0)
+				}).Grow(1).FillWidth()
 			})
-		})
+		}).Grow(1)
 	})
 }
 
@@ -475,9 +473,9 @@ func (a *app) mockParamSetsView(c *ui.Context) {
 	ui.Column(c).Fill().Gap(10).Children(func() {
 		mockBanner(c)
 		sectionTitle(c, "参数集", "同一套用例换一组参数反复验证")
-		ui.Row(c).Gap(12).Grow(1).Children(func() {
+		ui.Row(c).Gap(12).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
 			// 左：列表
-			ui.Column(c).Width(240).Gap(6).Children(func() {
+			ui.Column(c).Width(240).FillHeight().Gap(6).Children(func() {
 				ui.List(c, &a.mock.setList, len(mockParamSets), func(i int) {
 					ps := mockParamSets[i]
 					sel := a.mock.setIdx == i
@@ -497,7 +495,7 @@ func (a *app) mockParamSetsView(c *ui.Context) {
 				ui.Button(c.Key("mk-set-new"), "新建参数集")
 			})
 			// 右：编辑
-			ui.Column(c).Grow(1).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 				if a.mock.setIdx < 0 || a.mock.setIdx >= len(mockParamSets) {
 					ui.Column(c).Fill().Center().Children(func() {
 						ui.Text(c, "选一个参数集").TextColor(t.TextMuted)
@@ -545,9 +543,9 @@ func (a *app) mockCasesView(c *ui.Context) {
 	ui.Column(c).Fill().Gap(10).Children(func() {
 		mockBanner(c)
 		sectionTitle(c, "用例", "表单与 YAML 并排，表单认不出的步骤只读")
-		ui.Row(c).Gap(12).Grow(1).Children(func() {
+		ui.Row(c).Gap(12).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
 			// 左：用例列表
-			ui.Column(c).Width(180).Gap(6).Children(func() {
+			ui.Column(c).Width(180).FillHeight().Gap(6).Children(func() {
 				ui.List(c, &a.mock.caseList, len(mockCases), func(i int) {
 					mc := mockCases[i]
 					row := ui.Column(c).Gap(2).Padding(8).Radius(t.Radius)
@@ -572,7 +570,7 @@ func (a *app) mockCasesView(c *ui.Context) {
 				return
 			}
 			mc := mockCases[a.mock.caseIdx]
-			ui.Column(c).Grow(1).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
 				ui.Split(c, &a.mock.caseSplit, func() {
 					a.mockCaseForm(c, mc)
 				}, func() {
@@ -642,8 +640,8 @@ func (a *app) mockHistoryView(c *ui.Context) {
 	ui.Column(c).Fill().Gap(10).Children(func() {
 		mockBanner(c)
 		sectionTitle(c, "历史报告", "按时间倒序，点开就是当时那一屏")
-		ui.Row(c).Gap(12).Grow(1).Children(func() {
-			ui.Column(c).Width(300).Gap(6).Children(func() {
+		ui.Row(c).Gap(12).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
+			ui.Column(c).Width(300).FillHeight().Gap(6).Children(func() {
 				ui.List(c, &a.mock.reportList, len(mockReports), func(i int) {
 					r := mockReports[i]
 					row := ui.Column(c).Gap(3).Padding(8).Radius(t.Radius)
@@ -671,7 +669,7 @@ func (a *app) mockHistoryView(c *ui.Context) {
 					}
 				}).Grow(1)
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				if a.mock.reportIdx < 0 || a.mock.reportIdx >= len(mockReports) {
 					ui.Column(c).Fill().Center().Children(func() {
 						ui.Text(c, "选一份报告").TextColor(t.TextMuted)
