@@ -293,9 +293,12 @@ func (a *app) mockConnect(c *ui.Context) {
 		mockBanner(c)
 		sectionTitle(c, "连接", "验证一个 broker 通不通，不建目标")
 
-		ui.Row(c).Gap(12).Grow(1).Children(func() {
+		// AlignItems(Stretch)：否则两列各按自身内容高度收缩并竖直居中，
+		// 卡片会浮在一片空白中间。MinWidth(0)：Grow 的子项默认不肯收缩到
+		// 内容宽度以下，右列会连同表格一起撑出窗口右边。
+		ui.Row(c).Gap(12).Grow(1).FillWidth().AlignItems(ui.Stretch).Children(func() {
 			// 左：连接设置
-			ui.Column(c).Width(320).Gap(8).Padding(10).
+			ui.Column(c).Width(320).MinWidth(320).Gap(8).Padding(10).
 				Background(t.Surface).Radius(t.Radius).Children(func() {
 				fieldRow(c, "地址", func() {
 					ui.TextInput(c.Key("mk-host"), &a.mock.host).Grow(1).Placeholder("mqtt.example.com")
@@ -336,28 +339,34 @@ func (a *app) mockConnect(c *ui.Context) {
 			})
 
 			// 右：订阅 / 发布 / 消息流
-			ui.Column(c).Grow(1).Gap(8).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8).
+			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
+				// 订阅
+				ui.Column(c).Gap(6).FillWidth().Padding(8).
 					Background(t.Surface).Radius(t.Radius).Children(func() {
-					ui.Text(c, "订阅").FontSize(12).TextColor(t.TextMuted)
-					ui.TextInput(c.Key("mk-sub"), &a.mock.subTopic).Grow(1)
-					ui.Button(c.Key("mk-sub-go"), "订阅").Disabled(!a.mock.connected)
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "订阅").FontSize(12).TextColor(t.TextMuted)
+						ui.Button(c.Key("mk-sub-go"), "订阅").Disabled(!a.mock.connected)
+					})
+					// 输入框单独占一行并撑满：这个工具包里 TextInput 按自身内容定宽，
+					// Grow 只分配剩余空间、不强制收缩，和按钮挤在一行会把按钮顶出窗口。
+					ui.TextInput(c.Key("mk-sub"), &a.mock.subTopic).FillWidth()
 				})
-				ui.Column(c).Gap(6).Padding(8).
+				// 发布
+				ui.Column(c).Gap(6).FillWidth().Padding(8).
 					Background(t.Surface).Radius(t.Radius).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "发布").FontSize(12).TextColor(t.TextMuted)
-						ui.TextInput(c.Key("mk-pub"), &a.mock.pubTopic).Grow(1)
 						ui.Button(c.Key("mk-pub-go"), "发送").Disabled(!a.mock.connected)
 					})
-					ui.TextArea(c.Key("mk-body"), &a.mock.pubBody).Height(60)
+					ui.TextInput(c.Key("mk-pub"), &a.mock.pubTopic).FillWidth()
+					ui.TextArea(c.Key("mk-body"), &a.mock.pubBody).Height(60).FillWidth()
 				})
 				ui.Text(c, "消息流").FontSize(12).TextColor(t.TextMuted)
 				cols := []ui.TableColumn{
 					{Title: "时间", Width: 110},
 					{Title: "方向", Width: 48},
 					{Title: "主题", Width: 220},
-					{Title: "内容"},
+					{Title: "内容", Width: 240},
 				}
 				ui.Table(c, &a.mock.msgState, cols, len(mockMessages), func(row, col int) {
 					m := mockMessages[row]
@@ -371,7 +380,7 @@ func (a *app) mockConnect(c *ui.Context) {
 					case 3:
 						ui.Text(c, m.Payload).FontSize(11).SingleLine()
 					}
-				}).Grow(1)
+				}).Grow(1).FillWidth().MinWidth(0)
 			})
 		})
 	})
@@ -407,7 +416,6 @@ func (a *app) mockTargetCard(c *ui.Context, i int, tg mockTarget) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Textf(c, "%s %s", tg.Region, tg.Env).FontSize(13).Bold()
 			ui.Text(c, tg.ID).FontSize(11).TextColor(t.TextMuted)
-			ui.Spacer(c).Grow(1)
 			if tg.Protected {
 				if a.mock.unlocked[tg.ID] {
 					ui.Badge(c, "已解锁")
@@ -583,7 +591,6 @@ func (a *app) mockCaseForm(c *ui.Context, mc mockCase) {
 				ui.Column(c).Gap(6).Padding(10).Background(t.Surface).Radius(t.Radius).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Textf(c, "步骤 %d · %s", i+1, st.Name).FontSize(12).Bold()
-						ui.Spacer(c).Grow(1)
 						if !st.Editable {
 							ui.Badge(c, "只读")
 						}
@@ -617,7 +624,6 @@ func (a *app) mockCaseYAML(c *ui.Context, mc mockCase) {
 	ui.Column(c).Fill().Gap(6).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "YAML").FontSize(12).TextColor(t.TextMuted)
-			ui.Spacer(c).Grow(1)
 			ui.Button(c.Key("mk-yaml-save"), "保存")
 		})
 		body := a.mock.caseYAML[mc.ID]

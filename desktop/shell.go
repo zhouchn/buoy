@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"path/filepath"
 
 	"github.com/egoist/mygo"
@@ -12,11 +11,13 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgOpenWorkspace() string   { return "打开工作区…" }
-func msgRecentLabel() string     { return "最近打开" }
-func msgWarningLabel() string    { return "警告" }
-func msgMenuFile() string        { return "文件" }
-func msgParamSetsButton() string { return "参数集 ▾" }
+func msgOpenWorkspace() string    { return "打开工作区…" }
+func msgWorkspaceLabel() string   { return "工作区" }
+func msgNoWorkspaceShort() string { return "未打开" }
+func msgRecentLabel() string      { return "最近打开" }
+func msgWarningLabel() string     { return "警告" }
+func msgMenuFile() string         { return "文件" }
+func msgParamSetsButton() string  { return "参数集 ▾" }
 
 // sidebarItem is one row of the sidebar: the section ID it chooses and the
 // label the user reads.
@@ -51,46 +52,68 @@ func (a *app) view(c *ui.Context) {
 	// 侧栏始终显示，没有工作区时也一样。整窗换成引导屏会把「连接」也挡在
 	// 外面，而那一项按设计就不需要工作区——它是随手连一下的台子，和
 	// targets.yaml 无关。需要工作区的几项各自在内容区说明并给出打开入口。
-	ui.Row(c).Fill().Children(func() {
-		ui.Sidebar(c, &a.section, func() {
-			wsLabel := "未打开工作区"
-			if a.ws != nil {
-				wsLabel = filepath.Base(a.ws.Dir)
-			}
-			if ui.Button(c.Key("ws-switch"), wsLabel).Clicked() {
-				a.pickAndOpen()
-			}
-			for _, it := range sidebarItems {
-				ui.SidebarItem(c, it.id, nil, it.label)
-			}
-		}).Width(200)
-		ui.Column(c).Grow(1).Fill().Children(func() {
+	// AlignItems(Stretch)：没有它，侧栏按自身内容高度收缩并被竖直居中，
+	// 在窗口里浮成一块灰方块。侧栏和内容区都要跟窗口一样高。
+	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+		ui.Column(c).Width(200).FillHeight().Children(func() {
+			a.sidebarNav(c)
+			a.workspaceBar(c)
+		})
+		ui.Column(c).Grow(1).FillHeight().Children(func() {
 			a.toolbar(c)
-			a.main(c)
+			ui.Column(c).Grow(1).FillWidth().Padding(16).Children(func() {
+				a.main(c)
+			})
 		})
 	})
 }
 
-// guide is the welcome screen shown when no workspace is open: a single
-// primary button to open a directory, and the recent-workspace list below it.
-// The sidebar does not appear.
-func (a *app) guide(c *ui.Context) {
-	ui.Column(c).Fill().Center().Gap(16).Children(func() {
-		ui.Text(c, "Buoy").FontSize(32).Bold()
-		if ui.PrimaryButton(c.Key("open-ws"), msgOpenWorkspace()).Clicked() {
-			a.pickAndOpen()
-		}
-		if a.api != nil {
-			dirs := a.api.Recent()
-			if len(dirs) > 0 {
-				ui.Text(c, msgRecentLabel()).FontSize(12).TextColor(c.Theme().TextMuted)
+// sidebarNav 是侧栏的六项主导航。
+func (a *app) sidebarNav(c *ui.Context) {
+	ui.Column(c).Grow(1).Children(func() {
+		ui.Sidebar(c, &a.section, func() {
+			for _, it := range sidebarItems {
+				ui.SidebarItem(c, it.id, nil, it.label)
+			}
+		}).Width(200).FillHeight()
+	})
+}
+
+// workspaceBar 钉在侧栏底部，显示当前工作区，点开是最近打开与打开其他。
+//
+// 放底部而不是顶部：顶部留给六项主导航。做成一行加弹出菜单而不是常驻列表：
+// Buoy 同一时刻只有一个工作区（openWorkspace 是替换），常驻列表会暗示可以
+// 同时开好几个；而且六个长得一样的行紧挨着上面六个分区项，点错的后果是
+// 整个应用换了数据源。
+func (a *app) workspaceBar(c *ui.Context) {
+	t := c.Theme()
+	label := msgNoWorkspaceShort()
+	if a.ws != nil {
+		label = filepath.Base(a.ws.Dir)
+	}
+	ui.Divider(c)
+	ui.Column(c).PaddingX(10).PaddingY(8).Children(func() {
+		ui.Text(c, msgWorkspaceLabel()).FontSize(10).TextColor(t.TextMuted)
+		ui.PopoverMenuButton(c.Key("ws-menu"), label, func(m *ui.Menu) {
+			if a.api != nil {
+				dirs := a.api.Recent()
 				for i, dir := range dirs {
-					if ui.Button(c.Key(fmt.Sprintf("recent-%d", i)), filepath.Base(dir)).Clicked() {
-						a.openWorkspace(dir)
+					if i == 0 {
+						m.Item(msgRecentLabel()).Disabled(true)
+					}
+					d := dir
+					if m.Item(shortDir(d)).Checked(a.ws != nil && a.ws.Dir == d).Chosen() {
+						a.openWorkspace(d)
 					}
 				}
+				if len(dirs) > 0 {
+					m.Separator()
+				}
 			}
-		}
+			if m.Item(msgOpenWorkspace()).Chosen() {
+				a.pickAndOpen()
+			}
+		})
 	})
 }
 
@@ -150,10 +173,16 @@ func (a *app) openWorkspace(dir string) {
 // visible in every sidebar section: testers pick a param set and hit 跑一轮
 // without navigating away from whatever section they are looking at.
 func (a *app) toolbar(c *ui.Context) {
-	ui.Row(c).Gap(8).Children(func() {
-		a.paramSetPicker(c)
-		a.runBar(c)
-	})
+	t := c.Theme()
+	// 工具栏要读成一条「栏」：有底色、有下边界、占满宽度。没有这些它就是
+	// 一个浮在窗口左上角的孤零零的按钮。
+	ui.Row(c).FillWidth().Gap(8).PaddingX(16).PaddingY(10).
+		AlignItems(ui.Center).Background(t.Surface).
+		Children(func() {
+			a.paramSetPicker(c)
+			a.runBar(c)
+		})
+	ui.Divider(c)
 }
 
 // paramSetPicker renders the parameter-set multi-select dropdown. When no
@@ -208,13 +237,13 @@ func (a *app) toggleParamSet(id string) {
 // loading are shown at the top; sections that have not been built yet say so
 // rather than showing an empty panel.
 func (a *app) main(c *ui.Context) {
-	for _, w := range a.warnings {
-		ui.Text(c, w).FontSize(12).TextColor(c.Theme().TextMuted)
-	}
-	// 「连接」不需要工作区；其余五项需要，没有时各自说明并给出打开入口。
+	// 「连接」不需要工作区，工作区的警告与它无关，也不该挤在它上面。
 	if a.section == "connect" {
 		a.mockConnect(c)
 		return
+	}
+	for _, w := range a.warnings {
+		ui.Text(c, w).FontSize(12).TextColor(c.Theme().TextMuted)
 	}
 	if a.ws == nil {
 		a.needWorkspace(c, sectionLabel(a.section))
