@@ -34,18 +34,38 @@ func TestAllParamSetsSelectedByDefault(t *testing.T) {
 
 // TestToolbarVisibleInEverySection: 工具栏在六个侧栏分区都可见。「跑一轮」不
 // 随分区切换消失，因为测试人员的工作就是在任何分区都能一键跑。
-func TestToolbarVisibleInEverySection(t *testing.T) {
+// 「跑一轮」在每一个与工作区有关的分区里都在，不必为了跑一轮而先切回巡检结果。
+//
+// 「连接」是例外：它与工作区无关，跑一轮对它没有意义。这条原先要求六项全有，
+// 包括连接——那是在界面只有骨架、还没人真的点过的时候写的。
+func TestRunControlIsInEveryWorkspaceSection(t *testing.T) {
 	ws := matrixWorkspace(t)
 
 	for _, it := range sidebarItems {
 		t.Run(it.id, func(t *testing.T) {
 			a := &app{ws: ws, section: it.id}
+			a.mock = newMockState()
 			tt := ui.NewTester(a.view, 1200, 700)
-			if !tt.HasText(msgStartRun()) {
-				t.Errorf("section %q has no %q; texts: %q",
-					it.id, msgStartRun(), tt.Texts())
+			has := tt.HasText(msgStartRun())
+			want := it.id != "connect"
+			if has != want {
+				t.Errorf("section %q: 有「%s」=%v，期望 %v; texts: %q",
+					it.id, msgStartRun(), has, want, tt.Texts())
 			}
 		})
+	}
+}
+
+// 没有工作区时不出现「跑一轮」：它什么都跑不了，点了也没有反馈，
+// 留着就是一个死按钮。
+func TestNoRunControlWithoutAWorkspace(t *testing.T) {
+	for _, it := range sidebarItems {
+		a := &app{section: it.id}
+		a.mock = newMockState()
+		tt := ui.NewTester(a.view, 1200, 700)
+		if tt.HasText(msgStartRun()) {
+			t.Errorf("section %q 没有工作区却显示了「%s」", it.id, msgStartRun())
+		}
 	}
 }
 

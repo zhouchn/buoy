@@ -12,13 +12,15 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgOpenWorkspace() string    { return "打开工作区…" }
-func msgWorkspaceLabel() string   { return "工作区" }
-func msgNoWorkspaceShort() string { return "未打开" }
-func msgRecentLabel() string      { return "最近打开" }
-func msgWarningLabel() string     { return "警告" }
-func msgMenuFile() string         { return "文件" }
-func msgParamSetsButton() string  { return "参数集 ▾" }
+func msgOpenWorkspace() string     { return "打开工作区…" }
+func msgWorkspaceLabel() string    { return "工作区" }
+func msgConnectScratch() string    { return "随手连一下，和工作区无关" }
+func msgRunNeedsWorkspace() string { return "打开工作区后才能跑" }
+func msgNoWorkspaceShort() string  { return "未打开" }
+func msgRecentLabel() string       { return "最近打开" }
+func msgWarningLabel() string      { return "警告" }
+func msgMenuFile() string          { return "文件" }
+func msgParamSetsButton() string   { return "参数集 ▾" }
 
 // sidebarItem is one row of the sidebar: the section ID it chooses and the
 // label the user reads.
@@ -179,6 +181,16 @@ func (a *app) toolbar(c *ui.Context) {
 	ui.Row(c).FillWidth().Gap(8).PaddingX(16).PaddingY(10).
 		AlignItems(ui.Center).Background(t.Surface).
 		Children(func() {
+			// 连接页与工作区无关，跑一轮和参数集对它没有意义；没有工作区时
+			// 整条运行控件都无从谈起——留着只会是个点了没反应的死按钮。
+			if a.section == "connect" {
+				ui.Text(c, msgConnectScratch()).FontSize(12).TextColor(t.TextMuted)
+				return
+			}
+			if a.ws == nil {
+				ui.Text(c, msgRunNeedsWorkspace()).FontSize(12).TextColor(t.TextMuted)
+				return
+			}
 			a.paramSetPicker(c)
 			a.runBar(c)
 		})

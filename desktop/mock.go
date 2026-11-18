@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -149,6 +150,9 @@ var mockMessages = []mockMessage{
 
 type mockState struct {
 	// 连接
+	saving            bool   // 「存成用例」面板是否展开
+	caseName          string // 要存成的用例名
+	saveFile          string // 存到哪个 suite 文件
 	host, port        string
 	user, pass        string
 	clientID          string
@@ -200,6 +204,8 @@ func newMockState() mockState {
 		y[mc.ID] = mc.YAML
 	}
 	return mockState{
+		caseName:  "battery-report",
+		saveFile:  "battery.yaml",
 		host:      "mqtt.example.com",
 		port:      "8883",
 		user:      "dev",
@@ -324,7 +330,7 @@ func (a *app) mockConnect(c *ui.Context) {
 				})
 				if ui.Button(c.Key("mk-save-case"), "把这几步存成用例").
 					Disabled(!a.mock.connected).Clicked() {
-					a.section = "cases"
+					a.mock.saving = !a.mock.saving
 				}
 				ui.Text(c, "手工试通之后，一键固化成用例").
 					FontSize(11).TextColor(t.TextMuted)
@@ -352,6 +358,9 @@ func (a *app) mockConnect(c *ui.Context) {
 					ui.TextInput(c.Key("mk-pub"), &a.mock.pubTopic).FillWidth()
 					ui.TextArea(c.Key("mk-body"), &a.mock.pubBody).Height(60).FillWidth()
 				})
+				if a.mock.saving {
+					a.mockSaveCasePanel(c)
+				}
 				ui.Text(c, "消息流").FontSize(12).TextColor(t.TextMuted)
 				cols := []ui.TableColumn{
 					{Title: "时间", Width: 110},
@@ -374,6 +383,52 @@ func (a *app) mockConnect(c *ui.Context) {
 				}).Grow(1).FillWidth()
 			})
 		}).Grow(1)
+	})
+}
+
+// mockSaveCasePanel 是「存成用例」的落点选择。
+//
+// 这是连接页上唯一一个 workspace-scoped 的动作：连接本身什么都不读写，而
+// 这一步要往 suites/ 里写文件。没有工作区时不能把人甩到「用例」页去撞一句
+// 「需要先打开工作区」——手工刚调通的那几步正是最该留住的东西，所以这里
+// 既能打开已有工作区，也能当场新建一个。
+func (a *app) mockSaveCasePanel(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).Gap(8).Padding(10).Background(t.Surface).Radius(t.Radius).Children(func() {
+		ui.Text(c, "存成用例").FontSize(13).Bold()
+
+		if a.ws == nil {
+			ui.Text(c, "还没有工作区。用例要存进工作区的 suites/ 里。").
+				FontSize(11).TextColor(t.TextMuted)
+			ui.Row(c).Gap(8).Children(func() {
+				if ui.PrimaryButton(c.Key("mk-save-newws"), "新建工作区…").Clicked() {
+					// 真实实现：选一个空文件夹，生成 targets.yaml 骨架与 suites/
+					a.pickAndOpen()
+				}
+				if ui.Button(c.Key("mk-save-openws"), "打开已有工作区…").Clicked() {
+					a.pickAndOpen()
+				}
+			})
+			return
+		}
+
+		fieldRow(c, "用例名", func() {
+			ui.TextInput(c.Key("mk-save-name"), &a.mock.caseName).FillWidth()
+		})
+		fieldRow(c, "存到", func() {
+			ui.TextInput(c.Key("mk-save-file"), &a.mock.saveFile).FillWidth()
+		})
+		ui.Textf(c, "将写入 %s 的 suites/ 下", filepath.Base(a.ws.Dir)).
+			FontSize(11).TextColor(t.TextMuted)
+		ui.Row(c).Gap(8).Children(func() {
+			if ui.PrimaryButton(c.Key("mk-save-do"), "保存并打开").Clicked() {
+				a.mock.saving = false
+				a.section = "cases"
+			}
+			if ui.Button(c.Key("mk-save-cancel"), "取消").Clicked() {
+				a.mock.saving = false
+			}
+		})
 	})
 }
 
