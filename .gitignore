@@ -2,6 +2,7 @@
 spike-m0/
 
 # 构建输出
+desktop/desktop
 build/
 dist/
 .mygo/

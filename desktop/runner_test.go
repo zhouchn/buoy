@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/morn/buoy/core/plan"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,7 +24,7 @@ import (
 // the engine does too — the desktop layer never invents a second shape.
 func caseFinished(targetID, caseID, setID string, st engine.Status, note string) engine.Event {
 	cr := engine.CaseRun{
-		TargetID:   targetID,
+		EnvID:      targetID,
 		CaseID:     caseID,
 		ParamSetID: setID,
 		Status:     st,
@@ -31,7 +32,7 @@ func caseFinished(targetID, caseID, setID string, st engine.Status, note string)
 	}
 	return engine.Event{
 		Kind:       engine.CaseFinished,
-		TargetID:   targetID,
+		EnvID:      targetID,
 		CaseID:     caseID,
 		ParamSetID: setID,
 		Case:       &cr,
@@ -42,19 +43,19 @@ func caseFinished(targetID, caseID, setID string, st engine.Status, note string)
 // 「未收到事件的格仍是零值」是这条测试的要害：顺手把同一行、同一列或同一个
 // 参数集的其它格一起填掉，等于凭空给出一个没人跑过的结论。
 func TestCellsLightUpOnCaseFinished(t *testing.T) {
-	ws := matrixWorkspace(t)
-	a := &app{ws: ws, section: "results"}
+	lib := matrixLibrary(t)
+	a := &app{lib: lib, section: "reports"}
 
 	a.beginRun()
-	a.onRunEvent(engine.Event{Kind: engine.TargetStarted, TargetID: "alpha"})
+	a.onRunEvent(engine.Event{Kind: engine.TargetStarted, EnvID: "alpha"})
 	a.onRunEvent(caseFinished("alpha", "c1", "set-a", engine.Fail, ""))
 	a.onRunEvent(caseFinished("beta", "c2", "set-b", engine.Blocked, "缺少必填参数 freq"))
-	a.onRunEvent(engine.Event{Kind: engine.TargetFinished, TargetID: "alpha"})
+	a.onRunEvent(engine.Event{Kind: engine.TargetFinished, EnvID: "alpha"})
 	a.drainRun()
 
 	lit := map[cellKey]cellState{
-		{CaseID: "c1", ParamSetID: "set-a", TargetID: "alpha"}: {Status: engine.Fail},
-		{CaseID: "c2", ParamSetID: "set-b", TargetID: "beta"}: {
+		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {Status: engine.Fail},
+		{CaseID: "c2", ParamSetID: "set-b", EnvID: "beta"}: {
 			Status: engine.Blocked, Note: "缺少必填参数 freq",
 		},
 	}
@@ -69,10 +70,10 @@ func TestCellsLightUpOnCaseFinished(t *testing.T) {
 	}
 
 	// Every other cell of the matrix is still the pending zero value.
-	m := matrixFromCells(ws, a.cells)
+	m := matrixFromCells(lib, plan.All(), a.cells)
 	for _, row := range m.Rows {
-		for _, tgt := range m.Targets {
-			k := cellKey{CaseID: row.CaseID, ParamSetID: row.ParamSetID, TargetID: tgt.ID}
+		for _, tgt := range m.Envs {
+			k := cellKey{CaseID: row.CaseID, ParamSetID: row.ParamSetID, EnvID: tgt.ID}
 			if _, isLit := lit[k]; isLit {
 				continue
 			}
@@ -95,8 +96,8 @@ func TestCellsLightUpOnCaseFinished(t *testing.T) {
 // 的格补成通过。巡检会悬在黑洞主机上远超连接超时，没有取消这一区就是
 // 「进得去出不来」。
 func TestCancelMidRunKeepsFinishedCells(t *testing.T) {
-	ws := matrixWorkspace(t)
-	a := &app{ws: ws, section: "results", api: &API{}}
+	lib := matrixLibrary(t)
+	a := &app{lib: lib, section: "reports", api: &API{}}
 
 	a.beginRun()
 	if !a.running {
@@ -112,18 +113,18 @@ func TestCancelMidRunKeepsFinishedCells(t *testing.T) {
 		t.Error("running is still true after cancelRun")
 	}
 	kept := map[cellKey]engine.Status{
-		{CaseID: "c1", ParamSetID: "set-a", TargetID: "alpha"}: engine.Pass,
-		{CaseID: "c1", ParamSetID: "set-a", TargetID: "beta"}:  engine.Timeout,
+		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: engine.Pass,
+		{CaseID: "c1", ParamSetID: "set-a", EnvID: "beta"}:  engine.Timeout,
 	}
 	for k, want := range kept {
 		if got := a.cells[k].Status; got != want {
 			t.Errorf("cancel lost cell %+v: status = %q, want %q", k, got, want)
 		}
 	}
-	m := matrixFromCells(ws, a.cells)
+	m := matrixFromCells(lib, plan.All(), a.cells)
 	for _, row := range m.Rows {
-		for _, tgt := range m.Targets {
-			k := cellKey{CaseID: row.CaseID, ParamSetID: row.ParamSetID, TargetID: tgt.ID}
+		for _, tgt := range m.Envs {
+			k := cellKey{CaseID: row.CaseID, ParamSetID: row.ParamSetID, EnvID: tgt.ID}
 			if _, isKept := kept[k]; isKept {
 				continue
 			}
@@ -137,15 +138,15 @@ func TestCancelMidRunKeepsFinishedCells(t *testing.T) {
 // TestRunButtonBecomesCancelWhileRunning: 运行中只剩「取消」可点，不能再有一个
 // 可点的「跑一轮」——点下去就是两条时间线写进同一张矩阵。
 func TestRunButtonBecomesCancelWhileRunning(t *testing.T) {
-	ws := matrixWorkspace(t)
+	lib := matrixLibrary(t)
 
-	idle := &app{ws: ws, section: "results"}
+	idle := &app{lib: lib, section: "reports"}
 	tt := ui.NewTester(idle.view, 1200, 700)
 	if !tt.HasText(msgStartRun()) {
 		t.Fatalf("idle screen has no %q; texts: %q", msgStartRun(), tt.Texts())
 	}
 
-	busy := &app{ws: ws, section: "results", running: true}
+	busy := &app{lib: lib, section: "reports", running: true}
 	bt := ui.NewTester(busy.view, 1200, 700)
 	if !bt.HasText(msgCancelRun()) {
 		t.Errorf("running screen has no %q; texts: %q", msgCancelRun(), bt.Texts())
@@ -158,13 +159,14 @@ func TestRunButtonBecomesCancelWhileRunning(t *testing.T) {
 	}
 }
 
-// TestSwitchingWorkspaceClearsCells: 一次工作区切换把上一个工作区的结论全部
-// 清空。openWorkspace 用结构体整体重建来保证这一点，这条测试守住它。
-func TestSwitchingWorkspaceClearsCells(t *testing.T) {
-	ws := matrixWorkspace(t)
-	a := &app{ws: ws, section: "results", api: &API{}}
+// TestReloadClearsCells: 重新载入把旧数据跑出来的结论全部清空。reload 用
+// 结构体整体重建来保证这一点，这条测试守住它。选择（计划、参数集）按 ID
+// 带过去，解锁不带。
+func TestReloadClearsCells(t *testing.T) {
+	lib := matrixLibrary(t)
+	a := &app{lib: lib, section: "reports", api: &API{}}
 	a.cells = map[cellKey]cellState{
-		{CaseID: "c1", ParamSetID: "set-a", TargetID: "alpha"}: {Status: engine.Pass},
+		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {Status: engine.Pass},
 	}
 	a.runs = []engine.CaseRun{{CaseID: "c1", Status: engine.Pass}}
 	a.summary = engine.Summary{Total: 1, Passed: 1}
@@ -172,25 +174,30 @@ func TestSwitchingWorkspaceClearsCells(t *testing.T) {
 	a.selectedSets = map[string]bool{"set-a": true}
 	a.unlocked = map[string]bool{"alpha": true}
 
-	a.openWorkspace(ws.Dir)
+	a.selectedPlan = "smoke"
+	t.Setenv("BUOY_DATA_DIR", lib.Dir)
+	a.reload()
 
 	if len(a.cells) != 0 {
-		t.Errorf("cells survived the workspace switch: %+v", a.cells)
+		t.Errorf("cells survived the reload: %+v", a.cells)
 	}
 	if len(a.runs) != 0 {
-		t.Errorf("runs survived the workspace switch: %+v", a.runs)
+		t.Errorf("runs survived the reload: %+v", a.runs)
 	}
 	if (a.summary != engine.Summary{}) {
-		t.Errorf("summary survived the workspace switch: %+v", a.summary)
+		t.Errorf("summary survived the reload: %+v", a.summary)
 	}
 	if a.running {
-		t.Error("running survived the workspace switch")
+		t.Error("running survived the reload")
 	}
-	if len(a.selectedSets) != 0 {
-		t.Errorf("selectedSets survived the workspace switch: %+v", a.selectedSets)
+	if !a.selectedSets["set-a"] {
+		t.Errorf("selectedSets lost on reload: %+v", a.selectedSets)
+	}
+	if a.selectedPlan != "smoke" {
+		t.Errorf("selectedPlan lost on reload: %q", a.selectedPlan)
 	}
 	if len(a.unlocked) != 0 {
-		t.Errorf("unlocked survived the workspace switch: %+v", a.unlocked)
+		t.Errorf("unlocked survived the reload: %+v", a.unlocked)
 	}
 }
 
@@ -202,19 +209,19 @@ func TestStartRunLightsEveryCellAgainstLiveBroker(t *testing.T) {
 	echoResponder(t, host, port)
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "targets.yaml"), fmt.Sprintf(`
-targets:
+	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
+environments:
   - id: good
     labels:
       region: 欧洲
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "5"
   - id: unreachable
     labels:
       region: 亚洲
-    broker:
+    connect:
       host: 127.0.0.1
       port: 1
       protocol: "5"
@@ -232,11 +239,11 @@ connectTimeoutMs: 1000
 param_sets:
   - id: set-a
     name: 常规参数
-    values:
+    params:
       hz: "440"
   - id: set-b
     name: 空参数
-    values:
+    params:
       other: "x"
 `)
 	writeFile(t, filepath.Join(suitesDir, "beacon.yaml"), `
@@ -252,7 +259,7 @@ cases:
       - name: send
         publish:
           topic: beacon/req
-          payload: '{"hz":"{{inputs.hz}}"}'
+          payload: '{"hz":"{{params.hz}}"}'
         wait:
           mode: subscribe
           topic: beacon/res
@@ -263,13 +270,13 @@ cases:
             expected: "440"
 `)
 
-	ws, _, err := OpenWorkspace(dir)
+	lib, _, err := LoadLibrary(dir)
 	if err != nil {
-		t.Fatalf("OpenWorkspace: %v", err)
+		t.Fatalf("LoadLibrary: %v", err)
 	}
 	api := &API{creds: creds.Chain{}}
-	api.setWorkspace(ws, dir)
-	a := &app{ws: ws, section: "results", api: api}
+	api.setLibrary(lib)
+	a := &app{lib: lib, section: "reports", api: api}
 
 	a.startRun()
 	if !a.running {
@@ -286,11 +293,11 @@ cases:
 	}
 
 	want := map[cellKey]engine.Status{
-		{CaseID: "ok", ParamSetID: "set-a", TargetID: "good"}:        engine.Pass,
-		{CaseID: "ok", ParamSetID: "set-a", TargetID: "unreachable"}: engine.Error,
+		{CaseID: "ok", ParamSetID: "set-a", EnvID: "good"}:        engine.Pass,
+		{CaseID: "ok", ParamSetID: "set-a", EnvID: "unreachable"}: engine.Error,
 		// 缺必填参数的那一格阻塞，而不是整轮拒绝启动。
-		{CaseID: "ok", ParamSetID: "set-b", TargetID: "good"}:        engine.Blocked,
-		{CaseID: "ok", ParamSetID: "set-b", TargetID: "unreachable"}: engine.Blocked,
+		{CaseID: "ok", ParamSetID: "set-b", EnvID: "good"}:        engine.Blocked,
+		{CaseID: "ok", ParamSetID: "set-b", EnvID: "unreachable"}: engine.Blocked,
 	}
 	for k, st := range want {
 		got := a.cells[k]
@@ -300,7 +307,7 @@ cases:
 	}
 	// A blocked cell without its reason is indistinguishable from one nobody
 	// looked at.
-	if note := a.cells[cellKey{CaseID: "ok", ParamSetID: "set-b", TargetID: "good"}].Note; note == "" {
+	if note := a.cells[cellKey{CaseID: "ok", ParamSetID: "set-b", EnvID: "good"}].Note; note == "" {
 		t.Error("blocked cell carries no reason")
 	}
 	if a.summary.Total != len(want) || a.summary.Passed != 1 || a.summary.Blocked != 2 {
@@ -315,14 +322,14 @@ func TestCancelDuringLiveRunIsRaceFree(t *testing.T) {
 	host, port := testbroker.Start(t)
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "targets.yaml"), fmt.Sprintf(`
-targets:
+	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
+environments:
   - id: a
-    broker: {host: %s, port: %d, protocol: "5"}
+    connect: {host: %s, port: %d, protocol: "5"}
   - id: b
-    broker: {host: %s, port: %d, protocol: "5"}
+    connect: {host: %s, port: %d, protocol: "5"}
   - id: c
-    broker: {host: %s, port: %d, protocol: "5"}
+    connect: {host: %s, port: %d, protocol: "5"}
 defaultTimeoutMs: 4000
 connectTimeoutMs: 2000
 `, host, port, host, port, host, port))
@@ -346,13 +353,13 @@ cases:
           topic: quiet/res
 `)
 
-	ws, _, err := OpenWorkspace(dir)
+	lib, _, err := LoadLibrary(dir)
 	if err != nil {
-		t.Fatalf("OpenWorkspace: %v", err)
+		t.Fatalf("LoadLibrary: %v", err)
 	}
 	api := &API{creds: creds.Chain{}}
-	api.setWorkspace(ws, dir)
-	a := &app{ws: ws, section: "results", api: api}
+	api.setLibrary(lib)
+	a := &app{lib: lib, section: "reports", api: api}
 
 	a.startRun()
 	// Drain a few frames while the run is in flight, as the window would.

@@ -18,7 +18,7 @@ import (
 // ---------------------------------------------------------------------------
 // User-facing message templates (centralized for future i18n)
 //
-// 面板读的人是开发，但界面自己的标签仍然不说协议词汇（规格 §5 的反目标）。
+// 面板读的人是开发，但界面自己的标签仍然不说协议词汇（规格 §5 的反环境）。
 // 报文内容里出现的字段名是数据，不是界面文案，不受这一条约束。
 // ---------------------------------------------------------------------------
 
@@ -178,13 +178,13 @@ func textView(raw []byte) string {
 // ---------------------------------------------------------------------------
 
 // paramSetName is the name the user gave a parameter set, falling back to its
-// ID. 匿名参数集（工作区没有定义参数集）没有名字，也没有上下文可标。
+// ID. 匿名参数集（没有定义参数集）没有名字，也没有上下文可标。
 func (a *app) paramSetName(id string) string {
 	if id == "" {
 		return ""
 	}
-	if a.ws != nil {
-		for _, ps := range a.ws.ParamSets {
+	if a.lib != nil {
+		for _, ps := range a.lib.ParamSets {
 			if ps.ID == id {
 				if ps.Name != "" {
 					return ps.Name
@@ -200,28 +200,21 @@ func (a *app) paramSetName(id string) string {
 // View
 // ---------------------------------------------------------------------------
 
-const (
-	detailGap        float32 = 12
-	detailTitleSize  float32 = 12
-	detailBodySize   float32 = 11
-	detailPanelRadiu float32 = 4
-)
-
 // detailView is the third step of the drill-down: 矩阵（哪几格挂了）→ 泳道
 // （时间花在哪一步）→ 这里（这一步到底发生了什么）。
 //
 // stepIndex == -1 是连接段：那一格没有任何业务步骤，它的结论全在连接层，而
 // 它恰恰是用户最需要点进来的一种格子。
-func (a *app) detailView(c *ui.Context, k cellKey, stepIndex int) {
-	run := a.findRun(k)
+func (a *app) detailView(c *ui.Context, rep reportView, k cellKey, stepIndex int) {
+	run := rep.findRun(k)
 	if run == nil {
 		ui.Text(c, msgDetailNoResult()).TextColor(c.Theme().TextMuted)
 		return
 	}
 	a.syncDetailTabs(k, stepIndex, run)
 
-	ui.Column(c).Gap(detailGap).Children(func() {
-		a.detailHeader(c, k, stepIndex, run)
+	ui.Column(c).Gap(a.t().Space(2.5)).Children(func() {
+		a.detailHeader(c, rep, k, stepIndex, run)
 
 		if stepIndex < 0 || stepIndex >= len(run.Steps) {
 			a.connectionDetail(c, run)
@@ -229,15 +222,21 @@ func (a *app) detailView(c *ui.Context, k cellKey, stepIndex int) {
 			a.stepDetail(c, run.Steps[stepIndex])
 		}
 
-		a.divergenceLine(c, k, stepIndex)
+		// 「同一时刻其他环境」和「复制为 Markdown」都要整份报告才算得出来，
+		// 而两者现在都只拿得到本次运行那一份（api.divergences / FailureReport
+		// 读的是 api.lastReport）。存档报告上画出来就是拿这一轮的结论去解释
+		// 另一轮的那一格。存档接上真实存储、带上完整报告之后，这个条件去掉。
+		if rep.Live {
+			a.divergenceLine(c, k, stepIndex)
+		}
 	})
 }
 
 // findRun locates the CaseRun for one cell among the current run's results.
-func (a *app) findRun(k cellKey) *engine.CaseRun {
-	for i := range a.runs {
-		r := &a.runs[i]
-		if r.CaseID == k.CaseID && r.ParamSetID == k.ParamSetID && r.TargetID == k.TargetID {
+func (rep reportView) findRun(k cellKey) *engine.CaseRun {
+	for i := range rep.Runs {
+		r := &rep.Runs[i]
+		if r.CaseID == k.CaseID && r.ParamSetID == k.ParamSetID && r.EnvID == k.EnvID {
 			return r
 		}
 	}
@@ -266,7 +265,7 @@ func (a *app) syncDetailTabs(k cellKey, stepIndex int, run *engine.CaseRun) {
 
 // detailHeader is the one line above the three columns: which step this is,
 // how it ended, and the button that turns it into something pasteable.
-func (a *app) detailHeader(c *ui.Context, k cellKey, stepIndex int, run *engine.CaseRun) {
+func (a *app) detailHeader(c *ui.Context, rep reportView, k cellKey, stepIndex int, run *engine.CaseRun) {
 	name, st := msgConnectionStep(), run.Connection.Status
 	if stepIndex >= 0 && stepIndex < len(run.Steps) {
 		step := run.Steps[stepIndex]
@@ -276,29 +275,34 @@ func (a *app) detailHeader(c *ui.Context, k cellKey, stepIndex int, run *engine.
 		}
 	}
 
-	ui.Row(c).Gap(detailGap).Children(func() {
-		ui.Text(c, msgDetailHeader(name, st)).SingleLine().FontSize(detailTitleSize).Bold()
-		if ui.Button(c.Key("detail-copy"), msgCopyMarkdown()).Clicked() {
-			a.copyFailureMarkdown(c, k, stepIndex)
+	ui.Row(c).Gap(a.t().Space(2.5)).Children(func() {
+		ui.Text(c, msgDetailHeader(name, st)).SingleLine().FontSize(a.t().Text.Body).Bold()
+		// 复制按钮只在本次运行上出现，理由同 detailView 里的那段注释：
+		// FailureReport 读的是本次那份报告，在存档上按下去交出的是另一轮的
+		// 文字——粘进缺陷单就是一条错的结论。
+		if rep.Live {
+			if ui.Button(c.Key("detail-copy"), msgCopyMarkdown()).Clicked() {
+				a.copyFailureMarkdown(c, k, stepIndex)
+			}
 		}
 		if a.detailCopyNote != "" {
 			ui.Text(c, a.detailCopyNote).SingleLine().
-				FontSize(detailBodySize).TextColor(c.Theme().TextMuted)
+				FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
 		}
 	})
 }
 
 // copyFailureMarkdown puts the core/report rendering of this failure on the
-// clipboard — the same Markdown the CLI and the old frontend produce, 同一时刻
+// clipboard — the same Markdown the CLI produces, 同一时刻
 // 其他环境那一行包含在内。
 //
-// ParamSetID 必须是这一格的参数集：同一个 (目标, 用例) 在一份报告里每个参数集
+// ParamSetID 必须是这一格的参数集：同一个 (环境, 用例) 在一份报告里每个参数集
 // 出现一次，传空串会一条都匹配不上，而不是「宽松一点」。
 func (a *app) copyFailureMarkdown(c *ui.Context, k cellKey, stepIndex int) {
 	if a.api == nil {
 		return
 	}
-	md, err := a.api.FailureReport(k.TargetID, k.CaseID, k.ParamSetID, stepIndex)
+	md, err := a.api.FailureReport(k.EnvID, k.CaseID, k.ParamSetID, stepIndex)
 	if err != nil {
 		// 失败时不写剪贴板：交出一句错误文案，比让用户把它粘进缺陷单更好。
 		a.detailCopyNote = err.Error()
@@ -312,19 +316,20 @@ func (a *app) copyFailureMarkdown(c *ui.Context, k cellKey, stepIndex int) {
 // one sentence, its technical detail, and the engine's note for a cell that
 // was deliberately skipped.
 func (a *app) connectionDetail(c *ui.Context, run *engine.CaseRun) {
-	theme := *c.Theme()
+	// th，不是 theme：theme 是配色包的名字。
+	th := *c.Theme()
 	ui.Column(c).Gap(4).Children(func() {
 		conn := run.Connection
 		switch {
 		case conn.Error != "":
-			ui.Text(c, conn.Error).TextColor(theme.Danger)
+			ui.Text(c, conn.Error).TextColor(th.Danger)
 		case run.Note != "":
-			ui.Text(c, run.Note).TextColor(theme.TextMuted)
+			ui.Text(c, run.Note).TextColor(th.TextMuted)
 		default:
-			ui.Text(c, statusText(conn.Status)).TextColor(theme.TextMuted)
+			ui.Text(c, statusText(conn.Status)).TextColor(th.TextMuted)
 		}
 		if conn.Detail != "" {
-			ui.Text(c, conn.Detail).FontSize(detailBodySize).TextColor(theme.TextMuted)
+			ui.Text(c, conn.Detail).FontSize(a.t().Text.Meta).TextColor(th.TextMuted)
 		}
 	})
 }
@@ -333,10 +338,10 @@ func (a *app) connectionDetail(c *ui.Context, run *engine.CaseRun) {
 // was checked against it.
 func (a *app) stepDetail(c *ui.Context, step engine.StepRun) {
 	failed := failedFields(step)
-	ui.Row(c).Gap(detailGap).Children(func() {
+	ui.Row(c).Gap(a.t().Space(2.5)).Children(func() {
 		a.payloadColumn(c, "sent", msgDetailSent(), step.Sent, &a.detailSentTab, nil, msgDetailNoMessage())
 		a.payloadColumn(c, "recv", msgDetailReceived(), step.Received, &a.detailRecvTab, failed, msgDetailNoResponse())
-		assertionColumn(c, step)
+		a.assertionColumn(c, step)
 	})
 }
 
@@ -351,32 +356,33 @@ func (a *app) payloadColumn(
 	failed []string,
 	emptyText string,
 ) {
-	theme := *c.Theme()
+	// th，不是 theme：theme 是配色包的名字。
+	th := *c.Theme()
 	ui.Column(c).Grow(1).Gap(4).Children(func() {
-		ui.Text(c, title).SingleLine().FontSize(detailTitleSize).Bold()
+		ui.Text(c, title).SingleLine().FontSize(a.t().Text.Body).Bold()
 		if m == nil {
-			ui.Text(c, emptyText).FontSize(detailBodySize).TextColor(theme.TextMuted)
+			ui.Text(c, emptyText).FontSize(a.t().Text.Meta).TextColor(th.TextMuted)
 			return
 		}
 		ui.Text(c, msgDetailTopic()+"："+m.Topic).
-			SingleLine().FontSize(detailBodySize).TextColor(theme.TextMuted)
+			SingleLine().FontSize(a.t().Text.Meta).TextColor(th.TextMuted)
 
 		ui.Tabs(c.Key("detail-tabs-"+key), tab, msgTabStructured(), msgTabHex(), msgTabText())
 
-		ui.Box(c).Background(theme.Surface).Radius(detailPanelRadiu).Children(func() {
+		a.card(c, ui.Box(c)).Children(func() {
 			switch *tab {
 			case tabHex:
-				ui.Text(c, hexView(m.Raw)).FontSize(detailBodySize)
+				ui.Text(c, hexView(m.Raw)).FontSize(a.t().Text.Meta)
 			case tabText:
-				ui.Text(c, textView(m.Raw)).FontSize(detailBodySize)
+				ui.Text(c, textView(m.Raw)).FontSize(a.t().Text.Meta)
 			default:
 				if m.Body == nil {
 					ui.Text(c, msgUndecodable()).
-						FontSize(detailBodySize).TextColor(theme.TextMuted)
+						FontSize(a.t().Text.Meta).TextColor(th.TextMuted)
 					return
 				}
-				ui.RichText(c, jsonSpans(m.Body, failed, failedFieldColor(theme))...).
-					FontSize(detailBodySize)
+				ui.RichText(c, jsonSpans(m.Body, failed, failedFieldColor(th))...).
+					FontSize(a.t().Text.Meta)
 			}
 		})
 	})
@@ -385,30 +391,31 @@ func (a *app) payloadColumn(
 // assertionColumn lists every check this step ran, failed ones first in color.
 // 通过的检查也列出来：一条「全都查过了，只有这一条不对」的清单，比只写失败的
 // 那一条更能让人相信这个结论。
-func assertionColumn(c *ui.Context, step engine.StepRun) {
-	theme := *c.Theme()
+func (a *app) assertionColumn(c *ui.Context, step engine.StepRun) {
+	// th，不是 theme：theme 是配色包的名字。
+	th := *c.Theme()
 	ui.Column(c).Grow(1).Gap(4).Children(func() {
-		ui.Text(c, msgDetailAssertions()).SingleLine().FontSize(detailTitleSize).Bold()
+		ui.Text(c, msgDetailAssertions()).SingleLine().FontSize(a.t().Text.Body).Bold()
 		if len(step.Assertions) == 0 {
-			ui.Text(c, msgDetailNoAssertions()).FontSize(detailBodySize).TextColor(theme.TextMuted)
+			ui.Text(c, msgDetailNoAssertions()).FontSize(a.t().Text.Meta).TextColor(th.TextMuted)
 			if step.Error != "" {
-				ui.Text(c, step.Error).FontSize(detailBodySize).TextColor(theme.Danger)
+				ui.Text(c, step.Error).FontSize(a.t().Text.Meta).TextColor(th.Danger)
 			}
 			return
 		}
 		for _, r := range step.Assertions {
-			mark, color := msgAssertPassMark(), theme.TextMuted
+			mark, color := msgAssertPassMark(), th.TextMuted
 			if !r.Passed {
-				mark, color = msgAssertFailMark(), theme.Danger
+				mark, color = msgAssertFailMark(), th.Danger
 			}
-			ui.Text(c, mark+" "+r.Message).FontSize(detailBodySize).TextColor(color)
+			ui.Text(c, mark+" "+r.Message).FontSize(a.t().Text.Meta).TextColor(color)
 			if !r.Passed && r.Expected != "" && r.Actual != "" {
 				ui.Text(c, msgExpectedActual(r.Expected, r.Actual)).
-					FontSize(detailBodySize).TextColor(theme.TextMuted)
+					FontSize(a.t().Text.Meta).TextColor(th.TextMuted)
 			}
 		}
 		if step.Error != "" {
-			ui.Text(c, step.Error).FontSize(detailBodySize).TextColor(theme.Danger)
+			ui.Text(c, step.Error).FontSize(a.t().Text.Meta).TextColor(th.Danger)
 		}
 	})
 }
@@ -424,7 +431,7 @@ func (a *app) divergenceLine(c *ui.Context, k cellKey, stepIndex int) {
 		return
 	}
 	d := report.Match(a.api.divergences(), report.Selection{
-		TargetID:   k.TargetID,
+		EnvID:      k.EnvID,
 		CaseID:     k.CaseID,
 		ParamSetID: k.ParamSetID,
 		StepIndex:  stepIndex,
@@ -432,7 +439,8 @@ func (a *app) divergenceLine(c *ui.Context, k cellKey, stepIndex int) {
 	if d == nil {
 		return
 	}
-	theme := *c.Theme()
+	// th，不是 theme：theme 是配色包的名字。
+	th := *c.Theme()
 	ui.Column(c).Gap(2).Children(func() {
 		// 标签和结论都来自 core/report：面板显示的和「复制为 Markdown」交出的
 		// 必须是同一份判断、同一份措辞。在这里重写一遍文案，就等于让用户在
@@ -441,10 +449,10 @@ func (a *app) divergenceLine(c *ui.Context, k cellKey, stepIndex int) {
 		// 排版是面板自己的事：缺陷单那一行用 Markdown 的加粗标记，界面上写
 		// 星号只会让用户看见星号，所以这里按中文排版用全角冒号。
 		ui.Text(c, report.CrossTargetLabel()+"："+report.CrossTargetLine(d)).
-			FontSize(detailBodySize)
+			FontSize(a.t().Text.Meta)
 		if name := a.paramSetName(d.ParamSetID); name != "" {
 			ui.Text(c, msgParamSetContext(name)).
-				SingleLine().FontSize(detailBodySize).TextColor(theme.TextMuted)
+				SingleLine().FontSize(a.t().Text.Meta).TextColor(th.TextMuted)
 		}
 	})
 }

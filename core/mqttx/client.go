@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/message"
 )
 
@@ -93,7 +94,7 @@ func msgIncomingFull() string {
 }
 func msgV311NoProperties(host string, port int, topic string) string {
 	return fmt.Sprintf("%s:%d 发布到 %s 失败: 消息包含 ResponseTopic 或 CorrelationData，"+
-		"但 MQTT 3.1.1 不支持这些字段，该步骤需要 MQTT 5 目标", host, port, topic)
+		"但 MQTT 3.1.1 不支持这些字段，该步骤需要 MQTT 5 环境", host, port, topic)
 }
 
 // msgSubackReason 把 MQTT 5 SUBACK reason code 翻译成人能读懂的中文。
@@ -125,14 +126,11 @@ func msgSubackReason(code byte) string {
 // DefaultConnectTimeout 是未显式配置时的连接超时。
 const DefaultConnectTimeout = 10 * time.Second
 
-// Options 配置一个 MQTT 连接。
+// Options 配置一个 MQTT 连接。连接参数就是 config.ConnectParams 本身——不在
+// 这里另列一份字段（统一连接参数结构 spec 的反目标）。内嵌的字段必须已经是
+// 具体值：模板由引擎渲染，CredentialRef 由引擎解析，这里一概不看。
 type Options struct {
-	Host     string
-	Port     int
-	TLS      bool
-	Protocol string // "3.1.1" | "5"
-	ClientID string
-	Username string
+	config.ConnectParams
 	Password string
 	// ConnectTimeout 是建立连接（含 TCP、TLS 与 MQTT 握手）的期限。
 	// 零值表示 DefaultConnectTimeout。两种协议必须用同一个期限，否则

@@ -1,0 +1,14 @@
+defaultTimeoutMs: 5000
+environments:
+  - id: e1a2b3
+    name: 美西预发
+    connect:
+      host: broker-1.example.com
+      port: 1883
+      protocol: "5"
+  - id: c4d5e6
+    name: 美西预发
+    connect:
+      host: broker-2.example.com
+      port: 1883
+      protocol: "5"

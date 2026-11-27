@@ -16,7 +16,7 @@ import (
 // 这个事实此前只存在于事件的有无里（引擎只在真拨过号时才发 Connected），
 // 于是任何不走实时事件流的消费方——从磁盘重建的历史报告首当其冲——都分辨不出
 // 「拨号失败」和「从未拨号」：两者的 Connected 都是 false。泳道必须分得出，
-// 一个花了 300ms 连不上的目标和一个根本没拨号的目标画出来的形状不一样。
+// 一个花了 300ms 连不上的环境和一个根本没拨号的环境画出来的形状不一样。
 //
 // Dialed 与 Connected 是两件事：
 //   - 拨号失败                      → Dialed==true,  Connected==false
@@ -31,9 +31,9 @@ func TestDialFailureIsDialedButNotConnected(t *testing.T) {
 		ConnectTimeoutMS: 500,
 		ClientIDPrefix:   "buoy-test",
 	}
-	target := config.Target{
-		ID:     "tgt-dead",
-		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: deadPort(t), Protocol: "5"},
+	target := config.Environment{
+		ID:      "tgt-dead",
+		Connect: config.ConnectParams{Host: "127.0.0.1", Port: deadPort(t), Protocol: "5"},
 	}
 	tc := suite.Case{ID: "c1", Steps: []suite.Step{{
 		Name: "s1", Wait: suite.Wait{Mode: "subscribe", Topic: "x"},
@@ -47,7 +47,7 @@ func TestDialFailureIsDialedButNotConnected(t *testing.T) {
 		t.Errorf("拨号失败的 ConnResult.Dialed = false，期望 true（确实拨过号）: %+v", conn)
 	}
 	if conn.Connected {
-		t.Errorf("连不上的目标 Connected = true: %+v", conn)
+		t.Errorf("连不上的环境 Connected = true: %+v", conn)
 	}
 	if conn.Elapsed <= 0 {
 		t.Errorf("拨号失败的 Elapsed = %v，期望非零（这段耗时真的花掉了）", conn.Elapsed)
@@ -57,12 +57,12 @@ func TestDialFailureIsDialedButNotConnected(t *testing.T) {
 	}
 }
 
-// TestBlockedTargetIsNotDialed：受保护未解锁的目标在拨号之前就短路了。
+// TestBlockedTargetIsNotDialed：受保护未解锁的环境在拨号之前就短路了。
 // 这一格没有发生任何网络 I/O，Dialed 必须是 false——哪怕 broker 就在那里听着。
 func TestBlockedTargetIsNotDialed(t *testing.T) {
 	h, p := testbroker.Start(t)
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("tgt-protected", h, p, true)},
+		Environments:     []config.Environment{makeTarget("tgt-protected", h, p, true)},
 		DefaultTimeoutMS: 1000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -94,9 +94,9 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 
 	t.Run("缺必填参数", func(t *testing.T) {
 		cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
-		target := config.Target{
-			ID:     "tgt-a",
-			Broker: config.BrokerConfig{Host: h, Port: p, Protocol: "5"},
+		target := config.Environment{
+			ID:      "tgt-a",
+			Connect: config.ConnectParams{Host: h, Port: p, Protocol: "5"},
 		}
 		tc := suite.Case{
 			ID:     "c1",
@@ -119,9 +119,9 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 
 	t.Run("协议预检失败", func(t *testing.T) {
 		cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
-		target := config.Target{
-			ID:     "tgt-311",
-			Broker: config.BrokerConfig{Host: h, Port: p, Protocol: "3.1.1"},
+		target := config.Environment{
+			ID:      "tgt-311",
+			Connect: config.ConnectParams{Host: h, Port: p, Protocol: "3.1.1"},
 		}
 		tc := suite.Case{ID: "c1", Steps: []suite.Step{{
 			Name: "s1", Wait: suite.Wait{Mode: "correlation", Topic: "x"},
@@ -140,9 +140,9 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 
 	t.Run("凭证解析失败", func(t *testing.T) {
 		cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
-		target := config.Target{
+		target := config.Environment{
 			ID: "tgt-cred",
-			Broker: config.BrokerConfig{
+			Connect: config.ConnectParams{
 				Host: h, Port: p, Protocol: "5", CredentialRef: "没这个凭证",
 			},
 		}
@@ -168,7 +168,7 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 // 两种表达，分叉就意味着实时泳道和历史泳道会画出两种形状。
 func TestConnectedEventCarriesDialed(t *testing.T) {
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("tgt-dead", "127.0.0.1", 1, false)},
+		Environments:     []config.Environment{makeTarget("tgt-dead", "127.0.0.1", 1, false)},
 		DefaultTimeoutMS: 500,
 		ConnectTimeoutMS: 500,
 		ClientIDPrefix:   "buoy-test",

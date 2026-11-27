@@ -22,8 +22,8 @@ func scope() vars.Scope {
 	return vars.Scope{}
 }
 
-func scopeWithEnv(k, v string) vars.Scope {
-	return vars.Scope{Env: map[string]string{k: v}}
+func scopeWithParam(k, v string) vars.Scope {
+	return vars.Scope{Params: map[string]string{k: v}}
 }
 
 // --- Equals ---
@@ -55,9 +55,9 @@ func TestEqualsPassAndFail(t *testing.T) {
 
 func TestEqualsRendersExpectedTemplate(t *testing.T) {
 	m := msg(map[string]any{"ttl": float64(300)})
-	s := scopeWithEnv("expected_ttl", "300")
+	s := scopeWithParam("expected_ttl", "300")
 
-	r, err := Evaluate(Assertion{Path: "body.ttl", Kind: Equals, Expected: "{{env.expected_ttl}}"}, m, s)
+	r, err := Evaluate(Assertion{Path: "body.ttl", Kind: Equals, Expected: "{{params.expected_ttl}}"}, m, s)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

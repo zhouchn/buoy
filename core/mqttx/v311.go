@@ -2,8 +2,10 @@ package mqttx
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"sync"
 	"time"
 
@@ -29,18 +31,27 @@ func dialV311(ctx context.Context, o Options) (Client, error) {
 
 	opts := pahov3.NewClientOptions()
 
-	scheme := "tcp"
-	if o.TLS {
-		scheme = "tls"
-		opts.SetTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12})
+	// 证书读不出来在这里就报，不等 paho 拨号时才吞成一句网络错误。
+	if o.Secure() {
+		if _, err := tlsConfig(o.ConnectParams); err != nil {
+			return nil, err
+		}
 	}
-	opts.AddBroker(fmt.Sprintf("%s://%s:%d", scheme, o.Host, o.Port))
+	// 拨号交给 dialBroker（与 v5 同一条路径，不读代理环境变量）；这个地址只
+	// 是 paho 要的一个名字，scheme 用 tcp 让它不另做 TLS / WS 的事。
+	opts.AddBroker("tcp://" + net.JoinHostPort(o.Host, strconv.Itoa(o.Port)))
+	opts.SetCustomOpenConnectionFn(func(*url.URL, pahov3.ClientOptions) (net.Conn, error) {
+		return dialBroker(ctx, o.ConnectParams)
+	})
 	opts.SetClientID(o.ClientID)
-	opts.SetCleanSession(true)
+	opts.SetCleanSession(o.CleanStart())
 	opts.SetAutoReconnect(false)
 	opts.SetConnectRetry(false)
 	opts.SetConnectTimeout(o.connectTimeout())
-	opts.SetKeepAlive(30 * time.Second)
+	opts.SetKeepAlive(time.Duration(o.KeepAlive()) * time.Second)
+	if w := o.Will; w != nil {
+		opts.SetWill(w.Topic, w.Payload, w.QoS, w.Retain)
+	}
 
 	if o.Username != "" {
 		opts.SetUsername(o.Username)

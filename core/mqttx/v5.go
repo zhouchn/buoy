@@ -2,14 +2,15 @@ package mqttx
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"net"
 	"sync"
 	"time"
 
+	"github.com/eclipse/paho.golang/packets"
 	"github.com/eclipse/paho.golang/paho"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/message"
 )
 
@@ -25,25 +26,37 @@ type clientV5 struct {
 func dialV5(ctx context.Context, o Options) (Client, error) {
 	// 拨号和 MQTT 握手都在这个期限内完成；没有它，一个端口通但不回 CONNACK
 	// 的 broker 会把调用方挂到操作系统的 TCP 超时（约两分钟），而同一批里的
-	// 3.1.1 目标 10 秒就报出来了。
+	// 3.1.1 环境 10 秒就报出来了。
 	ctx, cancel := context.WithTimeout(ctx, o.connectTimeout())
 	defer cancel()
 
-	addr := fmt.Sprintf("%s:%d", o.Host, o.Port)
-
-	var conn net.Conn
-	var err error
-	if o.TLS {
-		conn, err = (&tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12}}).DialContext(ctx, "tcp", addr)
-	} else {
-		var d net.Dialer
-		conn, err = d.DialContext(ctx, "tcp", addr)
-	}
+	conn, err := dialBroker(ctx, o.ConnectParams)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", msgDialFailed(o.Host, o.Port), err)
+		return nil, err
+	}
+
+	if w := o.Will; w != nil && needsWillFix(*w) {
+		conn = newWillFixConn(conn, willPacketProperties(*w))
 	}
 
 	inc := newIncoming()
+	// aliases maps the topic aliases the broker assigns to their topics.
+	// 声明了 topicAliasMax，broker 就会在第二条起只发别名、主题留空；paho 只管
+	// 发出去的别名，收进来的要自己还原，否则等待步骤对不上主题。
+	aliases := map[uint16]string{}
+	var aliasMu sync.Mutex
+	resolve := func(topic string, props *paho.PublishProperties) string {
+		if props == nil || props.TopicAlias == nil {
+			return topic
+		}
+		aliasMu.Lock()
+		defer aliasMu.Unlock()
+		if topic != "" {
+			aliases[*props.TopicAlias] = topic
+			return topic
+		}
+		return aliases[*props.TopicAlias]
+	}
 
 	cfg := paho.ClientConfig{
 		Conn:     conn,
@@ -51,7 +64,7 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 		OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 			func(pr paho.PublishReceived) (bool, error) {
 				msg := &message.Message{
-					Topic: pr.Packet.Topic,
+					Topic: resolve(pr.Packet.Topic, pr.Packet.Properties),
 					Raw:   pr.Packet.Payload,
 					At:    time.Now(),
 				}
@@ -83,9 +96,14 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 	c := paho.NewClient(cfg)
 
 	cp := &paho.Connect{
-		CleanStart: true,
+		CleanStart: o.CleanStart(),
 		ClientID:   o.ClientID,
-		KeepAlive:  30,
+		KeepAlive:  uint16(o.KeepAlive()),
+		Properties: connectProperties(o.ConnectParams),
+	}
+	if w := o.Will; w != nil {
+		cp.WillMessage = &paho.WillMessage{Topic: w.Topic, Payload: []byte(w.Payload), QoS: w.QoS, Retain: w.Retain}
+		cp.WillProperties = willProperties(*w)
 	}
 	if o.Username != "" {
 		cp.Username = o.Username
@@ -164,4 +182,76 @@ func (c *clientV5) Close() error {
 		}
 	})
 	return nil
+}
+
+// connectProperties are the MQTT 5 CONNECT properties p asks for. 没设的字段不发，
+// 由 broker 取协议默认值。
+func connectProperties(p config.ConnectParams) *paho.ConnectProperties {
+	// RequestProblemInfo 在 paho 里是 bool，false 会被显式发成 0；协议默认是 1，
+	// 所以没配时要给 true。
+	cp := &paho.ConnectProperties{RequestProblemInfo: true}
+	if s := p.Session; s != nil {
+		if s.ExpirySec > 0 {
+			cp.SessionExpiryInterval = paho.Uint32(uint32(s.ExpirySec))
+		}
+		if s.ReceiveMax > 0 {
+			v := uint16(s.ReceiveMax)
+			cp.ReceiveMaximum = &v
+		}
+		if s.MaxPacketSize > 0 {
+			cp.MaximumPacketSize = paho.Uint32(uint32(s.MaxPacketSize))
+		}
+		if s.TopicAliasMax > 0 {
+			v := uint16(s.TopicAliasMax)
+			cp.TopicAliasMaximum = &v
+		}
+		cp.RequestResponseInfo = s.RequestResponseInfo
+		if s.RequestProblemInfo != nil {
+			cp.RequestProblemInfo = *s.RequestProblemInfo
+		}
+	}
+	if p.V5 != nil {
+		for _, kv := range p.V5.UserProperties {
+			cp.User = append(cp.User, paho.UserProperty{Key: kv.Key, Value: kv.Value})
+		}
+	}
+	return cp
+}
+
+// willProperties are the MQTT 5 properties of the will.
+func willProperties(w config.WillParams) *paho.WillProperties {
+	wp := &paho.WillProperties{ContentType: w.ContentType, ResponseTopic: w.ResponseTopic}
+	if w.DelaySec > 0 {
+		wp.WillDelayInterval = paho.Uint32(uint32(w.DelaySec))
+	}
+	if w.ExpirySec > 0 {
+		wp.MessageExpiry = paho.Uint32(uint32(w.ExpirySec))
+	}
+	if w.CorrelationData != "" {
+		wp.CorrelationData = []byte(w.CorrelationData)
+	}
+	if w.PayloadUTF8 {
+		one := byte(1)
+		wp.PayloadFormat = &one
+	}
+	return wp
+}
+
+// needsWillFix reports whether w has will properties paho would drop (see
+// willFixConn).
+func needsWillFix(w config.WillParams) bool {
+	return w.ExpirySec > 0 || w.ContentType != "" || w.ResponseTopic != "" || w.CorrelationData != "" || w.PayloadUTF8
+}
+
+// willPacketProperties are w's will properties as willFixConn encodes them.
+func willPacketProperties(w config.WillParams) *packets.Properties {
+	wp := willProperties(w)
+	return &packets.Properties{
+		WillDelayInterval: wp.WillDelayInterval,
+		PayloadFormat:     wp.PayloadFormat,
+		MessageExpiry:     wp.MessageExpiry,
+		ContentType:       wp.ContentType,
+		ResponseTopic:     wp.ResponseTopic,
+		CorrelationData:   wp.CorrelationData,
+	}
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
@@ -18,7 +19,7 @@ func msgStartRun() string  { return "跑一轮" }
 func msgCancelRun() string { return "取消" }
 func msgRunning() string   { return "正在运行…" }
 func msgNothingToRun() string {
-	return "没有可跑的用例：这个工作区里还没有用例，或者参数集一个都没选"
+	return "没有可跑的：这个计划里没有用例或环境，或者参数集一个都没选"
 }
 
 // ---------------------------------------------------------------------------
@@ -90,31 +91,45 @@ func (in *runInbox) take() (runs []engine.CaseRun, rep *engine.RunReport, finish
 // Orchestration
 // ---------------------------------------------------------------------------
 
-// startRun kicks off a run of this workspace's cases against its targets and
-// returns at once. Progress arrives through the inbox; the matrix lights up
+// startRun kicks off a run of the selected plan's cases against its targets,
+// once per selected parameter set, and returns at once. Progress arrives through the inbox; the matrix lights up
 // cell by cell as the frames that drain it are built.
 func (a *app) startRun() {
-	if a.ws == nil || a.api == nil || a.running {
+	if a.lib == nil || a.api == nil || a.running {
 		return
 	}
-	var cases []suite.Case
-	for _, s := range a.ws.Suites {
-		cases = append(cases, s.Cases...)
-	}
+	p := a.currentPlan()
+	cases := a.lib.PlanCases(p)
+	targets := a.lib.PlanEnvs(p)
 	sets, ok := a.runParamSets()
-	if len(cases) == 0 || !ok {
+	// 计划列了环境却一个也没对上（全拼错了）：不能退回「空 = 全部」去跑所有
+	// 环境，那正是这个计划想避开的。
+	noTargets := len(p.Envs) > 0 && len(targets) == 0
+	if len(cases) == 0 || noTargets || !ok {
 		a.warnings = []string{msgNothingToRun()}
 		return
 	}
 
 	opts := engine.RunOptions{
-		// 空 TargetIDs = 全部目标。目标多选是 Task 11 的界面。
 		ParamSets: sets,
-		Unlock:    a.unlockAll(),
+	}
+	opts.Unlock = a.unlockedEnvs(targets)
+	// 解锁只管这一轮（spec §7.9「当轮显式解锁」）：交出去就清掉，下次跑一轮
+	// 要重新解锁，不会变成一劳永逸的开关。
+	a.unlocked = nil
+	// 计划没列环境 = 全部，交给引擎的「空 = 全部」；列了就把对上的那些传下去。
+	if len(p.Envs) > 0 {
+		for _, t := range targets {
+			opts.EnvIDs = append(opts.EnvIDs, t.ID)
+		}
 	}
 	if a.testLaunchHook != nil {
-		a.testLaunchHook(opts)
+		a.testLaunchHook(cases, opts)
 	}
+
+	// 按下「跑一轮」的人要看的是这一轮。停在一份存档上看着它一动不动，
+	// 是最容易让人以为「点了没反应」的一种。
+	a.showCurrentReport()
 
 	inbox := a.beginRun()
 	// services is copied out now: the sink closure runs on the engine's
@@ -146,11 +161,15 @@ func (a *app) startRun() {
 
 // beginRun clears the previous run's verdicts and arms a fresh inbox.
 //
-// 上一轮的格子必须在这一刻清空，而不是等新结论逐格盖上去：两轮的目标集合和
+// 上一轮的格子必须在这一刻清空，而不是等新结论逐格盖上去：两轮的环境集合和
 // 参数集可能不同，留下的旧格子会在新矩阵里冒充这一轮的结论。
 func (a *app) beginRun() *runInbox {
 	in := &runInbox{}
 	a.inbox = in
+	// 这一轮属于按下按钮那一刻的计划。之后换了工具栏上的计划，这一轮的
+	// 矩阵也不跟着换形状。
+	p := a.currentPlan()
+	a.runPlan = &p
 	a.cells = nil
 	a.runs = nil
 	a.summary = engine.Summary{}
@@ -175,21 +194,21 @@ func (a *app) drainRun() {
 			a.cells = make(map[cellKey]cellState, len(runs))
 		}
 		for _, cr := range runs {
-			a.cells[cellKey{CaseID: cr.CaseID, ParamSetID: cr.ParamSetID, TargetID: cr.TargetID}] =
+			a.cells[cellKey{CaseID: cr.CaseID, ParamSetID: cr.ParamSetID, EnvID: cr.EnvID}] =
 				cellState{Status: cr.Status, Note: cr.Note}
 		}
 		// 摘要用 engine.Summarize，不在这里另数一遍：桶的定义（尤其是未知
 		// 状态计入 Total 却不进任何具名桶）是 engine 的事，复制一份迟早分叉。
 		//
-		// 这是全量重算，规模前提是十几个目标 × 几十行，一帧一次，远在噪音
+		// 这是全量重算，规模前提是十几个环境 × 几十行，一帧一次，远在噪音
 		// 以下；而且它发生在 UI 线程的 drain 里，不是引擎持锁的回调里。
 		a.summary = engine.Summarize(a.runs)
 	}
 	if rep != nil {
 		// 报告是本轮的全部真相，包括从未发过事件的那些条目（比如拼错的
-		// 目标 ID）。摘要以它为准。
+		// 环境 ID）。摘要以它为准。
 		for _, cr := range rep.Cases {
-			k := cellKey{CaseID: cr.CaseID, ParamSetID: cr.ParamSetID, TargetID: cr.TargetID}
+			k := cellKey{CaseID: cr.CaseID, ParamSetID: cr.ParamSetID, EnvID: cr.EnvID}
 			if _, seen := a.cells[k]; seen {
 				continue
 			}
@@ -222,18 +241,18 @@ func (a *app) cancelRun() {
 }
 
 // runParamSets is the parameter sets the next run covers. ok is false when
-// the workspace has sets but the user has deselected all of them — there is
+// the library has sets but the user has deselected all of them — there is
 // nothing to run, which is not the same as 「没有参数集」.
 func (a *app) runParamSets() (sets []paramset.Set, ok bool) {
-	if a.ws == nil || len(a.ws.ParamSets) == 0 {
-		// 没有参数集的工作区：引擎把它当成一个匿名空参数集，矩阵也是。
+	if a.lib == nil || len(a.lib.ParamSets) == 0 {
+		// 没有参数集：引擎把它当成一个匿名空参数集，矩阵也是。
 		return nil, true
 	}
 	if len(a.selectedSets) == 0 {
 		// 零值即全选。
-		return a.ws.ParamSets, true
+		return a.lib.ParamSets, true
 	}
-	for _, s := range a.ws.ParamSets {
+	for _, s := range a.lib.ParamSets {
 		if a.selectedSets[s.ID] {
 			sets = append(sets, s)
 		}
@@ -241,31 +260,16 @@ func (a *app) runParamSets() (sets []paramset.Set, ok bool) {
 	return sets, len(sets) > 0
 }
 
-// unlockAll reports whether this run may touch protected targets.
-//
-// 这里有一处真实的接口缺陷，不是实现偷懒：engine.RunOptions.Unlock 是整轮一个
-// bool，而解锁是按目标的（a.unlocked）。在这个形状下只有两种映射，一种会把用户
-// 没解锁的受保护目标也跑掉，另一种会把已解锁的目标也挡住。这里取后者——绝不
-// 向用户没有解锁的受保护环境发消息是红线，代价是部分解锁时那些目标也落成阻塞灰
-// （带原因，所以用户看得见为什么）。
-//
-// 正确形态是把 RunOptions.Unlock 改成按目标的集合（Unlock []string / map），
-// 由引擎逐格判定。那是 core 的改动，不在本任务范围内，已在报告里标出。
-func (a *app) unlockAll() bool {
-	if a.ws == nil || a.ws.Cfg == nil {
-		return false
-	}
-	protected := 0
-	for _, t := range a.ws.Cfg.Targets {
-		if !t.Protected {
-			continue
-		}
-		protected++
-		if !a.unlocked[t.ID] {
-			return false
+// unlockedEnvs is the protected environments among envs that the user has
+// unlocked for this run. 解锁是按环境的：只解锁了 eu-prod，us-prod 照样挡住。
+func (a *app) unlockedEnvs(envs []config.Environment) []string {
+	var out []string
+	for _, e := range envs {
+		if e.Protected && a.unlocked[e.ID] {
+			out = append(out, e.ID)
 		}
 	}
-	return protected > 0
+	return out
 }
 
 // ---------------------------------------------------------------------------

@@ -24,7 +24,8 @@ type jsonReport struct {
 }
 
 type jsonCaseRun struct {
-	TargetID   string            `json:"target_id"`
+	EnvID      string            `json:"env_id"`
+	EnvName    string            `json:"env_name,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
 	CaseID     string            `json:"case_id"`
 	ParamSetID string            `json:"param_set_id"`
@@ -105,8 +106,8 @@ func WriteJSON(w io.Writer, rep engine.RunReport, div []Divergence) error {
 	cases := make([]engine.CaseRun, len(rep.Cases))
 	copy(cases, rep.Cases)
 	sort.Slice(cases, func(i, j int) bool {
-		if cases[i].TargetID != cases[j].TargetID {
-			return cases[i].TargetID < cases[j].TargetID
+		if cases[i].EnvID != cases[j].EnvID {
+			return cases[i].EnvID < cases[j].EnvID
 		}
 		if cases[i].CaseID != cases[j].CaseID {
 			return cases[i].CaseID < cases[j].CaseID
@@ -138,8 +139,9 @@ func toJSONCaseRun(c engine.CaseRun) jsonCaseRun {
 		steps[i] = toJSONStepRun(s)
 	}
 	return jsonCaseRun{
-		TargetID:   c.TargetID,
-		Labels:     c.TargetLabels,
+		EnvID:      c.EnvID,
+		EnvName:    c.EnvName,
+		Labels:     c.EnvLabels,
 		CaseID:     c.CaseID,
 		ParamSetID: c.ParamSetID,
 		Connection: jsonConnResult{

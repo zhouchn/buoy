@@ -18,13 +18,13 @@ cases:
     steps:
       - name: 发送上报指令
         publish:
-          topic: "cmd/{{inputs.sn}}/report"
+          topic: "cmd/{{params.sn}}/report"
           # 嵌套结构：真实设备上报的主流形状，模板就嵌在对象里
-          payload: '{"action":"report","meta":{"version":"{{inputs.firmware}}","sn":"{{inputs.sn}}"}}'
+          payload: '{"action":"report","meta":{"version":"{{params.firmware}}","sn":"{{params.sn}}"}}'
           qos: 1
         wait:
           mode: subscribe
-          topic: "data/{{inputs.sn}}/status"
+          topic: "data/{{params.sn}}/status"
           timeoutMs: 3000
         assertions:
           - path: body.action
@@ -34,15 +34,15 @@ cases:
             kind: exists
           - path: body.meta.sn
             kind: equals
-            expected: "{{inputs.sn}}"
+            expected: "{{params.sn}}"
       - name: 验证状态字段
         publish:
-          topic: "cmd/{{inputs.sn}}/query"
+          topic: "cmd/{{params.sn}}/query"
           payload: '{"action":"query"}'
           qos: 0
         wait:
           mode: correlation
-          topic: "reply/{{inputs.sn}}/query"
+          topic: "reply/{{params.sn}}/query"
           timeoutMs: 5000
         assertions:
           - path: body.status
@@ -50,11 +50,11 @@ cases:
             expected: online
       - name: 确认无异常消息
         publish:
-          topic: "cmd/{{inputs.sn}}/noop"
+          topic: "cmd/{{params.sn}}/noop"
           payload: '{}'
           qos: 0
         wait:
           mode: subscribe
-          topic: "error/{{inputs.sn}}/#"
+          topic: "error/{{params.sn}}/#"
           timeoutMs: 2000
           expectNone: true

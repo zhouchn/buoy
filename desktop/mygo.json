@@ -1,0 +1,6 @@
+{
+  "name": "Buoy",
+  "identifier": "com.buoy.app",
+  "version": "0.3.0",
+  "out": "build"
+}

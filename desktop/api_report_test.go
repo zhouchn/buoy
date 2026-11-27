@@ -37,11 +37,12 @@ func fakeReport() engine.RunReport {
 		Elapsed:   3 * time.Second,
 		Cases: []engine.CaseRun{
 			{
-				TargetID:     "tgt-north",
-				TargetLabels: map[string]string{"region": "arctic", "env": "staging"},
-				CaseID:       "case-ping",
+				EnvID:     "tgt-north",
+				EnvName:   "北极预发",
+				EnvLabels: map[string]string{"region": "arctic", "env": "staging"},
+				CaseID:    "case-ping",
 				Connection: engine.ConnResult{
-					TargetID:   "tgt-north",
+					EnvID:      "tgt-north",
 					Connected:  true,
 					Subscribed: true,
 					Status:     engine.Pass,
@@ -71,11 +72,12 @@ func fakeReport() engine.RunReport {
 				Elapsed: 300 * time.Millisecond,
 			},
 			{
-				TargetID:     "tgt-south",
-				TargetLabels: map[string]string{"region": "tropic", "env": "staging"},
-				CaseID:       "case-ping",
+				EnvID:     "tgt-south",
+				EnvName:   "热带预发",
+				EnvLabels: map[string]string{"region": "tropic", "env": "staging"},
+				CaseID:    "case-ping",
 				Connection: engine.ConnResult{
-					TargetID:   "tgt-south",
+					EnvID:      "tgt-south",
 					Connected:  true,
 					Subscribed: true,
 					Status:     engine.Pass,
@@ -127,13 +129,13 @@ func TestFailureReportUsesLastRun(t *testing.T) {
 		t.Fatal("got empty markdown")
 	}
 
-	// Must include the environment label, not a raw target ID.
-	if !strings.Contains(md, "arctic") {
-		t.Errorf("markdown should mention region label: %s", md)
+	// Must name the environments, never their internal IDs.
+	if !strings.Contains(md, "北极预发") {
+		t.Errorf("markdown should name the environment: %s", md)
 	}
-	// Must include the cross-target conclusion (tgt-north alone failed).
-	if !strings.Contains(md, "tgt-north") || !strings.Contains(md, "tgt-south") {
-		t.Errorf("markdown should include cross-target attribution: %s", md)
+	// Must include the cross-target conclusion (北极预发 alone failed).
+	if !strings.Contains(md, "热带预发") || strings.Contains(md, "tgt-") {
+		t.Errorf("markdown should attribute by name, without IDs: %s", md)
 	}
 	t.Logf("markdown:\n%s", md)
 }
@@ -164,7 +166,7 @@ func TestFailureReportUnknownSelection(t *testing.T) {
 // 新的一轮被接受的那一刻，上一轮的报告必须作废——否则「复制报告」交出的是
 // 上一次运行的时间戳、报文、断言值和归因结论，一份自信地错误的产物。
 func TestRunInvalidatesPreviousReport(t *testing.T) {
-	api := openRunnableWorkspace(t, 3000)
+	api := openRunnableLibrary(t, 3000)
 	rep := fakeReport()
 	injectReport(t, api, &rep)
 
@@ -173,8 +175,7 @@ func TestRunInvalidatesPreviousReport(t *testing.T) {
 	}
 
 	rec := newRecorder()
-	api.setSink(rec.sink())
-	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	t.Cleanup(func() {
@@ -191,37 +192,36 @@ func TestRunInvalidatesPreviousReport(t *testing.T) {
 	}
 }
 
-// C1：切换工作区必须让还在跑的那一轮彻底闭嘴。
+// C1：重新载入必须让还在跑的那一轮彻底闭嘴。
 //
-// openWorkspace 调 Cancel 但不推进代次时，将死的那一轮仍然通过 isCurrentRun，
-// 于是在新工作区已经装好之后才写 setLastReport。详情面板是第一个真正读
-// lastReport 的消费者，「复制报告」会因此交出上一个工作区的报文与归因结论。
-func TestSwitchingWorkspaceSupersedesTheRunInFlight(t *testing.T) {
-	api := openRunnableWorkspace(t, 30000)
+// reload 调 Cancel 但不推进代次时，将死的那一轮仍然通过 isCurrentRun，
+// 于是在新载入的数据已经装好之后才写 setLastReport。详情面板是第一个真正读
+// lastReport 的消费者，「复制报告」会因此交出旧数据的报文与归因结论。
+func TestReloadSupersedesTheRunInFlight(t *testing.T) {
+	api := openRunnableLibrary(t, 30000)
 	rec := newRecorder()
-	api.setSink(rec.sink())
 
-	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	waitForEvents(t, rec, 1, 5*time.Second)
 
-	// 换工作区：这一轮打的是上一个工作区的目标，它的结论不再属于界面。
-	other := testWorkspace(t)
-	api.setWorkspace(other, other.Dir)
+	// 重新载入：这一轮打的是旧数据的环境，它的结论不再属于界面。
+	other := testLibrary(t)
+	api.setLibrary(other)
 
-	// setWorkspace 自己取消在跑的那一轮——不依赖调用方记得先调 Cancel。
+	// setLibrary 自己取消在跑的那一轮——不依赖调用方记得先调 Cancel。
 	waitFor(t, &api.running, 10*time.Second)
 
 	api.mu.Lock()
 	leftover := api.lastReport
 	api.mu.Unlock()
 	if leftover != nil {
-		t.Fatal("将死的那一轮在新工作区装好之后写进了 lastReport")
+		t.Fatal("将死的那一轮在新载入的数据装好之后写进了 lastReport")
 	}
 
 	if _, _, doneCalls := recSnapshot(rec); doneCalls != 0 {
-		t.Errorf("被工作区切换取代的那一轮发了 %d 次报告，want 0", doneCalls)
+		t.Errorf("被重新载入取代的那一轮发了 %d 次报告，want 0", doneCalls)
 	}
 }
 
@@ -235,12 +235,12 @@ func recSnapshot(rec *recorder) (*engine.RunReport, int, int) {
 // C1 的第二半：提交报告时的代次判定必须和写入在同一个临界区里。
 //
 // execute 曾经写成「先 isCurrentRun，再 setLastReport」：两次独立取锁，中间
-// 还隔着一次扫完整份报告的归因。setWorkspace 落进这个窗口时，将死的那一轮
-// 照样把报告写进新工作区——窗口从「一个步骤」缩成「一次 Attribute」而已。
+// 还隔着一次扫完整份报告的归因。setLibrary 落进这个窗口时，将死的那一轮
+// 照样把报告写进新载入的数据——窗口从「一个步骤」缩成「一次 Attribute」而已。
 //
 // 这个测试直接制造那个交错：代次在「那一轮决定要写」与「它真的写」之间推进。
-// 上一个测试（TestSwitchingWorkspaceSupersedesTheRunInFlight）碰不到它，因为
-// 真实时序里 setWorkspace 几乎总是落在窗口之外——它通过靠的是时序凑巧，
+// 上一个测试（TestReloadSupersedesTheRunInFlight）碰不到它，因为
+// 真实时序里 setLibrary 几乎总是落在窗口之外——它通过靠的是时序凑巧，
 // 不是窗口不存在。
 func TestSupersededRunCannotCommitItsReportLate(t *testing.T) {
 	api := &API{}
@@ -249,23 +249,23 @@ func TestSupersededRunCannotCommitItsReportLate(t *testing.T) {
 	// 那一轮走到收尾时读到的代次：此刻它确实还是当前轮。
 	id := runGeneration(api)
 
-	// 归因在锁外跑的那段时间里，用户换了工作区。
-	other := testWorkspace(t)
-	api.setWorkspace(other, other.Dir)
+	// 归因在锁外跑的那段时间里，用户重新载入了数据。
+	other := testLibrary(t)
+	api.setLibrary(other)
 
 	// 现在它才走到提交那一步。
 	if api.setLastReport(id, &rep) {
-		t.Fatal("被取代的那一轮在换工作区之后提交了它的报告")
+		t.Fatal("被取代的那一轮在重新载入之后提交了它的报告")
 	}
 
 	api.mu.Lock()
 	leftover, divs := api.lastReport, api.lastDivs
 	api.mu.Unlock()
 	if leftover != nil || divs != nil {
-		t.Errorf("新工作区拿到了上一轮的报告: report=%v divs=%d", leftover, len(divs))
+		t.Errorf("新载入的数据拿到了上一轮的报告: report=%v divs=%d", leftover, len(divs))
 	}
 	if _, err := api.FailureReport("tgt-north", "case-ping", "", 0); err == nil {
-		t.Error("「复制报告」仍然交得出上一个工作区的现场")
+		t.Error("「复制报告」仍然交得出旧数据的现场")
 	}
 
 	// 反面：当前代次的报告当然要提交得了，否则上面那条只是把功能关死了。

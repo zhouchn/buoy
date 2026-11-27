@@ -32,7 +32,7 @@ func msgMissingInput(caseID string, err error) string {
 }
 
 func msgRunHeader(suiteName string, targetCount, caseCount int) string {
-	return fmt.Sprintf("运行: %s（%d 个目标 × %d 条用例）", suiteName, targetCount, caseCount)
+	return fmt.Sprintf("运行: %s（%d 个环境 × %d 条用例）", suiteName, targetCount, caseCount)
 }
 
 func msgCaseResult(targetID, caseID string, status engine.Status, elapsed string) string {
@@ -74,8 +74,8 @@ func msgDivergenceLine(summary string) string {
 	return "  ⚠ " + summary
 }
 
-func msgRunHeaderWithParamSets(suiteName string, targetCount, caseCount, paramSetCount int) string {
-	return fmt.Sprintf("运行: %s（%d 个目标 × %d 条用例 × %d 组参数）", suiteName, targetCount, caseCount, paramSetCount)
+func msgRunHeaderWithParamSets(suiteName string, envCount, caseCount, paramSetCount, cells int) string {
+	return fmt.Sprintf("运行: %s（%d 个环境 × %d 条用例 × %d 组参数，实际 %d 格）", suiteName, envCount, caseCount, paramSetCount, cells)
 }
 
 func msgCaseResultWithParamSet(targetID, caseID, paramSetID string, status engine.Status, elapsed string) string {
@@ -92,6 +92,10 @@ func msgParamSetNotFound(ids []string) string {
 
 func msgParamSetNoFile() string {
 	return "指定了 --param-set 但未找到 paramsets.yaml 文件"
+}
+
+func msgNothingRan() string {
+	return "选中的环境里没有一个是所选参数集适用的，一格也不会跑"
 }
 
 func msgJSONWriteError(path string, err error) string {
@@ -134,16 +138,16 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	cfgPath := fs.String("config", "buoy.yaml", "配置文件路径")
-	targetFlag := fs.String("target", "", "目标 ID（逗号分隔）")
-	allFlag := fs.Bool("all", false, "对所有目标执行")
+	cfgPath := fs.String("config", "", "环境配置文件路径（默认是数据目录里的 environments.yaml）")
+	envFlag := fs.String("env", "", "环境，写名字或 id（逗号分隔）")
+	allFlag := fs.Bool("all", false, "对所有环境执行")
 	tagFlag := fs.String("tag", "", "按标签过滤用例（逗号分隔）")
-	unlockFlag := fs.Bool("unlock", false, "允许在受保护目标上执行")
+	unlockFlag := fs.String("unlock", "", "允许执行的受保护环境，写名字或 id（逗号分隔，all 表示本次选中的全部）")
 	jsonFlag := fs.String("json", "", "JSON 报告输出路径")
-	credsFlag := fs.String("creds", "", "凭证文件路径")
+	credsFlag := fs.String("creds", "", "旧凭据别名的凭证文件路径")
 
-	var inputs inputList
-	fs.Var(&inputs, "input", "用例输入参数（key=value，可重复）")
+	var inputs paramList
+	fs.Var(&inputs, "param", "参数（key=value，可重复；盖过参数集里各环境同值的参数；参数集按环境给的值仍然优先）")
 
 	var paramSetFilter paramSetList
 	fs.Var(&paramSetFilter, "param-set", "参数集 ID（可重复）")
@@ -160,7 +164,8 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// Load config + creds.
-	cfg, credStore, ok := loadConfigAndCreds(*cfgPath, *credsFlag, stderr)
+	cfgFile := configPath(*cfgPath, stderr)
+	cfg, credStore, ok := loadConfigAndCreds(cfgFile, *credsFlag, stderr)
 	if !ok {
 		return exitUsageError
 	}
@@ -174,7 +179,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	// ---------------------------------------------------------------
 	// Load param sets from the workspace (same directory as config).
 	// ---------------------------------------------------------------
-	workDir := filepath.Dir(*cfgPath)
+	workDir := filepath.Dir(cfgFile)
 	loadedSets, psWarnings, err := paramset.Load(workDir)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -186,7 +191,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 
 	// Determine which param sets to use.
 	var finalSets []paramset.Set
-	useAnonymous := false // true → single anonymous set from --input only
+	useAnonymous := false // true → single anonymous set from --param only
 
 	if len(loadedSets) > 0 {
 		if len(paramSetFilter.ids) > 0 {
@@ -198,15 +203,15 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		} else {
 			finalSets = loadedSets
 		}
-		// --input overlays on every param set (CI 临时改一个值).
+		// --param overlays on every param set (CI 临时改一个值).
 		finalSets = applyInputOverrides(finalSets, inputs.m)
 	} else {
 		if len(paramSetFilter.ids) > 0 {
 			fmt.Fprintln(stderr, msgParamSetNoFile())
 			return exitUsageError
 		}
-		// No param set file → anonymous set from --input (backward compat).
-		finalSets = []paramset.Set{{Values: inputs.m}}
+		// No param set file → anonymous set from --param (backward compat).
+		finalSets = []paramset.Set{{Params: inputs.m}}
 		useAnonymous = true
 	}
 
@@ -215,10 +220,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 
 	// Build options.
 	opts := engine.RunOptions{
-		TargetIDs: parseTargets(*targetFlag, *allFlag),
+		EnvIDs:    parseEnvs(cfg, *envFlag, *allFlag),
 		Tags:      tags,
 		ParamSets: finalSets,
-		Unlock:    *unlockFlag,
 	}
 
 	// Pre-check case-authoring errors before dialing any broker. 这些是用法
@@ -226,19 +230,35 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	// 「分得清 broker 挂了还是业务逻辑变了」，把 YAML 写错塞进「连不上」那
 	// 一桶里正好砸掉这个价值。
 	cases := s.FilterByTags(tags)
-	targets := selectedTargets(cfg, opts.TargetIDs)
+	targets := selectedTargets(cfg, opts.EnvIDs)
+	opts.Unlock = parseUnlock(cfg, *unlockFlag, targets)
+
+	// 参数集里多半是拼错的地方：警告，不拦。
+	for _, w := range append(paramset.Check(finalSets, cfg.Environments), paramset.CheckKeys(finalSets, cfg.Environments, s.Cases)...) {
+		fmt.Fprintln(stderr, w)
+	}
 	for _, c := range cases {
-		// 缺必填参数：仅在匿名参数集（纯 --input）时预校验。
+		// 缺必填参数：仅在匿名参数集（纯 --param）时预校验。
 		//
 		// 有具名参数集时，某个参数集缺一个值不该整轮拒绝启动——引擎会把
 		// 那一格标为 Blocked + Note，其余格照常跑完。
+		// 预检按环境合并：必填参数可以由环境共用参数给，和引擎同一口径。
 		if useAnonymous {
-			if _, err := c.ResolveInputs(inputs.m); err != nil {
-				fmt.Fprintln(stderr, msgMissingInput(c.ID, err))
-				return exitUsageError
+			for _, t := range targets {
+				params := make(map[string]string, len(t.Params)+len(inputs.m))
+				for k, v := range t.Params {
+					params[k] = v
+				}
+				for k, v := range inputs.m {
+					params[k] = v
+				}
+				if _, err := c.ResolveInputs(params); err != nil {
+					fmt.Fprintln(stderr, msgMissingInput(c.ID, err))
+					return exitUsageError
+				}
 			}
 		}
-		// correlation 模式配 3.1.1 目标：和缺参数一样，此刻就能知道。
+		// correlation 模式配 3.1.1 环境：和缺参数一样，此刻就能知道。
 		for _, t := range targets {
 			if err := engine.ProtocolPrecheck(c, t); err != nil {
 				fmt.Fprintln(stderr, err)
@@ -247,20 +267,35 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// 一格都不跑就报绿，是 CI 上最容易被忽略的一种「通过」：参数集只列了
+	// 别的环境时就会这样。在拨号之前说清楚，按用法错误退出。
+	cells := 0
+	for _, set := range finalSets {
+		for _, t := range targets {
+			if set.Applies(t.ID) {
+				cells += len(cases)
+			}
+		}
+	}
+	if cells == 0 && len(cases) > 0 && len(targets) > 0 {
+		fmt.Fprintln(stderr, msgNothingRan())
+		return exitUsageError
+	}
+
 	// Execute.
-	runner := &engine.Runner{Cfg: cfg, Creds: credStore}
+	runner := &engine.Runner{Cfg: cfg, Creds: credStore, Passwords: passwordsFor(cfgFile)}
 	ctx, stop := newContext()
 	defer stop()
 	rep := runner.Run(ctx, s, opts)
 
 	// Terminal output.
-	targetCount := len(cfg.Targets)
-	if len(opts.TargetIDs) > 0 {
-		targetCount = len(opts.TargetIDs)
+	targetCount := len(cfg.Environments)
+	if len(opts.EnvIDs) > 0 {
+		targetCount = len(opts.EnvIDs)
 	}
 	caseCount := len(s.FilterByTags(tags))
 	if hasNamed {
-		fmt.Fprintln(stdout, msgRunHeaderWithParamSets(s.Name, targetCount, caseCount, len(finalSets)))
+		fmt.Fprintln(stdout, msgRunHeaderWithParamSets(s.Name, targetCount, caseCount, len(finalSets), cells))
 	} else {
 		fmt.Fprintln(stdout, msgRunHeader(s.Name, targetCount, caseCount))
 	}
@@ -268,9 +303,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 
 	for _, cr := range rep.Cases {
 		if hasNamed {
-			fmt.Fprintln(stdout, msgCaseResultWithParamSet(cr.TargetID, cr.CaseID, cr.ParamSetID, cr.Status, cr.Elapsed.Round(1e6).String()))
+			fmt.Fprintln(stdout, msgCaseResultWithParamSet(cr.EnvDisplay(), cr.CaseID, cr.ParamSetID, cr.Status, cr.Elapsed.Round(1e6).String()))
 		} else {
-			fmt.Fprintln(stdout, msgCaseResult(cr.TargetID, cr.CaseID, cr.Status, cr.Elapsed.Round(1e6).String()))
+			fmt.Fprintln(stdout, msgCaseResult(cr.EnvDisplay(), cr.CaseID, cr.Status, cr.Elapsed.Round(1e6).String()))
 		}
 		if cr.Status != engine.Pass {
 			// Show step details for non-passing cases.
@@ -324,13 +359,13 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 // selectedTargets returns the targets this run will touch. An empty id list
 // means all targets; unknown ids are left to the engine, which reports them
 // as a named "target not found" result.
-func selectedTargets(cfg *config.Config, ids []string) []config.Target {
+func selectedTargets(cfg *config.Config, ids []string) []config.Environment {
 	if len(ids) == 0 {
-		return cfg.Targets
+		return cfg.Environments
 	}
-	var out []config.Target
+	var out []config.Environment
 	for _, id := range ids {
-		if t, ok := cfg.Target(id); ok {
+		if t, ok := cfg.Environment(id); ok {
 			out = append(out, t)
 		}
 	}
@@ -394,43 +429,25 @@ func filterParamSets(loaded []paramset.Set, ids []string) ([]paramset.Set, error
 	return result, nil
 }
 
-// applyInputOverrides returns a copy of each param set with --input values
-// merged at the highest priority. This ensures --input overrides both the
-// param set's global Values and its per-case Cases entries.
+// applyInputOverrides returns a copy of each param set with --param values
+// overlaid on its shared Params. Per-environment values still win: they are
+// the account and device that environment needs, and a single command-line
+// value cannot be right for every environment at once.
 func applyInputOverrides(sets []paramset.Set, inputs map[string]string) []paramset.Set {
 	if len(inputs) == 0 {
 		return sets
 	}
 	out := make([]paramset.Set, len(sets))
 	for i, s := range sets {
-		// Values: original + inputs overlay.
-		values := make(map[string]string, len(s.Values)+len(inputs))
-		for k, v := range s.Values {
-			values[k] = v
+		params := make(map[string]string, len(s.Params)+len(inputs))
+		for k, v := range s.Params {
+			params[k] = v
 		}
 		for k, v := range inputs {
-			values[k] = v
+			params[k] = v
 		}
-
-		// Cases: for each existing entry, overlay inputs.
-		cases := make(map[string]map[string]string, len(s.Cases))
-		for caseID, overrides := range s.Cases {
-			merged := make(map[string]string, len(overrides)+len(inputs))
-			for k, v := range overrides {
-				merged[k] = v
-			}
-			for k, v := range inputs {
-				merged[k] = v
-			}
-			cases[caseID] = merged
-		}
-
-		out[i] = paramset.Set{
-			ID:     s.ID,
-			Name:   s.Name,
-			Values: values,
-			Cases:  cases,
-		}
+		s.Params = params
+		out[i] = s
 	}
 	return out
 }

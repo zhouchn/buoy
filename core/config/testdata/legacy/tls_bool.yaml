@@ -1,0 +1,13 @@
+# 2026-11-25 之前的写法：connect.tls 是布尔值。读入时 tls: true → transport: mqtts。
+environments:
+  - id: old-tls
+    connect:
+      host: broker.example.com
+      port: 8883
+      tls: true
+      protocol: "5"
+  - id: old-plain
+    connect:
+      host: broker.example.com
+      port: 1883
+      protocol: "3.1.1"

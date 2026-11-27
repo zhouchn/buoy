@@ -19,12 +19,12 @@ import (
 // conn 为 false 表示这一格连接层就失败了，步骤不参与归因。
 func psCase(targetID, caseID, paramSetID string, labels map[string]string, conn bool, steps ...engine.StepRun) engine.CaseRun {
 	cr := engine.CaseRun{
-		TargetID:     targetID,
-		TargetLabels: labels,
-		CaseID:       caseID,
-		ParamSetID:   paramSetID,
+		EnvID:      targetID,
+		EnvLabels:  labels,
+		CaseID:     caseID,
+		ParamSetID: paramSetID,
 		Connection: engine.ConnResult{
-			TargetID:   targetID,
+			EnvID:      targetID,
 			Connected:  true,
 			Subscribed: true,
 			Status:     engine.Pass,
@@ -35,9 +35,9 @@ func psCase(targetID, caseID, paramSetID string, labels map[string]string, conn 
 	}
 	if !conn {
 		cr.Connection = engine.ConnResult{
-			TargetID: targetID,
-			Status:   engine.Error,
-			Error:    "connection refused",
+			EnvID:  targetID,
+			Status: engine.Error,
+			Error:  "connection refused",
 		}
 		cr.Status = engine.Error
 	}
@@ -77,7 +77,7 @@ func psReport(cases ...engine.CaseRun) engine.RunReport {
 	}
 }
 
-// assertNoTargetOnBothSides 钉住本任务要修的那个 bug：一条结论里同一个目标
+// assertNoTargetOnBothSides 钉住本任务要修的那个 bug：一条结论里同一个环境
 // 既在失败方又在通过方出现，说明不同参数集的结果被混进了同一个归因点。
 func assertNoTargetOnBothSides(t *testing.T, divs []Divergence) {
 	t.Helper()
@@ -109,7 +109,7 @@ func TestFindCaseDistinguishesParamSets(t *testing.T) {
 	)
 
 	mdB, ok := Markdown(rep, nil, Selection{
-		TargetID: "tgt-1", CaseID: "c1", ParamSetID: "set-b", StepIndex: 0,
+		EnvID: "tgt-1", CaseID: "c1", ParamSetID: "set-b", StepIndex: 0,
 	})
 	if !ok {
 		t.Fatal("Markdown(set-b) returned false, want true")
@@ -122,7 +122,7 @@ func TestFindCaseDistinguishesParamSets(t *testing.T) {
 	}
 
 	mdA, ok := Markdown(rep, nil, Selection{
-		TargetID: "tgt-1", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0,
+		EnvID: "tgt-1", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0,
 	})
 	if !ok {
 		t.Fatal("Markdown(set-a) returned false, want true")
@@ -136,7 +136,7 @@ func TestFindCaseDistinguishesParamSets(t *testing.T) {
 
 	// 不存在的参数集不能回退到任意一格。
 	if _, ok := Markdown(rep, nil, Selection{
-		TargetID: "tgt-1", CaseID: "c1", ParamSetID: "set-zzz", StepIndex: 0,
+		EnvID: "tgt-1", CaseID: "c1", ParamSetID: "set-zzz", StepIndex: 0,
 	}); ok {
 		t.Fatal("Markdown(set-zzz) returned true, want false")
 	}
@@ -198,33 +198,33 @@ func TestAttributeFindsDivergenceWithinOneParamSet(t *testing.T) {
 
 	// 这条结论必须贴到参数集 b 那一格，不能贴到 a 那一格。
 	mdB, ok := Markdown(rep, divs, Selection{
-		TargetID: "tgt-eu", CaseID: "c1", ParamSetID: "set-b", StepIndex: 0,
+		EnvID: "tgt-eu", CaseID: "c1", ParamSetID: "set-b", StepIndex: 0,
 	})
 	if !ok {
 		t.Fatal("Markdown(set-b) returned false, want true")
 	}
-	if !strings.Contains(mdB, msgCrossTarget()) {
+	if !strings.Contains(mdB, msgCrossEnv()) {
 		t.Fatalf("Markdown(set-b) missing cross-target line:\n%s", mdB)
 	}
 	mdA, ok := Markdown(rep, divs, Selection{
-		TargetID: "tgt-eu", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0,
+		EnvID: "tgt-eu", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0,
 	})
 	if !ok {
 		t.Fatal("Markdown(set-a) returned false, want true")
 	}
-	if strings.Contains(mdA, msgCrossTarget()) {
+	if strings.Contains(mdA, msgCrossEnv()) {
 		t.Fatalf("Markdown(set-a) carries set-b's divergence conclusion:\n%s", mdA)
 	}
 }
 
 // TestAttributeConnectionDivergenceIsPerParamSet: 连接层聚合键是
-// (目标, 参数集) —— 一个参数集内部去重，但不跨参数集折叠。
+// (环境, 参数集) —— 一个参数集内部去重，但不跨参数集折叠。
 func TestAttributeConnectionDivergenceIsPerParamSet(t *testing.T) {
 	eu := map[string]string{"region": "欧洲", "env": "线上"}
 	us := map[string]string{"region": "美国", "env": "线上"}
 
 	rep := psReport(
-		// set-a: 两个目标都连得上。
+		// set-a: 两个环境都连得上。
 		psCase("tgt-eu", "c1", "set-a", eu, true, psPassStep("verify")),
 		psCase("tgt-eu", "c2", "set-a", eu, true, psPassStep("verify")),
 		psCase("tgt-us", "c1", "set-a", us, true, psPassStep("verify")),
@@ -274,7 +274,7 @@ func TestJSONCaseRunCarriesParamSetID(t *testing.T) {
 
 	var got struct {
 		Cases []struct {
-			TargetID   string `json:"target_id"`
+			TargetID   string `json:"env_id"`
 			CaseID     string `json:"case_id"`
 			ParamSetID string `json:"param_set_id"`
 		} `json:"cases"`

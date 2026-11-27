@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx"
@@ -24,20 +25,21 @@ import (
 // Shared e2e helpers
 // ---------------------------------------------------------------------------
 
-// e2eWorkspace writes targets.yaml and a suite file into a temp dir and
+// e2eLibrary writes environments.yaml and a suite file into a temp dir and
 // returns the dir path. The single target points at the given broker.
 // If protected is true, the target is marked as protected.
-func e2eWorkspace(t *testing.T, host string, port int, protected bool) string {
+func e2eLibrary(t *testing.T, host string, port int, protected bool) string {
 	t.Helper()
 	dir := t.TempDir()
 
-	writeFile(t, filepath.Join(dir, "targets.yaml"), fmt.Sprintf(`
-targets:
+	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
+environments:
   - id: pier-1
+    name: 码头一号
     labels:
       site: harbor
       zone: north
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "5"
@@ -64,7 +66,7 @@ cases:
       - name: send-signal
         publish:
           topic: beacon/req
-          payload: '{"hz":"{{inputs.freq}}"}'
+          payload: '{"hz":"{{params.freq}}"}'
         wait:
           mode: subscribe
           topic: beacon/res
@@ -72,7 +74,7 @@ cases:
         assertions:
           - path: body.hz
             kind: equals
-            expected: "{{inputs.freq}}"
+            expected: "{{params.freq}}"
 `)
 	return dir
 }
@@ -83,10 +85,7 @@ func echoResponder(t *testing.T, host string, port int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("e2e-echo"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("e2e-echo")}})
 	if err != nil {
 		t.Fatalf("echo responder dial: %v", err)
 	}
@@ -123,18 +122,16 @@ func TestEndToEndRunProducesReportAndEvents(t *testing.T) {
 	host, port := testbroker.Start(t)
 	echoResponder(t, host, port)
 
-	dir := e2eWorkspace(t, host, port, false)
+	dir := e2eLibrary(t, host, port, false)
 
 	api := &API{creds: creds.Chain{}}
-	view := api.Open(dir)
-	if len(view.Warnings) != 0 {
-		t.Fatalf("workspace warnings: %v", view.Warnings)
+	if _, warnings := openAt(t, api, dir); len(warnings) != 0 {
+		t.Fatalf("load warnings: %v", warnings)
 	}
 
 	rec := newRecorder()
-	api.setSink(rec.sink())
 
-	err := api.Run([]string{"signal-1"}, []string{"pier-1"}, nil, false)
+	err := launchCases(t, api, rec.sink(), []string{"signal-1"}, []string{"pier-1"}, nil, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -220,16 +217,16 @@ func TestEndToEndRunProducesReportAndEvents(t *testing.T) {
 	if rep != nil {
 		divs := report.Attribute(*rep)
 		md, ok := report.Markdown(*rep, divs, report.Selection{
-			TargetID: "pier-1", CaseID: "signal-1", StepIndex: 0,
+			EnvID: "pier-1", CaseID: "signal-1", StepIndex: 0,
 		})
 		if !ok {
 			t.Error("Markdown returned not-found for existing case")
 		}
-		// 报告必须带上人读得懂的标签，而不只是裸 ID。这是唯一一个针对
-		// 「可粘贴报告的形状」的自动化检查；写成 OR 的话，即使标签渲染
+		// 报告必须写环境的名字，不能出现内部 ID。这是唯一一个针对
+		// 「可粘贴报告的形状」的自动化检查；写成 OR 的话，即使名字渲染
 		// 退化成裸 ID 它也照样通过——而那正是 §5.7 坚持绝不能发生的事。
-		if !strings.Contains(md, "harbor") {
-			t.Errorf("Markdown missing target label: %s", md)
+		if !strings.Contains(md, "码头一号") || strings.Contains(md, "pier-1") {
+			t.Errorf("Markdown should name the environment, not its ID: %s", md)
 		}
 	}
 }
@@ -241,24 +238,29 @@ func TestEndToEndRunProducesReportAndEvents(t *testing.T) {
 func TestEndToEndProtectedTargetBlocked(t *testing.T) {
 	host, port, counter := testbroker.StartWithCounter(t)
 
-	dir := e2eWorkspace(t, host, port, true) // protected=true
+	dir := e2eLibrary(t, host, port, true) // protected=true
 
 	api := &API{creds: creds.Chain{}}
-	view := api.Open(dir)
-	if len(view.Warnings) != 0 {
-		t.Fatalf("workspace warnings: %v", view.Warnings)
+	lib, warnings := openAt(t, api, dir)
+	if len(warnings) != 0 {
+		t.Fatalf("load warnings: %v", warnings)
 	}
-	if len(view.Targets) != 1 || !view.Targets[0].Protected {
+	if len(lib.Cfg.Environments) != 1 || !lib.Cfg.Environments[0].Protected {
 		t.Fatal("expected a single protected target")
 	}
 
 	pubsBefore := counter.Count()
 
-	// API.Run rejects protected targets when unlock=false, before starting
-	// the run goroutine. This is the "blocked" path: no network I/O occurs.
-	err := api.Run([]string{"signal-1"}, []string{"pier-1"}, nil, false)
-	if err == nil {
-		t.Fatal("expected error for protected target without unlock")
+	// 没解锁的受保护环境：整轮照常启动，引擎在拨号之前就把那一格判成阻塞，
+	// 不发生任何网络 I/O。
+	rec := newRecorder()
+	if err := launchCases(t, api, rec.sink(), []string{"signal-1"}, []string{"pier-1"}, nil, nil); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	waitFor(t, &api.running, 5*time.Second)
+	rep, _ := rec.snapshot()
+	if rep == nil || len(rep.Cases) != 1 || rep.Cases[0].Status != engine.Blocked {
+		t.Fatalf("protected target without unlock should come back blocked, got %+v", rep)
 	}
 
 	pubsAfter := counter.Count()
@@ -278,19 +280,19 @@ func TestEndToEndCancelMidRun(t *testing.T) {
 	// No echo responder — steps will wait until timeout or cancellation.
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "targets.yaml"), fmt.Sprintf(`
-targets:
+	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
+environments:
   - id: pier-alpha
     labels:
       site: north-dock
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "5"
   - id: pier-beta
     labels:
       site: south-dock
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "5"
@@ -320,15 +322,13 @@ cases:
 `)
 
 	api := &API{creds: creds.Chain{}}
-	view := api.Open(dir)
-	if len(view.Warnings) != 0 {
-		t.Fatalf("workspace warnings: %v", view.Warnings)
+	if _, warnings := openAt(t, api, dir); len(warnings) != 0 {
+		t.Fatalf("load warnings: %v", warnings)
 	}
 
 	rec := newRecorder()
-	api.setSink(rec.sink())
 
-	err := api.Run([]string{"slow-1"}, []string{"pier-alpha", "pier-beta"}, nil, false)
+	err := launchCases(t, api, rec.sink(), []string{"slow-1"}, []string{"pier-alpha", "pier-beta"}, nil, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -353,9 +353,9 @@ cases:
 	for _, ev := range rec.events {
 		switch ev.Kind {
 		case engine.TargetStarted:
-			started[ev.TargetID] = true
+			started[ev.EnvID] = true
 		case engine.TargetFinished:
-			finished[ev.TargetID] = true
+			finished[ev.EnvID] = true
 		}
 	}
 	rec.mu.Unlock()
@@ -381,13 +381,13 @@ cases:
 	// Every case in the report should have a non-Pass status (cancelled).
 	for _, cr := range report.Cases {
 		if cr.Status == engine.Pass {
-			t.Errorf("target %s case %s reported Pass after cancel", cr.TargetID, cr.CaseID)
+			t.Errorf("target %s case %s reported Pass after cancel", cr.EnvID, cr.CaseID)
 		}
 	}
 }
 
 // ---------------------------------------------------------------------------
 // Helpers already defined in other test files: writeFile, recorder,
-// newRecorder, waitFor, waitForEvents. They live in workspace_test.go and
+// newRecorder, waitFor, waitForEvents. They live in api_run_test.go and
 // api_run_test.go respectively, same package.
 // ---------------------------------------------------------------------------

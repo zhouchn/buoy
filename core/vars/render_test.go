@@ -12,9 +12,9 @@ import (
 
 func TestRenderInput(t *testing.T) {
 	s := Scope{
-		Inputs: map[string]string{"sn": "SN123"},
+		Params: map[string]string{"sn": "SN123"},
 	}
-	got, err := Render("{{inputs.sn}}", s)
+	got, err := Render("{{params.sn}}", s)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -46,9 +46,9 @@ func TestRenderNestedStepResponse(t *testing.T) {
 
 func TestRenderEnvVar(t *testing.T) {
 	s := Scope{
-		Env: map[string]string{"expected_ttl": "30"},
+		SysEnv: map[string]string{"expected_ttl": "30"},
 	}
-	got, err := Render("{{env.expected_ttl}}", s)
+	got, err := Render("{{sysenv.expected_ttl}}", s)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -165,9 +165,9 @@ func TestRenderPlainText(t *testing.T) {
 
 func TestRenderMultipleTemplates(t *testing.T) {
 	s := Scope{
-		Inputs: map[string]string{"a": "X", "b": "Y"},
+		Params: map[string]string{"a": "X", "b": "Y"},
 	}
-	got, err := Render("{{inputs.a}}-{{inputs.b}}", s)
+	got, err := Render("{{params.a}}-{{params.b}}", s)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -219,9 +219,9 @@ func TestRenderStepRequest(t *testing.T) {
 	}
 }
 
-func TestLookupInputs(t *testing.T) {
-	s := Scope{Inputs: map[string]string{"sn": "SN999"}}
-	v, err := Lookup("inputs.sn", s)
+func TestLookupParams(t *testing.T) {
+	s := Scope{Params: map[string]string{"sn": "SN999"}}
+	v, err := Lookup("params.sn", s)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -231,8 +231,8 @@ func TestLookupInputs(t *testing.T) {
 }
 
 func TestLookupMissingInput(t *testing.T) {
-	s := Scope{Inputs: map[string]string{}}
-	_, err := Lookup("inputs.nosuch", s)
+	s := Scope{Params: map[string]string{}}
+	_, err := Lookup("params.nosuch", s)
 	if err == nil {
 		t.Fatal("expected error for missing input")
 	}
@@ -290,6 +290,60 @@ func TestRenderCanonicalValues(t *testing.T) {
 		}
 		if got != c.want {
 			t.Errorf("Render(%s) = %q, 期望 %q", c.tmpl, got, c.want)
+		}
+	}
+}
+
+func TestRenderParams(t *testing.T) {
+	got, err := Render("d/{{params.sn}}", Scope{Params: map[string]string{"sn": "SN1"}})
+	if err != nil || got != "d/SN1" {
+		t.Fatalf("got %q, %v; want d/SN1", got, err)
+	}
+}
+
+func TestRenderSysEnv(t *testing.T) {
+	got, err := Render("{{sysenv.HOME}}", Scope{SysEnv: map[string]string{"HOME": "/h"}})
+	if err != nil || got != "/h" {
+		t.Fatalf("got %q, %v; want /h", got, err)
+	}
+}
+
+// 旧写法要报出新写法，而不只是「无法识别的变量来源」：用户要知道改成什么。
+func TestRenderLegacyRootHint(t *testing.T) {
+	for _, tmpl := range []string{"{{inputs.sn}}", "{{env.sn}}"} {
+		_, err := Render(tmpl, Scope{Params: map[string]string{"sn": "X"}})
+		if err == nil {
+			t.Fatalf("%s: 旧写法应当报错", tmpl)
+		}
+		if !strings.Contains(err.Error(), "{{params.sn}}") {
+			t.Errorf("%s: 错误应提示 {{params.sn}}，得到 %v", tmpl, err)
+		}
+	}
+}
+
+func TestParamRefs(t *testing.T) {
+	got := ParamRefs(`{{params.sn}}/{{ params.fw }}/{{params.sn}}/{{params.cfg.ttl}}/{{steps.1.response.body.x}}/{{sysenv.HOME}}/{{uuid()}}`)
+	want := []string{"sn", "fw", "cfg"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("ParamRefs = %v, want %v", got, want)
+	}
+}
+
+func TestLegacyRoot(t *testing.T) {
+	cases := []struct {
+		expr      string
+		old, repl string
+		ok        bool
+	}{
+		{"inputs.sn", "inputs", "params", true},
+		{"env.region", "env", "params", true},
+		{"params.sn", "", "", false},
+		{"environment.x", "", "", false},
+	}
+	for _, c := range cases {
+		old, repl, ok := LegacyRoot(c.expr)
+		if old != c.old || repl != c.repl || ok != c.ok {
+			t.Errorf("LegacyRoot(%q) = %q,%q,%v; want %q,%q,%v", c.expr, old, repl, ok, c.old, c.repl, c.ok)
 		}
 	}
 }

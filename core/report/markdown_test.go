@@ -24,11 +24,11 @@ func mdReport(started time.Time, cases ...engine.CaseRun) engine.RunReport {
 
 func makeCaseRun(targetID, caseID string, labels map[string]string, steps []engine.StepRun) engine.CaseRun {
 	return engine.CaseRun{
-		TargetID:     targetID,
-		TargetLabels: labels,
-		CaseID:       caseID,
+		EnvID:     targetID,
+		EnvLabels: labels,
+		CaseID:    caseID,
 		Connection: engine.ConnResult{
-			TargetID:  targetID,
+			EnvID:     targetID,
 			Connected: true,
 			Status:    engine.Pass,
 		},
@@ -39,13 +39,13 @@ func makeCaseRun(targetID, caseID string, labels map[string]string, steps []engi
 
 func makeConnFailCase(targetID, caseID string, labels map[string]string, connErr string) engine.CaseRun {
 	return engine.CaseRun{
-		TargetID:     targetID,
-		TargetLabels: labels,
-		CaseID:       caseID,
+		EnvID:     targetID,
+		EnvLabels: labels,
+		CaseID:    caseID,
 		Connection: engine.ConnResult{
-			TargetID: targetID,
-			Status:   engine.Error,
-			Error:    connErr,
+			EnvID:  targetID,
+			Status: engine.Error,
+			Error:  connErr,
 		},
 		Status: engine.Error,
 	}
@@ -82,6 +82,7 @@ func TestMarkdownBusinessFailure(t *testing.T) {
 	}
 
 	cr := makeCaseRun("target-alpha", "reboot-test", labels, steps)
+	cr.EnvName = "Alpha 预发"
 	rep := mdReport(started, cr)
 
 	divs := []Divergence{{
@@ -93,15 +94,14 @@ func TestMarkdownBusinessFailure(t *testing.T) {
 		Summary:       "Alpha/staging（target-alpha） 失败，同一时刻 Beta/staging · Gamma/staging 正常 → 仅 Alpha/staging（target-alpha） 不一致",
 	}}
 
-	sel := Selection{TargetID: "target-alpha", CaseID: "reboot-test", StepIndex: 1}
+	sel := Selection{EnvID: "target-alpha", CaseID: "reboot-test", StepIndex: 1}
 	md, ok := Markdown(rep, divs, sel)
 	if !ok {
 		t.Fatal("Markdown returned false, expected true")
 	}
 
-	// Environment line must contain labels (not TargetID) and timestamp.
-	mustContain(t, md, "Alpha")
-	mustContain(t, md, "staging")
+	// Environment line must contain the environment's name and timestamp.
+	mustContain(t, md, "**"+msgEnv()+"**:Alpha 预发")
 	mustContain(t, md, "2026-11-02 10:30:00")
 
 	// Case/step line.
@@ -159,7 +159,7 @@ func TestMarkdownIncludesDivergenceLine(t *testing.T) {
 		Summary:       "X-land（tgt-x） 失败，同一时刻 Y-land（tgt-y） · Z-land（tgt-z） 正常 → 仅 X-land（tgt-x） 不一致",
 	}}
 
-	sel := Selection{TargetID: "tgt-x", CaseID: "case-1", StepIndex: 0}
+	sel := Selection{EnvID: "tgt-x", CaseID: "case-1", StepIndex: 0}
 	md, ok := Markdown(rep, divs, sel)
 	if !ok {
 		t.Fatal("Markdown returned false")
@@ -190,14 +190,14 @@ func TestMarkdownOmitsDivergenceWhenAllFailed(t *testing.T) {
 	// No divergences: all targets failed uniformly.
 	var divs []Divergence
 
-	sel := Selection{TargetID: "tgt-a", CaseID: "case-1", StepIndex: 0}
+	sel := Selection{EnvID: "tgt-a", CaseID: "case-1", StepIndex: 0}
 	md, ok := Markdown(rep, divs, sel)
 	if !ok {
 		t.Fatal("Markdown returned false")
 	}
 
 	// The cross-target conclusion line must NOT appear.
-	if strings.Contains(md, msgCrossTarget()) {
+	if strings.Contains(md, msgCrossEnv()) {
 		t.Errorf("divergence line present when all targets failed:\n%s", md)
 	}
 }
@@ -218,7 +218,7 @@ func TestMarkdownConnectionFailure(t *testing.T) {
 		Summary:       "North/prod（tgt-north） 连接失败，同一时刻 South/prod（tgt-south） 连接正常 → 仅 North/prod（tgt-north） 不一致",
 	}}
 
-	sel := Selection{TargetID: "tgt-north", CaseID: "case-conn", StepIndex: -1}
+	sel := Selection{EnvID: "tgt-north", CaseID: "case-conn", StepIndex: -1}
 	md, ok := Markdown(rep, divs, sel)
 	if !ok {
 		t.Fatal("Markdown returned false")
@@ -262,7 +262,7 @@ func TestMarkdownNoReceivedMessage(t *testing.T) {
 	cr.Status = engine.Timeout
 	rep := mdReport(started, cr)
 
-	sel := Selection{TargetID: "tgt-timeout", CaseID: "ping-test", StepIndex: 0}
+	sel := Selection{EnvID: "tgt-timeout", CaseID: "ping-test", StepIndex: 0}
 	md, ok := Markdown(rep, nil, sel)
 	if !ok {
 		t.Fatal("Markdown returned false")
@@ -279,7 +279,7 @@ func TestMarkdownSelectionNotFound(t *testing.T) {
 	rep := mdReport(started)
 
 	// Empty report, nothing to select.
-	sel := Selection{TargetID: "nonexistent", CaseID: "no-case", StepIndex: 0}
+	sel := Selection{EnvID: "nonexistent", CaseID: "no-case", StepIndex: 0}
 	md, ok := Markdown(rep, nil, sel)
 	if ok {
 		t.Errorf("expected false, got true with output:\n%s", md)
@@ -293,7 +293,7 @@ func TestMarkdownSelectionNotFound(t *testing.T) {
 		{Name: "only-step", Status: engine.Pass},
 	})
 	rep2 := mdReport(started, cr)
-	sel2 := Selection{TargetID: "tgt-1", CaseID: "case-1", StepIndex: 5}
+	sel2 := Selection{EnvID: "tgt-1", CaseID: "case-1", StepIndex: 5}
 	md2, ok2 := Markdown(rep2, nil, sel2)
 	if ok2 {
 		t.Errorf("expected false for out-of-range step, got true with:\n%s", md2)
@@ -313,7 +313,7 @@ func TestMarkdownLabelsFallBackToTargetID(t *testing.T) {
 	}})
 	rep := mdReport(started, cr)
 
-	sel := Selection{TargetID: "my-target-id", CaseID: "case-fallback", StepIndex: 0}
+	sel := Selection{EnvID: "my-target-id", CaseID: "case-fallback", StepIndex: 0}
 	md, ok := Markdown(rep, nil, sel)
 	if !ok {
 		t.Fatal("Markdown returned false")
@@ -381,20 +381,20 @@ func TestMarkdownDivergenceMatchesByStepIndex(t *testing.T) {
 	}}
 
 	// Step 0: no divergence line.
-	md0, ok := Markdown(rep, divs, Selection{TargetID: "tgt-q", CaseID: "case-dup", StepIndex: 0})
+	md0, ok := Markdown(rep, divs, Selection{EnvID: "tgt-q", CaseID: "case-dup", StepIndex: 0})
 	if !ok {
 		t.Fatal("Markdown returned false for step 0")
 	}
-	if strings.Contains(md0, msgCrossTarget()) {
+	if strings.Contains(md0, msgCrossEnv()) {
 		t.Errorf("step 0 should not carry divergence line:\n%s", md0)
 	}
 
 	// Step 1: divergence line present.
-	md1, ok := Markdown(rep, divs, Selection{TargetID: "tgt-q", CaseID: "case-dup", StepIndex: 1})
+	md1, ok := Markdown(rep, divs, Selection{EnvID: "tgt-q", CaseID: "case-dup", StepIndex: 1})
 	if !ok {
 		t.Fatal("Markdown returned false for step 1")
 	}
-	mustContain(t, md1, msgCrossTarget())
+	mustContain(t, md1, msgCrossEnv())
 	mustContain(t, md1, "不一致")
 }
 
@@ -407,7 +407,7 @@ func TestMarkdownNegativeStepIndex(t *testing.T) {
 	})
 	rep := mdReport(started, cr)
 
-	md, ok := Markdown(rep, nil, Selection{TargetID: "tgt-neg", CaseID: "case-neg", StepIndex: -2})
+	md, ok := Markdown(rep, nil, Selection{EnvID: "tgt-neg", CaseID: "case-neg", StepIndex: -2})
 	if ok {
 		t.Errorf("expected false for StepIndex -2, got true with:\n%s", md)
 	}
@@ -434,40 +434,41 @@ func TestMarkdownConnFailureAlwaysStatesAReason(t *testing.T) {
 		StartedAt: time.Now(),
 		Cases: []engine.CaseRun{
 			{
-				TargetID:     "t1",
-				TargetLabels: map[string]string{"region": "北岸", "env": "预发"},
-				CaseID:       "c1",
-				Connection:   engine.ConnResult{TargetID: "t1", Status: engine.Error},
-				Status:       engine.Error,
+				EnvID:      "t1",
+				EnvName:    "北岸预发",
+				EnvLabels:  map[string]string{"region": "北岸", "env": "预发"},
+				CaseID:     "c1",
+				Connection: engine.ConnResult{EnvID: "t1", Status: engine.Error},
+				Status:     engine.Error,
 			},
 			{
-				TargetID:   "t2",
+				EnvID:      "t2",
 				CaseID:     "c1",
-				Connection: engine.ConnResult{TargetID: "t2", Status: engine.Blocked},
+				Connection: engine.ConnResult{EnvID: "t2", Status: engine.Blocked},
 				Status:     engine.Blocked,
-				Note:       "目标 t2 受保护，用例 c1 未执行（需先解锁该目标）",
+				Note:       "环境 t2 受保护，用例 c1 未执行（需先解锁该环境）",
 			},
 		},
 	}
 
-	md, ok := Markdown(rep, nil, Selection{TargetID: "t1", CaseID: "c1", StepIndex: -1})
+	md, ok := Markdown(rep, nil, Selection{EnvID: "t1", CaseID: "c1", StepIndex: -1})
 	if !ok {
 		t.Fatal("Markdown 没有渲染出连接失败")
 	}
 	if !strings.Contains(md, msgNoReason()) {
 		t.Errorf("Error 和 Note 都为空时报告没有给出任何说明:\n%s", md)
 	}
-	// 目标身份用统一的写法：区域/环境在前，ID 在括号里。
-	if !strings.Contains(md, "北岸/预发（t1）") {
-		t.Errorf("目标身份不是统一写法:\n%s", md)
+	// 环境写它的名字；内部 id 是随机串，不上报告。
+	if !strings.Contains(md, "**"+msgEnv()+"**:北岸预发") {
+		t.Errorf("环境应写名字:\n%s", md)
 	}
 
-	md, ok = Markdown(rep, nil, Selection{TargetID: "t2", CaseID: "c1", StepIndex: -1})
+	md, ok = Markdown(rep, nil, Selection{EnvID: "t2", CaseID: "c1", StepIndex: -1})
 	if !ok {
-		t.Fatal("Markdown 没有渲染出被阻塞的目标")
+		t.Fatal("Markdown 没有渲染出被阻塞的环境")
 	}
 	if strings.Contains(md, msgConnFailed()) {
-		t.Errorf("被保护未解锁的目标根本没拨号，不该说「连接失败」:\n%s", md)
+		t.Errorf("被保护未解锁的环境根本没拨号，不该说「连接失败」:\n%s", md)
 	}
 	if !strings.Contains(md, "受保护") {
 		t.Errorf("被阻塞的说明（Note）没有进入报告:\n%s", md)
@@ -479,19 +480,19 @@ func TestMarkdownConnFailureCarriesDetail(t *testing.T) {
 	rep := engine.RunReport{
 		StartedAt: time.Now(),
 		Cases: []engine.CaseRun{{
-			TargetID: "t1",
-			CaseID:   "c1",
+			EnvID:  "t1",
+			CaseID: "c1",
 			Connection: engine.ConnResult{
-				TargetID: "t1",
-				Status:   engine.Error,
-				Error:    "目标 t1 连接失败",
-				Detail:   "dial tcp 127.0.0.1:1: connect: connection refused",
+				EnvID:  "t1",
+				Status: engine.Error,
+				Error:  "环境 t1 连接失败",
+				Detail: "dial tcp 127.0.0.1:1: connect: connection refused",
 			},
 			Status: engine.Error,
 		}},
 	}
 
-	md, ok := Markdown(rep, nil, Selection{TargetID: "t1", CaseID: "c1", StepIndex: -1})
+	md, ok := Markdown(rep, nil, Selection{EnvID: "t1", CaseID: "c1", StepIndex: -1})
 	if !ok {
 		t.Fatal("Markdown 没有渲染出连接失败")
 	}

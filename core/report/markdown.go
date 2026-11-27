@@ -13,18 +13,18 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgEnv() string         { return "环境" }
-func msgCase() string        { return "用例" }
-func msgSent() string        { return "发出" }
-func msgReceived() string    { return "收到" }
-func msgNoResponse() string  { return "未收到响应" }
-func msgAssertFail() string  { return "断言失败" }
-func msgActual() string      { return "实际" }
-func msgConnFailed() string  { return "连接失败" }
-func msgNotRun() string      { return "未执行" }
-func msgDetail() string      { return "详细信息" }
-func msgNoReason() string    { return "没有拿到失败原因" }
-func msgCrossTarget() string { return "同一时刻其他环境" }
+func msgEnv() string        { return "环境" }
+func msgCase() string       { return "用例" }
+func msgSent() string       { return "发出" }
+func msgReceived() string   { return "收到" }
+func msgNoResponse() string { return "未收到响应" }
+func msgAssertFail() string { return "断言失败" }
+func msgActual() string     { return "实际" }
+func msgConnFailed() string { return "连接失败" }
+func msgNotRun() string     { return "未执行" }
+func msgDetail() string     { return "详细信息" }
+func msgNoReason() string   { return "没有拿到失败原因" }
+func msgCrossEnv() string   { return "同一时刻其他环境" }
 
 func msgStepRef(name string, index int) string {
 	if name != "" {
@@ -41,12 +41,12 @@ func msgStepRef(name string, index int) string {
 // cell plus a step inside it. StepIndex == -1 denotes a connection-layer
 // failure for that cell.
 //
-// ParamSetID 是格子键的一部分，不是可选的过滤条件：同一个 (目标, 用例) 在一份
+// ParamSetID 是格子键的一部分，不是可选的过滤条件：同一个 (环境, 用例) 在一份
 // 报告里会出现 N 次，每个参数集一次。少了它就只能取第一条匹配——用户点开参数集
 // b 那一格，复制走的是参数集 a 的失败。匿名参数集（调用方没传参数集）的 ID 是
 // 空串，正好对上 engine.CaseRun.ParamSetID 的同一约定。
 type Selection struct {
-	TargetID   string
+	EnvID      string
 	CaseID     string
 	ParamSetID string
 	StepIndex  int // -1 = connection-layer failure
@@ -61,7 +61,7 @@ type Selection struct {
 // pre-computed cross-target divergence conclusions. Returns ("", false) when
 // the selection does not match any case/step in the report.
 func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bool) {
-	cr := findCase(rep, sel.TargetID, sel.CaseID, sel.ParamSetID)
+	cr := findCase(rep, sel.EnvID, sel.CaseID, sel.ParamSetID)
 	if cr == nil {
 		return "", false
 	}
@@ -76,7 +76,7 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 	var b strings.Builder
 
 	// Line 1: environment / target identification + timestamp.
-	envLabel := TargetDisplay(cr.TargetID, cr.TargetLabels)
+	envLabel := cr.EnvDisplay()
 	ts := rep.StartedAt.Format("2006-01-02 15:04:05")
 	fmt.Fprintf(&b, "**%s**:%s · %s\n", msgEnv(), envLabel, ts)
 
@@ -111,7 +111,7 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 // （加粗是 Markdown 的标记，面板会把星号原样显示出来），面板按界面自己的
 // 中文排版走。把整行锁成同一串字节，就等于顺手把呈现层的差异也消灭掉，
 // 代价是那一行在缺陷单里丢掉字重——而字重正是它存在的方式。
-func CrossTargetLabel() string { return msgCrossTarget() }
+func CrossTargetLabel() string { return msgCrossEnv() }
 
 // CrossTargetLine is the conclusion text itself. See CrossTargetLabel.
 func CrossTargetLine(d *Divergence) string {
@@ -128,7 +128,7 @@ func CrossTargetLine(d *Divergence) string {
 func renderConnFailure(b *strings.Builder, cr *engine.CaseRun) {
 	fmt.Fprintf(b, "**%s**:%s\n", msgCase(), cr.CaseID)
 
-	// 标题跟着结论走：被保护未解锁的目标没有「连接失败」，它根本没拨号。
+	// 标题跟着结论走：被保护未解锁的环境没有「连接失败」，它根本没拨号。
 	title := msgConnFailed()
 	if cr.Connection.Status == engine.Blocked {
 		title = msgNotRun()
@@ -194,7 +194,7 @@ func compactBody(m *message.Message) string {
 func findCase(rep engine.RunReport, targetID, caseID, paramSetID string) *engine.CaseRun {
 	for i := range rep.Cases {
 		c := &rep.Cases[i]
-		if c.TargetID == targetID && c.CaseID == caseID && c.ParamSetID == paramSetID {
+		if c.EnvID == targetID && c.CaseID == caseID && c.ParamSetID == paramSetID {
 			return c
 		}
 	}
@@ -223,7 +223,7 @@ func Match(divs []Divergence, sel Selection) *Divergence {
 			continue
 		}
 		for _, t := range d.FailedTargets {
-			if t == sel.TargetID {
+			if t == sel.EnvID {
 				return d
 			}
 		}

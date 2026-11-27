@@ -1,206 +1,391 @@
 package main
 
 import (
-	"path/filepath"
-	"strings"
+	"fmt"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/plan"
+	"github.com/morn/buoy/desktop/theme"
 )
 
 // ---------------------------------------------------------------------------
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgOpenWorkspace() string     { return "打开工作区…" }
-func msgWorkspaceLabel() string    { return "工作区" }
-func msgConnectScratch() string    { return "随手连一下，和工作区无关" }
-func msgRunNeedsWorkspace() string { return "打开工作区后才能跑" }
-func msgNoWorkspaceShort() string  { return "未打开" }
-func msgRecentLabel() string       { return "最近打开" }
-func msgWarningLabel() string      { return "警告" }
-func msgMenuFile() string          { return "文件" }
-func msgParamSetsButton() string   { return "参数集 ▾" }
-
-// sidebarItem is one row of the sidebar: the section ID it chooses and the
-// label the user reads.
-type sidebarItem struct {
-	id    string
-	label string
+func msgMenuFile() string     { return "文件" }
+func msgReload() string       { return "重新载入" }
+func msgAllParamSets() string { return "全部" }
+func msgSomeParamSets(n int) string {
+	return fmt.Sprintf("已选 %d 组", n)
 }
+func msgPlanLabel() string     { return "计划" }
+func msgParamSetLabel() string { return "参数集" }
 
-// sidebarItems are the six things this tool does, in the order of the design
-// (§7.2): the MQTT client developers use, then the inspection results testers
-// live in, then everything that feeds a run.
-var sidebarItems = []sidebarItem{
-	{"connect", "连接"},
-	{"results", "巡检结果"},
-	{"history", "历史报告"},
-	{"cases", "用例"},
-	{"targets", "目标"},
-	{"paramsets", "参数集"},
-}
-
-// view builds one frame of the window. When no workspace is open the whole
-// window is the guide screen; otherwise the sidebar and section content show.
+// view builds one frame of the window: the sidebar, the toolbar and the
+// section chosen.
 func (a *app) view(c *ui.Context) {
 	// 每帧重新取一次 Services：它是窗口级的、可从任意 goroutine 调用的句柄，
 	// 后台运行靠它请求重绘。*ui.Context 本身绝不存进 app——它和它的元素只在
 	// 构建那一帧内有效。
 	a.services = c.Services()
+	// 主题先装：SetTheme 只对它之后创建的控件生效，而这一行之后创建的就是
+	// 整个窗口。tok 留在 a 上，供本帧其余方法读字阶与语义色。
+	a.tok = theme.Apply(c)
 	// 把后台运行这一帧产出的格子折进模型，再构建界面。折叠发生在 UI 线程上，
 	// 所以视图读 a.cells 时不会和引擎的 goroutine 撞上。
 	a.drainRun()
+	a.drainHealth()
+	// 进入矩阵的那一帧自动巡检一次（spec §5.7）。
+	if a.section == "reports" && a.shownSection != "reports" {
+		a.autoHealthCheck(time.Now())
+	}
+	a.shownSection = a.section
+	// 连接页的保存的连接跟着数据目录走：打开了数据目录就从它的
+	// connections.yaml 读，侧栏和内容区读到的是同一份。
+	a.mock.ensure()
+	a.attachConnStore()
 
-	// 侧栏始终显示，没有工作区时也一样。整窗换成引导屏会把「连接」也挡在
-	// 外面，而那一项按设计就不需要工作区——它是随手连一下的台子，和
-	// targets.yaml 无关。需要工作区的几项各自在内容区说明并给出打开入口。
 	// AlignItems(Stretch)：没有它，侧栏按自身内容高度收缩并被竖直居中，
 	// 在窗口里浮成一块灰方块。侧栏和内容区都要跟窗口一样高。
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(200).FillHeight().Children(func() {
-			a.sidebarNav(c)
-			a.workspaceBar(c)
-		})
-		// MinWidth(0)：没有它，内容区按自身最大内容宽度撑开（消息流表格的列
-		// 加起来就超过窗口），Grow 便没有剩余空间可分，右边的东西被画到窗口外。
-		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			a.toolbar(c)
-			ui.Column(c).Grow(1).MinWidth(0).Padding(16).Children(func() {
-				a.main(c)
-			})
-		})
-	})
-}
-
-// sidebarNav 是侧栏的六项主导航。
-func (a *app) sidebarNav(c *ui.Context) {
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Sidebar(c, &a.section, func() {
-			for _, it := range sidebarItems {
-				ui.SidebarItem(c, it.id, nil, it.label)
-			}
-		}).Width(200).FillHeight()
-	})
-}
-
-// workspaceBar 钉在侧栏底部，显示当前工作区，点开是最近打开与打开其他。
-//
-// 放底部而不是顶部：顶部留给六项主导航。做成一行加弹出菜单而不是常驻列表：
-// Buoy 同一时刻只有一个工作区（openWorkspace 是替换），常驻列表会暗示可以
-// 同时开好几个；而且六个长得一样的行紧挨着上面六个分区项，点错的后果是
-// 整个应用换了数据源。
-func (a *app) workspaceBar(c *ui.Context) {
-	t := c.Theme()
-	label := msgNoWorkspaceShort()
-	if a.ws != nil {
-		label = filepath.Base(a.ws.Dir)
-	}
-	ui.Divider(c)
-	ui.Column(c).PaddingX(10).PaddingY(8).Children(func() {
-		ui.Text(c, msgWorkspaceLabel()).FontSize(10).TextColor(t.TextMuted)
-		ui.PopoverMenuButton(c.Key("ws-menu"), label, func(m *ui.Menu) {
-			if a.api != nil {
-				dirs := a.api.Recent()
-				for _, dir := range dirs {
-					d := dir
-					if m.Item(menuLabelForDir(d)).Checked(a.ws != nil && a.ws.Dir == d).Chosen() {
-						a.openWorkspace(d)
+		content := func() {
+			// MinWidth(0)：没有它，内容区按自身最大内容宽度撑开（消息流表格的
+			// 列加起来就超过窗口），Grow 便没有剩余空间可分，右边的东西被画到
+			// 窗口外。
+			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
+				a.toolbar(c)
+				// 抽屉在内边距外面：贴着窗口右缘和底边，是窗口的一侧，不是内容
+				// 里的一张卡片（spec §4.2）。
+				ui.Row(c).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Padding(16).Children(func() {
+						a.main(c)
+					})
+					if a.section == "reports" {
+						a.envDrawer(c)
 					}
-				}
-				if len(dirs) > 0 {
-					m.Separator()
-				}
-			}
-			if m.Item(msgOpenWorkspace()).Chosen() {
-				a.pickAndOpen()
-			}
-		})
+				})
+			})
+		}
+		if a.sidebarHidden {
+			content()
+		} else {
+			// 侧栏和内容区之间是一条可拖动的分隔线（ui.Split）。拖完之后在
+			// 这里夹回范围内：Split 自己只管不让分隔线出窗口。
+			a.sidebarWidth = a.sidebarW()
+			ui.Split(c, &a.sidebarWidth, func() {
+				// 整列一个底色，取 Chrome：侧栏是上下两个 ui.Sidebar 加中间
+				// 一条分隔线、顶上一条空带，不给整列铺底的话，空带和分隔线
+				// 那一截是另一个色，整列读成拼起来的几块。
+				//
+				// 不能用 Surface（上一版就是）：那是控件的面，侧栏底部的运行
+				// 控件和它同色，等于不存在。也不能用 Panel：那是内容卡片的
+				// 面，侧栏不是内容。
+				ui.Column(c).Fill().Background(a.t().Chrome).Children(func() {
+					a.windowControlsBand(c)
+					a.sidebarNav(c)
+					ui.Divider(c)
+					a.sectionList(c)
+				})
+			}, content).Fill()
+			a.sidebarWidth = a.sidebarW()
+		}
+		// 显示/隐藏侧栏的按钮不属于侧栏也不属于工具栏，它钉在窗口上：非全屏
+		// 时紧挨在红绿灯右边，全屏时在左上角。侧栏开着关着它都在同一个位置，
+		// 手不用去找。两边各自给它让出地方（windowControlsBand、toolbar）。
+		a.sidebarToggle(c)
 	})
+	a.deleteAskDialog(c)
 }
 
-// pickAndOpen shows the native directory picker and opens whatever the user
-// chose. Does nothing when api is nil (headless tests) or the user cancels.
-func (a *app) pickAndOpen() {
-	if a.api == nil {
-		return
-	}
-	dir, err := a.api.PickWorkspace()
-	if err != nil || dir == "" {
-		return
-	}
-	a.openWorkspace(dir)
-}
-
-// openWorkspace loads a workspace directory, replacing any currently open one.
-// A workspace that partially fails to load (bad suite files, bad paramsets
-// file) still enters the interface with warnings; the user is never blocked
-// behind an error dialog.
+// card gives an element the look of a block laid on the page: 卡片的面、
+// 圆角，再加一条发丝边。
 //
-// The method reconstructs *a rather than assigning fields one by one.
-// Later tasks add workspace-scoped fields to app (cells, selectedSets,
-// unlocked, ...); reconstructing the struct zeros every field not carried
-// forward, so a forgotten clearing line can never silently let one
-// workspace's data bleed into another's view.
-func (a *app) openWorkspace(dir string) {
-	ws, warnings, err := OpenWorkspace(dir)
+// 那条边不是装饰：亮色里卡片比页面只亮 1.4 个 L*（卡片要浮在纸上，而纸本身
+// 已经接近白，再亮没有余量），边界是靠这条线读出来的，不是靠底色。上一版
+// 没有边、卡片又比页面深 3 个 L*，于是横幅、卡片、徽章在页面上糊成一块。
+//
+// 它在这里而不是在 theme 包：theme 只回答「卡片是什么颜色」，「卡片长什么
+// 样」是界面的事。
+func (a *app) card(c *ui.Context, e ui.Element) ui.Element {
+	return e.Background(a.t().Panel).Radius(c.Theme().Radius).Border(1, c.Theme().Border)
+}
+
+// segmented is a segmented control in the app's look: a sunken track, the
+// chosen segment raised out of it in the control face, its text full
+// strength and the others muted.
+//
+// 不用 ui.Segmented 的样子：它的轨道是控件面色（白）、选中段是按下色（浅灰），
+// 两者在这套配色里只差几个色阶，「MQTT 3.1.1 | MQTT 5」看不出选的是哪个。
+// 方向也反了——选中的应该浮起来，不是陷下去。
+func (a *app) segmented(c *ui.Context, selected *int, labels ...string) ui.Element {
+	t := c.Theme()
+	parts := ui.SegmentedBase(c, selected, len(labels))
+	track := parts.Track.Padding(2).Gap(2).Radius(t.Radius).Background(t.Text.Alpha(0.06))
+	track.Children(func() {
+		for i, label := range labels {
+			seg := parts.Segment(i).PaddingX(12).PaddingY(4).Radius(max(t.Radius-2, 0))
+			on := i == *selected
+			switch {
+			case on:
+				seg.Background(t.Surface).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.14))
+			case seg.Hovered():
+				seg.Background(t.Text.Alpha(0.05))
+			}
+			seg.Children(func() {
+				txt := ui.Text(c, label).SingleLine()
+				if !on {
+					txt.TextColor(t.TextMuted)
+				}
+			})
+		}
+	})
+	return track
+}
+
+// windowControlsBand 是侧栏最上面那条空带，让开窗口按钮（macOS 的红绿灯）
+// 和钉在它们右边的显示/隐藏侧栏按钮。
+//
+// 标题栏藏起来之后（见 windowOptions）窗口按钮浮在内容上，不让开就压住侧栏
+// 第一项：看不全，也点不着。高度取 togglePlace：非全屏时就是标题栏的高度，
+// 全屏时窗口按钮没了，但侧栏按钮还在左上角，要给它留出一行。
+//
+// 这条带子拖得动窗口：标题栏没了，不给一块可拖的地方，这个窗口就只能靠边缘
+// 移动。
+func (a *app) windowControlsBand(c *ui.Context) {
+	ui.Row(c).FillWidth().Height(togglePlace(c).band).DragWindow()
+}
+
+// reload reads the library from the data directory again, replacing what is
+// loaded. A library that partially fails to load (bad suite files, bad
+// paramsets or plans file) still enters the interface with warnings; the
+// user is never blocked behind an error dialog.
+//
+// The method reconstructs *a rather than assigning fields one by one:
+// reconstructing the struct zeros every field not carried forward, so a
+// forgotten clearing line can never let results computed against the old
+// files bleed into the view of the new ones.
+func (a *app) reload() {
+	// 每次载入都走一遍：搬过之后新目录有数据，再走就什么都不做。
+	dir, notes := config.OpenDataDir()
+	lib, warnings, err := LoadLibrary(dir)
 	if err != nil {
-		// Total failure (e.g. targets.yaml unreadable): enter the interface
+		// Total failure (e.g. environments.yaml unreadable): enter the interface
 		// with the error shown as a warning, not a blank screen.
-		ws = &Workspace{Dir: dir}
+		lib = &Library{Dir: dir}
 		warnings = []string{err.Error()}
 	}
+	warnings = append(notes, warnings...)
 	if a.api != nil {
-		// 切换工作区会取消并取代还在跑的那一轮：它打的是上一个工作区的目标，
-		// 界面却已经换了名字，再跑下去只是在为没人看的结果占着连接。取消与
-		// 代次推进都在 setWorkspace 里，和 a.ws 的赋值在同一个临界区——
-		// 这里曾经写成 `if a.running { a.api.Cancel() }`，而 a.running 是界面
-		// 的旗子：取消之后它立刻翻成 false，可那一轮还要把当前步骤走完才收尾，
-		// 于是正在收尾的那一轮根本不会被取消，它的报告落在了新工作区上。
-		a.api.setWorkspace(ws, dir)
+		// 重新载入会取消并取代还在跑的那一轮：它打的是旧文件里的环境与用例，
+		// 界面却已经换成了新的。取消与代次推进都在 setLibrary 里，和 a.lib
+		// 的赋值在同一个临界区——不能写成 `if a.running { a.api.Cancel() }`：
+		// a.running 是界面的旗子，取消之后它立刻翻成 false，可那一轮还要把
+		// 当前步骤走完才收尾，它的报告会落在新载入的数据上。
+		a.api.setLibrary(lib)
+	}
+	// 还在拨号的巡检问的是旧文件里的环境：停掉，不让它们堵在旧通道上。
+	a.stopHealthChecks()
+	// connections.yaml 上次读不出来：重新载入就是人修好了文件来看的，再读一次
+	// （attachConnStore 只在目录变了时读）。
+	if a.mock.conn.loadErr != "" {
+		a.mock.conn.reread = true
 	}
 	*a = app{
-		ws:       ws,
+		lib:      lib,
 		section:  a.section,
 		warnings: warnings,
 		api:      a.api,
-		// services 是窗口级的，和 api 一样跨工作区存活；它不是工作区状态。
+		// services 是窗口级的，和 api 一样跨载入存活。
 		services: a.services,
-		// mock 是窗口级的草稿（连接台的输入框等），不属于任何工作区。
+		// mock 是窗口级的草稿（连接台的输入框等），不属于载入的数据。
 		mock: a.mock,
+		// tok 是本帧的视觉决定，窗口级的；reload 可能在帧中途被调用，
+		// 丢掉它会让这一帧剩下的部分退回默认字阶。
+		tok: a.tok,
+		// 选中的计划与参数集是按 ID 记的选择，不是结论：改完 plans.yaml
+		// 重新载入的人要的是接着跑同一个计划。ID 若已不存在，FindPlan 退回
+		// 「全部」，runParamSets 只认还在的参数集。
+		selectedPlan: a.selectedPlan,
+		// 看的是结果还是参数，是人选的视图，不是载入的数据。
+		matrixMode:   a.matrixMode,
+		selectedSets: a.selectedSets,
+		paramSetSel:  a.paramSetSel,
+		// 侧栏藏没藏、多宽，是窗口的样子，不是载入的数据。
+		sidebarHidden: a.sidebarHidden,
+		sidebarWidth:  a.sidebarWidth,
+		// unlocked 刻意不带过去：受保护环境的解锁不持久化，重新载入之后
+		// 环境可能已经换了内容，旧的解锁不该替新的环境作数。
 	}
 }
 
-// toolbar renders the persistent toolbar at the top of the main area. It is
-// visible in every sidebar section: testers pick a param set and hit 跑一轮
-// without navigating away from whatever section they are looking at.
+func msgReloadDiscards() string { return "重新载入会丢掉还没保存的修改" }
+
+// requestReload is ⌘R: reload, after a yes when the drawer or the 参数 view
+// holds edits not saved — reload rebuilds both from the files.
+func (a *app) requestReload() {
+	if a.drawerDirty() || a.paramSets.typing() {
+		a.askConfirm(msgReloadDiscards(), "", msgDiscard(), a.reload)
+		return
+	}
+	a.reload()
+}
+
+// toolbar is the row at the very top of the content, level with the window
+// controls: the title of the page on the left and, on 报告, the run controls
+// on the right. It is outside every page's scroll, so whatever the page
+// scrolls to, this row stays where it is and still says where you are —
+// the way Claude's window keeps its header.
+//
+// 高度就是红绿灯那一行（togglePlace 的 band），和侧栏顶上那条空带一样高：
+// 标题、按钮和红绿灯竖直中心对齐，读成同一行；侧栏和内容区的第一行也从
+// 同一个高度开始。原先这一行按按钮的内边距自己长高，标题却画在各页的滚动区
+// 里，一滚就走了，顶上只剩一条什么都不写的拖动带。
+//
+// 运行控件——计划、参数集、跑一轮——只在报告页〔2026-11-24 使用者决定〕：
+// 选范围、跑、看矩阵是同一件事，矩阵也按这里选的计划画行列。别的页是来改
+// 配置的，顶上再挂一个「参数集 全部」会和侧栏里选中的那个打架。它们靠右，
+// 左边留给标题：标题是每页都有的，按钮只有这一页有。
+//
+// 没有自己的底色、不加分隔线：Claude、邮件这类窗口顶上都是内容区的延续，
+// 一条底色加一条线就是把藏掉的标题栏又画了回来。它拖得动窗口：和侧栏那条
+// 空带一起，是标题栏消失后仅有的可拖区域。
 func (a *app) toolbar(c *ui.Context) {
-	t := c.Theme()
-	// 工具栏要读成一条「栏」：有底色、有下边界、占满宽度。没有这些它就是
-	// 一个浮在窗口左上角的孤零零的按钮。
-	ui.Row(c).FillWidth().Gap(8).PaddingX(16).PaddingY(10).
-		AlignItems(ui.Center).Background(t.Surface).
+	ui.Row(c).FillWidth().Height(togglePlace(c).band).Shrink(0).Gap(8).PaddingX(16).
+		AlignItems(ui.Center).DragWindow().
 		Children(func() {
-			// 连接页与工作区无关，跑一轮和参数集对它没有意义；没有工作区时
-			// 整条运行控件都无从谈起——留着只会是个点了没反应的死按钮。
-			if a.section == "connect" {
-				ui.Text(c, msgConnectScratch()).FontSize(12).TextColor(t.TextMuted)
+			// 侧栏藏起来以后，窗口按钮和侧栏按钮都浮在这一行左端，让开它们。
+			if a.sidebarHidden {
+				ui.Row(c).Width(togglePlace(c).clear - 16).Shrink(0)
+			}
+			// 矩阵页（载入了数据时）不画标题：§5.1 的工具栏从「计划 ▾」开始，
+			// 原来标题写的「本次运行 · 冒烟」由「看哪一份」和「计划」两个按钮各说
+			// 一半，留着标题就是同一句话说两遍，还挤掉运行控件的位置。
+			if a.section != "reports" || a.lib == nil {
+				a.pageHeading(c)
+			}
+			// 还没载入数据时无从谈起——留着只会是个点了没反应的死按钮。
+			if a.section != "reports" || a.lib == nil {
 				return
 			}
-			if a.ws == nil {
-				ui.Text(c, msgRunNeedsWorkspace()).FontSize(12).TextColor(t.TextMuted)
-				return
-			}
+			a.planPicker(c)
 			a.paramSetPicker(c)
+			a.segmented(c.Key("matrix-mode"), &a.matrixMode, msgViewResults(), msgViewParams())
+			ui.Spacer(c)
+			a.reportPicker(c)
+			// 巡检只连不发，和「跑一轮」分开：它回答的是连接层（spec §5.1）。
+			label := msgHealthCheck()
+			if a.anyChecking() {
+				label = msgChecking()
+			}
+			if ui.Button(c.Key("health-check"), label).Disabled(a.anyChecking()).Clicked() {
+				a.startHealthCheck(a.allEnvIDs(), time.Now())
+			}
 			a.runBar(c)
 		})
-	ui.Divider(c)
+}
+
+// pageTitle is what the page is showing: the connection, case, parameter
+// set, plan or report chosen in the sidebar, or the section's own name when
+// nothing is.
+func (a *app) pageTitle() string {
+	switch a.section {
+	case "connect":
+		a.mock.ensure()
+		return a.mock.conn.title(a.mock.conn.cur().id)
+	case "cases":
+		a.mock.ensure()
+		if mc, ok := mockFindCase(a.mock.caseSel); ok {
+			return mc.Name
+		}
+		return sectionLabel("cases")
+	}
+	return sectionLabel(a.section)
+}
+
+// pageHeading draws pageTitle in the toolbar. 它会被挤：窗口窄、报告页右边
+// 又有一排运行控件时，标题先省略，按钮不让。
+//
+// 连接页的标题点了能改名（mockConnTitle），只在表单那一屏：连上以后那一屏
+// 是消息流，改名不是那时要做的事，侧栏里照样能改。报告页标题旁跟着这份
+// 报告的状态（运行中、已取消……），说的是同一件事。
+func (a *app) pageHeading(c *ui.Context) {
+	if a.section == "connect" {
+		a.mock.ensure()
+	}
+	if a.section == "connect" && !a.mock.conn.cur().showsSession() {
+		a.mockConnTitle(c)
+		return
+	}
+	ui.Text(c, a.pageTitle()).FontSize(a.t().Text.Title).Bold().SingleLine().Shrink(1).MinWidth(0)
+}
+
+// sectionLabel is the sidebar's name for section id.
+func sectionLabel(id string) string {
+	for _, it := range sidebarItems {
+		if it.id == id {
+			return it.label
+		}
+	}
+	return ""
+}
+
+// planPicker is the single-select plan dropdown. 全部 is always there, so the
+// picker never opens empty and a library without plans.yaml still runs.
+//
+// 运行中不许换计划：矩阵按选中的计划画行列，换了它，正在点亮的格子就会
+// 落在另一张表的形状里——有的消失，有的变成待跑。
+func (a *app) planPicker(c *ui.Context) {
+	t := c.Theme()
+	current, _ := a.lib.FindPlan(a.selectedPlan)
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, msgPlanLabel()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+		if a.running {
+			ui.Text(c, current.Label()).SingleLine()
+			return
+		}
+		ui.PopoverMenuButton(c.Key("plan-picker"), current.Label(), func(m *ui.Menu) {
+			for _, p := range a.lib.PlanList() {
+				id := p.ID
+				if m.Item(p.Label()).Checked(id == current.ID).Chosen() {
+					a.selectPlan(id)
+				}
+			}
+			m.Separator()
+			if m.Item(msgSavePickAsPlan()).Disabled(!a.canSavePick()).Chosen() {
+				a.savePickAsPlan()
+			}
+		})
+	})
+}
+
+// selectPlan makes id the plan the next run covers and the matrix shows.
+//
+// 换了计划就清掉 ⌘ 多选：选中的行列可能不在新的范围里，留着它们会被存进
+// 一个看不见它们的计划。
+func (a *app) selectPlan(id string) {
+	if a.selectedPlan != id {
+		a.pick = planPick{}
+	}
+	a.selectedPlan = id
+}
+
+// currentPlan is the plan selected, or 全部 when the selection no longer
+// exists (plans.yaml was edited and reloaded).
+func (a *app) currentPlan() plan.Plan {
+	if a.lib == nil {
+		return plan.All()
+	}
+	p, _ := a.lib.FindPlan(a.selectedPlan)
+	return p
 }
 
 // paramSetPicker renders the parameter-set multi-select dropdown. When no
-// param sets are defined (the common case for workspaces that haven't
-// adopted parameterization), nothing renders — the button would open an
-// empty menu.
+// param sets are defined (the common case before parameterization is
+// adopted), nothing renders — the button would open an empty menu.
 //
 // Implementation choice: PopoverMenuButton with Checked items. The
 // alternatives were CheckboxGroup (takes too much vertical space for a
@@ -209,17 +394,34 @@ func (a *app) toolbar(c *ui.Context) {
 // for the selected sets, matching the "多选 + 默认全选" requirement with
 // the least code.
 func (a *app) paramSetPicker(c *ui.Context) {
-	if a.ws == nil || len(a.ws.ParamSets) == 0 {
+	if a.lib == nil || len(a.lib.ParamSets) == 0 {
 		return
 	}
-	ui.PopoverMenuButton(c.Key("paramset-picker"), msgParamSetsButton(), func(m *ui.Menu) {
-		for _, ps := range a.ws.ParamSets {
+	t := c.Theme()
+	ui.Text(c, msgParamSetLabel()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+	ui.PopoverMenuButton(c.Key("paramset-picker"), a.paramSetSummary(), func(m *ui.Menu) {
+		for _, ps := range a.lib.ParamSets {
 			selected := a.isParamSetSelected(ps.ID)
-			if m.Item(ps.Name).Checked(selected).Chosen() {
+			// 用 paramSetLabel 不用 Name：没起名字的参数集在菜单里会是空白一项。
+			if m.Item(paramSetLabel(ps)).Checked(selected).Chosen() {
 				a.toggleParamSet(ps.ID)
 			}
 		}
+		if a.paramSetsWritable() && m.Item(msgNewParamSet()).Chosen() {
+			a.newLensSet()
+		}
 	})
+}
+
+// paramSetSummary is what the param-set button says: which sets the next run
+// covers, so the toolbar reads 「计划 冒烟 · 参数集 全部」 without opening
+// either menu. 按钮前面已经有「参数集」标签，按钮里再写一遍只是重复。
+func (a *app) paramSetSummary() string {
+	sets, _ := a.runParamSets()
+	if len(sets) == len(a.lib.ParamSets) {
+		return msgAllParamSets()
+	}
+	return msgSomeParamSets(len(sets))
 }
 
 // isParamSetSelected reports whether the given param set is selected for the
@@ -236,142 +438,96 @@ func (a *app) isParamSetSelected(id string) bool {
 // deselecting one set selects the rest explicitly.
 func (a *app) toggleParamSet(id string) {
 	if a.selectedSets == nil {
-		// 从全选状态初始化：把每个参数集标记为已选，然后翻转目标。
-		a.selectedSets = make(map[string]bool, len(a.ws.ParamSets))
-		for _, ps := range a.ws.ParamSets {
+		// 从全选状态初始化：把每个参数集标记为已选，然后翻转环境。
+		a.selectedSets = make(map[string]bool, len(a.lib.ParamSets))
+		for _, ps := range a.lib.ParamSets {
 			a.selectedSets[ps.ID] = true
 		}
 	}
 	a.selectedSets[id] = !a.selectedSets[id]
 }
 
-// main builds the main area for the section chosen. Warnings from workspace
-// loading are shown at the top; sections that have not been built yet say so
-// rather than showing an empty panel.
+// main builds the main area for the section chosen. Warnings from loading
+// the library are shown at the top.
 func (a *app) main(c *ui.Context) {
-	// 「连接」不需要工作区，工作区的警告与它无关，也不该挤在它上面。
+	// 「连接」不读载入的数据，载入的警告与它无关，也不该挤在它上面。
 	if a.section == "connect" {
 		a.mockConnect(c)
 		return
 	}
-	for _, w := range a.warnings {
-		ui.Text(c, w).FontSize(12).TextColor(c.Theme().TextMuted)
-	}
-	if a.ws == nil {
-		a.needWorkspace(c, sectionLabel(a.section))
-		return
+	// 载入警告自成一块，和下面的页标题隔开：原先一行行直接贴在标题上方，
+	// 读起来像标题的一部分。
+	if len(a.warnings) > 0 {
+		ui.Column(c).Gap(2).Margin(0, 0, 12, 0).Children(func() {
+			for _, w := range a.warnings {
+				ui.Text(c, w).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
+			}
+		})
 	}
 	switch a.section {
-	case "results":
-		a.results(c)
-	case "history":
-		a.mockHistoryView(c)
+	case "reports":
+		a.reportSection(c)
 	case "cases":
 		a.mockCasesView(c)
-	case "targets":
-		a.mockTargetsView(c)
-	case "paramsets":
-		a.mockParamSetsView(c)
 	default:
-		a.results(c)
+		a.reportSection(c)
 	}
 }
 
-// sectionLabel is the sidebar label of a section ID, for messages that name
-// the section the user is looking at.
-func sectionLabel(id string) string {
-	for _, it := range sidebarItems {
-		if it.id == id {
-			return "「" + it.label + "」"
-		}
-	}
-	return "这一项"
-}
-
-// results is the inspection-results section: the matrix of 用例 × 参数集
-// against targets. It is the main screen of this tool — the first question a
-// tester has is 「哪几格挂了」.
-func (a *app) results(c *ui.Context) {
-	ui.Column(c).Fill().Gap(8).Children(func() {
+// reportSection is the 报告 section: one report at a time, as the matrix of
+// 用例 × 参数集 against targets. It is the main screen of this tool — the
+// first question a tester has is 「哪几格挂了」.
+//
+// 它原本是两项：「巡检结果」画内存里这一轮，「历史报告」画磁盘上的旧报告。
+// 那是把存储实现摆进了导航。用户的问题从来是「这一轮怎么样」和「上周那轮
+// 怎么样」，同一个问题换个时间点；两项意味着同一张矩阵永远有两条代码路径，
+// 而旧的「历史报告」页里写着的正是「接真实存档后复用巡检结果那一屏」。
+// 合成一项之后「看哪一份」是侧栏下半部分的列表，见 reportList。
+func (a *app) reportSection(c *ui.Context) {
+	ui.Column(c).Fill().MinWidth(0).Gap(8).Children(func() {
 		a.matrixView(c)
 	})
 }
 
-// buildMenu returns the application menu bar. On macOS the File menu sits
-// beside the standard App/Edit/Window menus; elsewhere it is the first
-// menu. The menu includes "打开工作区" and a "最近打开" submenu, matching
-// spec §7.10's requirement that the menu bar provides workspace access even
-// when a workspace is already open.
+// buildMenu returns the application menu bar. 文件 holds 重新载入: the
+// library is files on disk, and someone who edited them in an editor needs a
+// way to see the edit without restarting the app.
 func (a *app) buildMenu() *mygo.Menu {
-	recent := a.recentMenuItems()
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu},
 		{Label: msgMenuFile(), Submenu: []*mygo.MenuItem{
 			{
-				ID:          "open-workspace",
-				Label:       msgOpenWorkspace(),
-				Accelerator: "CmdOrCtrl+O",
-				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-					a.pickAndOpen()
+				ID:          "reload",
+				Label:       msgReload(),
+				Accelerator: "CmdOrCtrl+R",
+				// Update 而不是直接调：它在主线程上改模型并要一帧新的，
+				// 菜单这次点击不会和正在构建的那一帧抢 *a。
+				Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+					if w == nil {
+						a.requestReload()
+						return
+					}
+					w.Update(a.requestReload)
 				},
-			},
-			{
-				ID:      "recent-workspaces",
-				Label:   msgRecentLabel(),
-				Submenu: recent,
 			},
 			mygo.Separator(),
 			{Role: mygo.RoleClose},
 		}},
 		{Role: mygo.RoleEditMenu},
+		{Label: msgMenuView(), Submenu: []*mygo.MenuItem{
+			{
+				ID:          "toggle-sidebar",
+				Label:       msgHideSidebar() + " / " + msgShowSidebar(),
+				Accelerator: "Ctrl+Cmd+S",
+				Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+					if w == nil {
+						a.toggleSidebar()
+						return
+					}
+					w.Update(a.toggleSidebar)
+				},
+			},
+		}},
 		{Role: mygo.RoleWindowMenu},
 	})
-}
-
-// recentMenuItems builds the submenu items for the "最近打开" menu. Each
-// item opens its workspace directory when chosen.
-func (a *app) recentMenuItems() []*mygo.MenuItem {
-	if a.api == nil {
-		return nil
-	}
-	dirs := a.api.Recent()
-	items := make([]*mygo.MenuItem, 0, len(dirs))
-	for _, dir := range dirs {
-		dir := dir // capture for closure
-		items = append(items, &mygo.MenuItem{
-			Label: filepath.Base(dir),
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				a.openWorkspace(dir)
-			},
-		})
-	}
-	return items
-}
-
-// menuLabelForDir 把一个工作区目录渲染成一行菜单文字。
-//
-// 完整路径又长又难扫（最近打开的几个往往前半截完全一样），只给文件夹名又在
-// 重名时分不清——"Scheduled" 这种名字很容易撞。原生菜单项不支持副标题，所以
-// 压成一行：文件夹名 + 父路径的末两级。
-func menuLabelForDir(dir string) string {
-	base := filepath.Base(dir)
-	parent := filepath.Dir(dir)
-	if parent == "." || parent == string(filepath.Separator) || parent == "" {
-		return base
-	}
-	parts := strings.Split(filepath.ToSlash(parent), "/")
-	// 去掉空段（绝对路径开头的那个）。
-	var kept []string
-	for _, p := range parts {
-		if p != "" {
-			kept = append(kept, p)
-		}
-	}
-	if len(kept) == 0 {
-		return base
-	}
-	if len(kept) > 2 {
-		kept = kept[len(kept)-2:]
-	}
-	return base + "  —  " + strings.Join(kept, "/")
 }

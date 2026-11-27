@@ -27,11 +27,11 @@ func TestRunWithParamSetFlagSelectsOnlyThatSet(t *testing.T) {
 	writeFile(t, dir, "paramsets.yaml", `param_sets:
   - id: set-a
     name: 参数集A
-    values:
+    params:
       sn: "SN-A"
   - id: set-b
     name: 参数集B
-    values:
+    params:
       sn: "SN-B"
 `)
 
@@ -39,7 +39,7 @@ func TestRunWithParamSetFlagSelectsOnlyThatSet(t *testing.T) {
 	code := run([]string{
 		"run", suitePath,
 		"--config", cfgPath,
-		"--target", "local",
+		"--env", "local",
 		"--param-set", "set-a",
 	}, &stdout, &stderr)
 
@@ -71,11 +71,11 @@ func TestRunWithoutParamSetFlagUsesAll(t *testing.T) {
 	writeFile(t, dir, "paramsets.yaml", `param_sets:
   - id: set-a
     name: 参数集A
-    values:
+    params:
       sn: "SN-A"
   - id: set-b
     name: 参数集B
-    values:
+    params:
       sn: "SN-B"
 `)
 
@@ -83,7 +83,7 @@ func TestRunWithoutParamSetFlagUsesAll(t *testing.T) {
 	code := run([]string{
 		"run", suitePath,
 		"--config", cfgPath,
-		"--target", "local",
+		"--env", "local",
 	}, &stdout, &stderr)
 
 	if code != 0 {
@@ -103,7 +103,7 @@ func TestRunWithoutParamSetFlagUsesAll(t *testing.T) {
 	}
 }
 
-func TestInputFlagOverridesParamSetValue(t *testing.T) {
+func TestParamFlagOverridesParamSetValue(t *testing.T) {
 	host, port := testbroker.Start(t)
 	reqTopic, resTopic := "test/req/ps-override", "test/res/ps-override"
 	startEcho(t, host, port, reqTopic, resTopic)
@@ -111,7 +111,7 @@ func TestInputFlagOverridesParamSetValue(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
 	// Suite asserts body.sn == "OVERRIDE": param set has "ORIGINAL",
-	// so the assertion only passes if --input wins.
+	// so the assertion only passes if --param wins.
 	suitePath := writeFile(t, dir, "suite.yaml", fmt.Sprintf(`name: cli-test-override
 cases:
   - id: override-case
@@ -123,7 +123,7 @@ cases:
       - name: send
         publish:
           topic: %s
-          payload: '{"sn":"{{inputs.sn}}"}'
+          payload: '{"sn":"{{params.sn}}"}'
         wait:
           mode: subscribe
           topic: %s
@@ -134,25 +134,22 @@ cases:
 `, reqTopic, resTopic))
 	writeFile(t, dir, "paramsets.yaml", `param_sets:
   - id: set-x
-    values:
+    params:
       sn: "ORIGINAL"
-    cases:
-      override-case:
-        sn: "PER-CASE"
 `)
 
 	var stdout, stderr bytes.Buffer
 	code := run([]string{
 		"run", suitePath,
 		"--config", cfgPath,
-		"--target", "local",
+		"--env", "local",
 		"--param-set", "set-x",
-		"--input", "sn=OVERRIDE",
+		"--param", "sn=OVERRIDE",
 	}, &stdout, &stderr)
 
-	// --input overrides param set → assertion passes → exit 0.
+	// --param overrides param set → assertion passes → exit 0.
 	if code != 0 {
-		t.Fatalf("期望退出码 0（--input 应覆盖参数集的值），实际 %d\nstdout:\n%s\nstderr:\n%s",
+		t.Fatalf("期望退出码 0（--param 应覆盖参数集的值），实际 %d\nstdout:\n%s\nstderr:\n%s",
 			code, stdout.String(), stderr.String())
 	}
 }
@@ -169,7 +166,7 @@ func TestParamSetOutputShowsIDWhenNamed(t *testing.T) {
 	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput(reqTopic, resTopic))
 	writeFile(t, dir, "paramsets.yaml", `param_sets:
   - id: alpha
-    values:
+    params:
       sn: "SN-ALPHA"
 `)
 
@@ -177,7 +174,7 @@ func TestParamSetOutputShowsIDWhenNamed(t *testing.T) {
 	code := run([]string{
 		"run", suitePath,
 		"--config", cfgPath,
-		"--target", "local",
+		"--env", "local",
 	}, &stdout, &stderr)
 
 	if code != 0 {
@@ -212,14 +209,14 @@ func TestAnonymousParamSetOutputUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput(reqTopic, resTopic))
-	// No paramsets.yaml — purely anonymous from --input.
+	// No paramsets.yaml — purely anonymous from --param.
 
 	var stdout, stderr bytes.Buffer
 	code := run([]string{
 		"run", suitePath,
 		"--config", cfgPath,
-		"--target", "local",
-		"--input", "sn=SN123",
+		"--env", "local",
+		"--param", "sn=SN123",
 	}, &stdout, &stderr)
 
 	if code != 0 {

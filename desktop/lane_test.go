@@ -16,8 +16,8 @@ import (
 // the failure reason is in Connection.Error) must not render as an empty lane.
 func TestConnectionSegmentAlwaysPresent(t *testing.T) {
 	run := engine.CaseRun{
-		TargetID: "t1",
-		CaseID:   "c1",
+		EnvID:  "t1",
+		CaseID: "c1",
 		Connection: engine.ConnResult{
 			Dialed: true, Status: engine.Error, Error: "拨号失败",
 		},
@@ -47,8 +47,8 @@ func TestConnectionSegmentAlwaysPresent(t *testing.T) {
 // duration that never happened.
 func TestBlockedTargetStillHasClickableConnectionSegment(t *testing.T) {
 	run := engine.CaseRun{
-		TargetID: "t1",
-		CaseID:   "c1",
+		EnvID:  "t1",
+		CaseID: "c1",
 		Connection: engine.ConnResult{
 			Dialed:  false, // 受保护未解锁：拨号之前就短路了
 			Status:  engine.Blocked,
@@ -85,8 +85,8 @@ func TestBlockedTargetStillHasClickableConnectionSegment(t *testing.T) {
 // which step is which.
 func TestSegmentKeepsStepNameWhenColorIsStatus(t *testing.T) {
 	run := engine.CaseRun{
-		TargetID: "t1",
-		CaseID:   "c1",
+		EnvID:  "t1",
+		CaseID: "c1",
 		Connection: engine.ConnResult{
 			Status:    engine.Pass,
 			Dialed:    true,
@@ -138,14 +138,14 @@ func TestSegmentKeepsStepNameWhenColorIsStatus(t *testing.T) {
 
 // TestDialFailureIsLaidOutByItsRealElapsed：拨号失败不是「从未拨号」。
 //
-// 旧判别式 `dialed := conn.Connected` 把两件事混为一谈：拨号失败的目标真的
+// 旧判别式 `dialed := conn.Connected` 把两件事混为一谈：拨号失败的环境真的
 // 拨过号、有真实耗时，却被按「从未拨号」画满整条轴。正确的判别式是引擎落在
 // 数据上的 Connection.Dialed——它在决定发不发 Connected 事件的那个位置置位，
 // 所以实时泳道和从磁盘重建的历史泳道读的是同一个值。
 func TestDialFailureIsLaidOutByItsRealElapsed(t *testing.T) {
 	run := engine.CaseRun{
-		TargetID: "t1",
-		CaseID:   "c1",
+		EnvID:  "t1",
+		CaseID: "c1",
 		Connection: engine.ConnResult{
 			Status:    engine.Error,
 			Dialed:    true,  // 确实拨了
@@ -177,7 +177,7 @@ func TestDialFailureIsLaidOutByItsRealElapsed(t *testing.T) {
 // Connection.Elapsed 没有意义。
 func TestNeverDialedSegmentStillFillsTheAxis(t *testing.T) {
 	run := engine.CaseRun{
-		TargetID:   "t1",
+		EnvID:      "t1",
 		CaseID:     "c1",
 		Connection: engine.ConnResult{Status: engine.Blocked, Elapsed: 42 * time.Millisecond},
 		Status:     engine.Blocked,
@@ -208,14 +208,14 @@ func TestNeverDialedSegmentStillFillsTheAxis(t *testing.T) {
 // 它只喂 CaseFinished，不喂 Connected：拨过号与否现在是数据上的事实，不再
 // 是「有没有收到过某条事件」的推断——历史报告重建泳道走的正是这条路径。
 func TestDialFailureLaneIsDrawnFromTheRunsOwnDialedFlag(t *testing.T) {
-	k := cellKey{CaseID: "c1", ParamSetID: "set-a", TargetID: "alpha"}
+	k := cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
 
 	laneWidth := func(dialed bool) float32 {
 		t.Helper()
 		run := engine.CaseRun{
-			TargetID: "alpha", CaseID: "c1", ParamSetID: "set-a",
+			EnvID: "alpha", CaseID: "c1", ParamSetID: "set-a",
 			Connection: engine.ConnResult{
-				TargetID: "alpha", Dialed: dialed, Connected: false,
+				EnvID: "alpha", Dialed: dialed, Connected: false,
 				Status:  engine.Error,
 				Elapsed: 300 * time.Millisecond,
 				Error:   "连不上这个环境的服务器",
@@ -227,12 +227,12 @@ func TestDialFailureLaneIsDrawnFromTheRunsOwnDialedFlag(t *testing.T) {
 		a := &app{}
 		a.beginRun()
 		a.onRunEvent(engine.Event{
-			Kind: engine.CaseFinished, TargetID: "alpha", CaseID: "c1",
+			Kind: engine.CaseFinished, EnvID: "alpha", CaseID: "c1",
 			ParamSetID: "set-a", Case: &run,
 		})
 		a.drainRun()
 
-		tt := ui.NewTester(func(c *ui.Context) { a.laneView(c, k) }, 900, 200)
+		tt := ui.NewTester(func(c *ui.Context) { a.laneView(c, a.currentReport(), k) }, 900, 200)
 		r, ok := tt.Find(msgConnectionStep())
 		if !ok {
 			t.Fatalf("dialed=%v: 泳道上找不到连接段；texts: %q", dialed, tt.Texts())

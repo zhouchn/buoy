@@ -17,7 +17,7 @@ import (
 )
 
 // caseWithRequiredSN builds a one-step case whose publish topic embeds the
-// required input {{inputs.sn}}, so a missing value is both a resolve failure
+// required input {{params.sn}}, so a missing value is both a resolve failure
 // and an observable difference on the wire.
 func caseWithRequiredSN(id, reqTopic, resTopic string) suite.Case {
 	return suite.Case{
@@ -27,7 +27,7 @@ func caseWithRequiredSN(id, reqTopic, resTopic string) suite.Case {
 		},
 		Steps: []suite.Step{{
 			Name:    "send",
-			Publish: suite.Publish{Topic: reqTopic, Payload: `{"sn":"{{inputs.sn}}"}`},
+			Publish: suite.Publish{Topic: reqTopic, Payload: `{"sn":"{{params.sn}}"}`},
 			Wait:    suite.Wait{Mode: "subscribe", Topic: resTopic},
 		}},
 	}
@@ -44,7 +44,7 @@ func TestRunProducesOneCaseRunPerParamSet(t *testing.T) {
 		Cases: []suite.Case{caseWithRequiredSN("case-1", reqTopic, resTopic)},
 	}
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("tgt-a", host, port, false)},
+		Environments:     []config.Environment{makeTarget("tgt-a", host, port, false)},
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -52,8 +52,8 @@ func TestRunProducesOneCaseRunPerParamSet(t *testing.T) {
 
 	rep := runner.Run(context.Background(), s, RunOptions{
 		ParamSets: []paramset.Set{
-			{ID: "set-a", Name: "A", Values: map[string]string{"sn": "SN-A"}},
-			{ID: "set-b", Name: "B", Values: map[string]string{"sn": "SN-B"}},
+			{ID: "set-a", Name: "A", Params: map[string]string{"sn": "SN-A"}},
+			{ID: "set-b", Name: "B", Params: map[string]string{"sn": "SN-B"}},
 		},
 	})
 
@@ -63,7 +63,7 @@ func TestRunProducesOneCaseRunPerParamSet(t *testing.T) {
 	seen := map[string]bool{}
 	for _, cr := range rep.Cases {
 		if cr.ParamSetID == "" {
-			t.Fatalf("CaseRun %s/%s has empty ParamSetID", cr.TargetID, cr.CaseID)
+			t.Fatalf("CaseRun %s/%s has empty ParamSetID", cr.EnvID, cr.CaseID)
 		}
 		if seen[cr.ParamSetID] {
 			t.Fatalf("duplicate ParamSetID %q", cr.ParamSetID)
@@ -86,7 +86,7 @@ func TestEventsCarryParamSetID(t *testing.T) {
 		Cases: []suite.Case{caseWithRequiredSN("case-1", reqTopic, resTopic)},
 	}
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("tgt-a", host, port, false)},
+		Environments:     []config.Environment{makeTarget("tgt-a", host, port, false)},
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -96,8 +96,8 @@ func TestEventsCarryParamSetID(t *testing.T) {
 	var all, finished []Event
 	rep := runner.Run(context.Background(), s, RunOptions{
 		ParamSets: []paramset.Set{
-			{ID: "set-a", Values: map[string]string{"sn": "SN-A"}},
-			{ID: "set-b", Values: map[string]string{"sn": "SN-B"}},
+			{ID: "set-a", Params: map[string]string{"sn": "SN-A"}},
+			{ID: "set-b", Params: map[string]string{"sn": "SN-B"}},
 		},
 		OnEvent: func(ev Event) {
 			mu.Lock()
@@ -119,7 +119,7 @@ func TestEventsCarryParamSetID(t *testing.T) {
 		}
 		if ev.ParamSetID == "" {
 			t.Fatalf("%s event for %s/%s has empty ParamSetID",
-				ev.Kind, ev.TargetID, ev.CaseID)
+				ev.Kind, ev.EnvID, ev.CaseID)
 		}
 	}
 
@@ -129,10 +129,10 @@ func TestEventsCarryParamSetID(t *testing.T) {
 	for _, ev := range finished {
 		if ev.ParamSetID == "" {
 			t.Fatalf("CaseFinished event for %s/%s has empty ParamSetID",
-				ev.TargetID, ev.CaseID)
+				ev.EnvID, ev.CaseID)
 		}
 		if ev.Case == nil {
-			t.Fatalf("CaseFinished event for %s/%s has nil Case", ev.TargetID, ev.CaseID)
+			t.Fatalf("CaseFinished event for %s/%s has nil Case", ev.EnvID, ev.CaseID)
 		}
 		if ev.Case.ParamSetID != ev.ParamSetID {
 			t.Fatalf("event ParamSetID = %q but CaseRun.ParamSetID = %q",
@@ -152,7 +152,7 @@ func TestMissingRequiredInputBlocksOnlyThatCell(t *testing.T) {
 		Cases: []suite.Case{caseWithRequiredSN("case-1", reqTopic, resTopic)},
 	}
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("tgt-a", host, port, false)},
+		Environments:     []config.Environment{makeTarget("tgt-a", host, port, false)},
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -160,7 +160,7 @@ func TestMissingRequiredInputBlocksOnlyThatCell(t *testing.T) {
 
 	rep := runner.Run(context.Background(), s, RunOptions{
 		ParamSets: []paramset.Set{
-			{ID: "set-a", Values: map[string]string{"sn": "SN-A"}},
+			{ID: "set-a", Params: map[string]string{"sn": "SN-A"}},
 			{ID: "set-b"}, // 没给 sn
 		},
 	})
@@ -212,7 +212,7 @@ func TestEmptyParamSetsBehavesAsSingleAnonymousSet(t *testing.T) {
 		Cases: []suite.Case{makeCase("case-1", reqTopic, resTopic, `{"v":1}`, nil)},
 	}
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("tgt-a", host, port, false)},
+		Environments:     []config.Environment{makeTarget("tgt-a", host, port, false)},
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}

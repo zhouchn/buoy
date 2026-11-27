@@ -4,9 +4,11 @@ package suite
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/morn/buoy/core/assert"
+	"github.com/morn/buoy/core/vars"
 )
 
 // ---------------------------------------------------------------------------
@@ -35,6 +37,10 @@ func msgBadTemplate(caseID, stepName, field, text, reason string) string {
 
 func msgUnclosedTemplate() string {
 	return "有 {{ 没有对应的 }}"
+}
+
+func msgLegacyRoot(expr, replacement string) string {
+	return fmt.Sprintf("{{%s}} 是旧写法，请改为 {{%s}}", expr, replacement)
 }
 
 func msgEmptyTemplate() string {
@@ -136,19 +142,12 @@ func (c Case) Validate() error {
 		// 模板括号必须配对。渲染用的正则是 \{\{(.+?)\}\}：{{}} 匹配不上、
 		// {{sn} 永远闭不上，两者都会原样发给 broker。在拨号之前拒掉，
 		// 让作者看见自己写错了，而不是看到一条报绿的用例。
-		fields := []struct{ name, text string }{
-			{"publish.topic", step.Publish.Topic},
-			{"publish.payload", step.Publish.Payload},
-			{"wait.topic", step.Wait.Topic},
-		}
-		for _, a := range step.Wait.Match {
-			fields = append(fields, struct{ name, text string }{"wait.match.expected", a.Expected})
-		}
-		for _, a := range step.Assertions {
-			fields = append(fields, struct{ name, text string }{"assertions.expected", a.Expected})
-		}
+		fields := stepTemplates(step)
 		for _, f := range fields {
 			if reason := templateFault(f.text); reason != "" {
+				return errors.New(msgBadTemplate(c.ID, step.Name, f.name, f.text, reason))
+			}
+			if reason := legacyFault(f.text); reason != "" {
 				return errors.New(msgBadTemplate(c.ID, step.Name, f.name, f.text, reason))
 			}
 		}
@@ -156,6 +155,57 @@ func (c Case) Validate() error {
 
 	return nil
 }
+
+// templateField is one templated field of a step: its name for error messages
+// and its text.
+type templateField struct{ name, text string }
+
+// stepTemplates lists the fields of step that may hold {{…}}, in a fixed order.
+func stepTemplates(step Step) []templateField {
+	fields := []templateField{
+		{"publish.topic", step.Publish.Topic},
+		{"publish.payload", step.Publish.Payload},
+		{"wait.topic", step.Wait.Topic},
+	}
+	for _, a := range step.Wait.Match {
+		fields = append(fields, templateField{"wait.match.expected", a.Expected})
+	}
+	for _, a := range step.Assertions {
+		fields = append(fields, templateField{"assertions.expected", a.Expected})
+	}
+	return fields
+}
+
+// Templates returns the text of every templated field of every step, in step
+// order, skipping empty ones. Checks that need to know which parameters a case
+// reads (paramset.Check) walk this instead of knowing the step layout.
+func (c Case) Templates() []string {
+	var out []string
+	for _, step := range c.Steps {
+		for _, f := range stepTemplates(step) {
+			if f.text != "" {
+				out = append(out, f.text)
+			}
+		}
+	}
+	return out
+}
+
+// legacyFault reports the first {{inputs.x}} / {{env.x}} in s with what to
+// write instead, or "" if there is none.
+func legacyFault(s string) string {
+	for _, m := range templateExprRe.FindAllStringSubmatch(s, -1) {
+		expr := strings.TrimSpace(m[1])
+		if _, repl, ok := vars.LegacyRoot(expr); ok {
+			_, rest, _ := strings.Cut(expr, ".")
+			return msgLegacyRoot(expr, repl+"."+rest)
+		}
+	}
+	return ""
+}
+
+// templateExprRe matches one {{…}} expression, the same shape vars renders.
+var templateExprRe = regexp.MustCompile(`\{\{(.+?)\}\}`)
 
 // templateFault reports why a template string is malformed, or "" if it is fine.
 //

@@ -55,9 +55,9 @@ func twoStepCase(id string) suite.Case {
 
 // twoEchoTargets starts n brokers, each with echo responders for both step
 // topic pairs, and returns the matching target configs.
-func twoEchoTargets(t *testing.T, ids ...string) []config.Target {
+func twoEchoTargets(t *testing.T, ids ...string) []config.Environment {
 	t.Helper()
-	targets := make([]config.Target, len(ids))
+	targets := make([]config.Environment, len(ids))
 	for i, id := range ids {
 		h, p := testbroker.Start(t)
 		startEchoForRun(t, h, p, "ev/req-1", "ev/res-1", "5")
@@ -71,7 +71,7 @@ func TestEventStreamFoldsToSameReport(t *testing.T) {
 	targets := twoEchoTargets(t, "tgt-a", "tgt-b")
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
 	cfg := &config.Config{
-		Targets:          targets,
+		Environments:     targets,
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -98,7 +98,7 @@ func TestEventStreamFoldsToSameReportOnStepFailure(t *testing.T) {
 	}}
 
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("tgt-a", h, p, false)},
+		Environments:     []config.Environment{makeTarget("tgt-a", h, p, false)},
 		DefaultTimeoutMS: 3000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -132,7 +132,7 @@ func TestEventStreamFoldsToSameReportOnStepFailure(t *testing.T) {
 func TestEventStreamFoldsToSameReportOnDialFailure(t *testing.T) {
 	// 端口 1 上没有任何东西在听：拨号确定性地失败，一个步骤都跑不了。
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("tgt-dead", "127.0.0.1", 1, false)},
+		Environments:     []config.Environment{makeTarget("tgt-dead", "127.0.0.1", 1, false)},
 		DefaultTimeoutMS: 1000,
 		ConnectTimeoutMS: 500,
 		ClientIDPrefix:   "buoy-test",
@@ -178,9 +178,9 @@ func assertFoldsToReport(t *testing.T, report RunReport, events []Event) {
 			continue
 		}
 		if ev.Case == nil {
-			t.Fatalf("CaseFinished event for %s/%s carries a nil *CaseRun", ev.TargetID, ev.CaseID)
+			t.Fatalf("CaseFinished event for %s/%s carries a nil *CaseRun", ev.EnvID, ev.CaseID)
 		}
-		key := [2]string{ev.TargetID, ev.CaseID}
+		key := [2]string{ev.EnvID, ev.CaseID}
 		if _, dup := fromEvents[key]; dup {
 			t.Fatalf("duplicate CaseFinished for %v", key)
 		}
@@ -193,7 +193,7 @@ func assertFoldsToReport(t *testing.T, report RunReport, events []Event) {
 
 	for i := range report.Cases {
 		want := report.Cases[i]
-		key := [2]string{want.TargetID, want.CaseID}
+		key := [2]string{want.EnvID, want.CaseID}
 		got, ok := fromEvents[key]
 		if !ok {
 			t.Fatalf("no CaseFinished event for %v", key)
@@ -208,7 +208,7 @@ func TestEventOrderPerTarget(t *testing.T) {
 	targets := twoEchoTargets(t, "tgt-a", "tgt-b")
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
 	cfg := &config.Config{
-		Targets:          targets,
+		Environments:     targets,
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -222,7 +222,7 @@ func TestEventOrderPerTarget(t *testing.T) {
 
 	perTarget := map[string][]Event{}
 	for _, ev := range c.snapshot() {
-		perTarget[ev.TargetID] = append(perTarget[ev.TargetID], ev)
+		perTarget[ev.EnvID] = append(perTarget[ev.EnvID], ev)
 	}
 	if len(perTarget) != 2 {
 		t.Fatalf("expected events for 2 targets, got %d", len(perTarget))
@@ -268,7 +268,7 @@ func TestOnEventNilDoesNotPanic(t *testing.T) {
 	targets := twoEchoTargets(t, "tgt-a")
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
 	cfg := &config.Config{
-		Targets:          targets,
+		Environments:     targets,
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -284,7 +284,7 @@ func TestOnEventCalledSerially(t *testing.T) {
 	targets := twoEchoTargets(t, "tgt-a", "tgt-b", "tgt-c")
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1"), twoStepCase("case-2")}}
 	cfg := &config.Config{
-		Targets:          targets,
+		Environments:     targets,
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -338,14 +338,14 @@ func TestBlockedTargetStillEmitsCaseFinished(t *testing.T) {
 	h, p, counter := testbroker.StartWithCounter(t)
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("prod", h, p, true)},
+		Environments:     []config.Environment{makeTarget("prod", h, p, true)},
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
 
 	var c collector
 	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
-	report := runner.Run(context.Background(), s, RunOptions{Unlock: false, OnEvent: c.on})
+	report := runner.Run(context.Background(), s, RunOptions{OnEvent: c.on})
 
 	if report.Summary.Blocked != 1 {
 		t.Fatalf("expected 1 blocked, got %+v", report.Summary)
@@ -370,14 +370,14 @@ func TestBlockedTargetStillEmitsCaseFinished(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPanicKeepsAlreadyFinishedCasesInReport(t *testing.T) {
-	// 目标协议是 3.1.1 且凭证引用非空，而 Runner.Creds 是 nil 接口。
+	// 环境协议是 3.1.1 且凭证引用非空，而 Runner.Creds 是 nil 接口。
 	// case-precheck 用 correlation 模式，在协议预检就返回（跑完，有结果）；
 	// case-panic 用 subscribe 模式，会走到 r.Creds.Resolve —— 对 nil 接口
 	// 调用方法必定 panic。两条用例因此确定性地一前一后。
 	cfg := &config.Config{
-		Targets: []config.Target{{
+		Environments: []config.Environment{{
 			ID: "tgt",
-			Broker: config.BrokerConfig{
+			Connect: config.ConnectParams{
 				Host: "127.0.0.1", Port: 1, Protocol: "3.1.1",
 				CredentialRef: "missing-store",
 			},
@@ -409,7 +409,7 @@ func TestPanicKeepsAlreadyFinishedCasesInReport(t *testing.T) {
 	report := runner.Run(context.Background(), s, RunOptions{OnEvent: c.on})
 
 	// The panic entry must be there...
-	panicPrefix := msgTargetPanic("tgt", "")
+	panicPrefix := msgEnvPanic("tgt", "")
 	panicSeen := false
 	for i := range report.Cases {
 		if strings.HasPrefix(report.Cases[i].Connection.Error, panicPrefix) {
@@ -463,13 +463,13 @@ func TestPanicKeepsAlreadyFinishedCasesInReport(t *testing.T) {
 		}
 		found := false
 		for i := range report.Cases {
-			if report.Cases[i].CaseID == ev.CaseID && report.Cases[i].TargetID == ev.TargetID {
+			if report.Cases[i].CaseID == ev.CaseID && report.Cases[i].EnvID == ev.EnvID {
 				found = true
 			}
 		}
 		if !found {
 			t.Errorf("CaseFinished was streamed for %s/%s but the report has no such case",
-				ev.TargetID, ev.CaseID)
+				ev.EnvID, ev.CaseID)
 		}
 	}
 }
@@ -477,14 +477,14 @@ func TestPanicKeepsAlreadyFinishedCasesInReport(t *testing.T) {
 func TestPanickingConsumerDoesNotCorruptTheVerdict(t *testing.T) {
 	h, p, counter := testbroker.StartWithCounter(t)
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("prod", h, p, true)},
+		Environments:     []config.Environment{makeTarget("prod", h, p, true)},
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
 
 	// A view-model bug: a nil map write on CaseFinished. It must not be
-	// laundered into "目标执行时发生内部错误" — a GUI defect reported as a
+	// laundered into "环境执行时发生内部错误" — a GUI defect reported as a
 	// verdict about the system under test is worse than a crash.
 	var viewModel map[string]string
 	onEvent := func(ev Event) {
@@ -506,7 +506,7 @@ func TestPanickingConsumerDoesNotCorruptTheVerdict(t *testing.T) {
 	if cr.Status != Blocked {
 		t.Errorf("expected the real verdict %s, got %s (err=%q)", Blocked, cr.Status, cr.Connection.Error)
 	}
-	if strings.HasPrefix(cr.Connection.Error, msgTargetPanic("prod", "")) {
+	if strings.HasPrefix(cr.Connection.Error, msgEnvPanic("prod", "")) {
 		t.Errorf("a consumer panic was reported as a target failure: %q", cr.Connection.Error)
 	}
 }

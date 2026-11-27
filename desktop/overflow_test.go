@@ -19,15 +19,18 @@ import (
 //     外面，于是比父容器宽一整个内边距。
 func TestNoSectionIsClippedByTheWindowEdge(t *testing.T) {
 	const w, h = 1100, 720
-	for _, sec := range []string{"connect", "results", "history", "cases", "targets", "paramsets"} {
-		a := &app{section: sec, ws: testWorkspace(t)}
+	for _, sec := range []string{"connect", "reports", "cases"} {
+		a := &app{section: sec, lib: testLibrary(t)}
 		a.mock = newMockState()
-		a.mock.setIdx, a.mock.caseIdx, a.mock.reportIdx = 0, 0, 0
 		tt := ui.NewTester(a.view, w, h)
 		img := tt.Image()
 
-		var bg ui.Color
-		ui.NewTester(func(c *ui.Context) { bg = c.Theme().Background; ui.Text(c, "x") }, 10, 10)
+		// 背景色要从**这一帧自己**的主题里取。这里原先另开一个 tester 读
+		// c.Theme().Background，取到的是库的默认主题——和 a.view 用
+		// theme.Apply 装上的那一套没有任何关系。两者碰巧都是白的时候这条
+		// 测试照常通过，换一套配色之后它把整片正常留白判成「被切掉」。
+		// a.tok 是 view 刚刚装上的那一套，不会错。
+		bg := a.t().UI.Background
 
 		// 跳过顶部工具栏：它按设计就是一条通栏。
 		for y := 70; y < h-8; y += 10 {
@@ -41,28 +44,22 @@ func TestNoSectionIsClippedByTheWindowEdge(t *testing.T) {
 	}
 }
 
-// 工作区控件钉在侧栏底部，且不得被顶出窗口下边。
-func TestWorkspaceBarIsPinnedToTheSidebarBottom(t *testing.T) {
+// 默认窗口尺寸下，侧栏每一项都要完整装在窗口里。侧栏是可滚动的，所以挤出去
+// 不会报错，只会安静地让人够不着最后一项「报告」——测试人员的落点。
+func TestSidebarFitsTheDefaultWindow(t *testing.T) {
+	// main.go 开窗用的尺寸。
 	const w, h = 960, 640
-	a := &app{section: "results", ws: testWorkspace(t)}
+	a := &app{section: "reports", lib: testLibrary(t)}
 	a.mock = newMockState()
 	tt := ui.NewTester(a.view, w, h)
 
-	bar, ok := tt.Find(msgWorkspaceLabel())
-	if !ok {
-		t.Fatalf("侧栏底部没有工作区控件，texts %q", tt.Texts())
-	}
-	if bar.Y+bar.H > h {
-		t.Errorf("工作区控件被顶出窗口下边: Y=%.1f H=%.1f 下缘=%.1f", bar.Y, bar.H, bar.Y+bar.H)
-	}
-	if bar.Y < h/2 {
-		t.Errorf("工作区控件没有钉在底部: Y=%.1f（窗口高 %d）", bar.Y, h)
-	}
-	first, ok := tt.Find(sidebarItems[0].label)
-	if !ok {
-		t.Fatalf("侧栏第一项不见了，texts %q", tt.Texts())
-	}
-	if first.Y > 40 {
-		t.Errorf("侧栏第一项不在顶部: Y=%.1f", first.Y)
+	for _, it := range sidebarItems {
+		r, ok := tt.Find(it.label)
+		if !ok {
+			t.Fatalf("侧栏缺少 %q，texts %q", it.label, tt.Texts())
+		}
+		if r.Y+r.H > h {
+			t.Errorf("「%s」被挤出窗口下边: 下缘=%.1f（窗口高 %d）", it.label, r.Y+r.H, h)
+		}
 	}
 }

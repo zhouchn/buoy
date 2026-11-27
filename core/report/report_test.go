@@ -48,10 +48,10 @@ func skippedStep(name string) engine.StepRun {
 
 func passCase(targetID, caseID string, steps ...engine.StepRun) engine.CaseRun {
 	return engine.CaseRun{
-		TargetID: targetID,
-		CaseID:   caseID,
+		EnvID:  targetID,
+		CaseID: caseID,
 		Connection: engine.ConnResult{
-			TargetID:   targetID,
+			EnvID:      targetID,
 			Connected:  true,
 			Subscribed: true,
 			Status:     engine.Pass,
@@ -64,10 +64,10 @@ func passCase(targetID, caseID string, steps ...engine.StepRun) engine.CaseRun {
 
 func failCase(targetID, caseID string, steps ...engine.StepRun) engine.CaseRun {
 	return engine.CaseRun{
-		TargetID: targetID,
-		CaseID:   caseID,
+		EnvID:  targetID,
+		CaseID: caseID,
 		Connection: engine.ConnResult{
-			TargetID:   targetID,
+			EnvID:      targetID,
 			Connected:  true,
 			Subscribed: true,
 			Status:     engine.Pass,
@@ -80,10 +80,10 @@ func failCase(targetID, caseID string, steps ...engine.StepRun) engine.CaseRun {
 
 func connFailCase(targetID, caseID, errMsg string) engine.CaseRun {
 	return engine.CaseRun{
-		TargetID: targetID,
-		CaseID:   caseID,
+		EnvID:  targetID,
+		CaseID: caseID,
 		Connection: engine.ConnResult{
-			TargetID:  targetID,
+			EnvID:     targetID,
 			Connected: false,
 			Status:    engine.Error,
 			Error:     errMsg,
@@ -96,10 +96,10 @@ func connFailCase(targetID, caseID, errMsg string) engine.CaseRun {
 
 func blockedCase(targetID, caseID string) engine.CaseRun {
 	return engine.CaseRun{
-		TargetID: targetID,
-		CaseID:   caseID,
-		Status:   engine.Blocked,
-		Note:     "目标受保护，需要 --unlock 参数",
+		EnvID:  targetID,
+		CaseID: caseID,
+		Status: engine.Blocked,
+		Note:   "环境受保护，需要 --unlock 参数",
 	}
 }
 
@@ -114,8 +114,8 @@ func makeReport(cases ...engine.CaseRun) engine.RunReport {
 
 // ---------------------------------------------------------------------------
 // TestAttributeFindsLoneFailure
-// 3 目标同一步：2 通过、1 失败 → 一条 Divergence，
-// FailedTargets 只含那一个，Summary 同时提到失败目标与"其他目标正常"
+// 3 环境同一步：2 通过、1 失败 → 一条 Divergence，
+// FailedTargets 只含那一个，Summary 同时提到失败环境与"其他环境正常"
 // ---------------------------------------------------------------------------
 
 func TestAttributeFindsLoneFailure(t *testing.T) {
@@ -145,21 +145,21 @@ func TestAttributeFindsLoneFailure(t *testing.T) {
 		t.Errorf("PassedTargets = %v, want 2 entries", d.PassedTargets)
 	}
 
-	// Summary 必须同时提到失败目标和其他目标正常
+	// Summary 必须同时提到失败环境和其他环境正常
 	if d.Summary == "" {
 		t.Fatal("Summary 不能为空")
 	}
 	t.Logf("Summary: %s", d.Summary)
 
-	// 检查 Summary 包含失败目标
+	// 检查 Summary 包含失败环境
 	if !containsAll(d.Summary, "eu-prod") {
-		t.Errorf("Summary 应提及失败目标 eu-prod: %s", d.Summary)
+		t.Errorf("Summary 应提及失败环境 eu-prod: %s", d.Summary)
 	}
 }
 
 // ---------------------------------------------------------------------------
 // TestAttributeSkipsUniformFailure
-// 全部目标同一步都失败 → 不算差异，返回空
+// 全部环境同一步都失败 → 不算差异，返回空
 // ---------------------------------------------------------------------------
 
 func TestAttributeSkipsUniformFailure(t *testing.T) {
@@ -178,7 +178,7 @@ func TestAttributeSkipsUniformFailure(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestAttributeBlockedNotParticipating
-// Blocked 目标不参与归因
+// Blocked 环境不参与归因
 // ---------------------------------------------------------------------------
 
 func TestAttributeBlockedNotParticipating(t *testing.T) {
@@ -198,12 +198,12 @@ func TestAttributeBlockedNotParticipating(t *testing.T) {
 	// us-prod (blocked) 不应出现在任何列表中
 	for _, tgt := range d.FailedTargets {
 		if tgt == "us-prod" {
-			t.Error("Blocked 目标 us-prod 不应出现在 FailedTargets")
+			t.Error("Blocked 环境 us-prod 不应出现在 FailedTargets")
 		}
 	}
 	for _, tgt := range d.PassedTargets {
 		if tgt == "us-prod" {
-			t.Error("Blocked 目标 us-prod 不应出现在 PassedTargets")
+			t.Error("Blocked 环境 us-prod 不应出现在 PassedTargets")
 		}
 	}
 }
@@ -250,7 +250,7 @@ func TestAttributeSkippedStepNotParticipating(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestAttributeConnectionFailure
-// 连接层失败参与归因：只有部分目标连不上 → 产出 Divergence
+// 连接层失败参与归因：只有部分环境连不上 → 产出 Divergence
 // ---------------------------------------------------------------------------
 
 func TestAttributeConnectionFailure(t *testing.T) {
@@ -281,7 +281,7 @@ func TestAttributeConnectionFailure(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestAttributeConnectionUniformFailure
-// 所有目标连接都失败 → 不算差异
+// 所有环境连接都失败 → 不算差异
 // ---------------------------------------------------------------------------
 
 func TestAttributeConnectionUniformFailure(t *testing.T) {
@@ -300,7 +300,7 @@ func TestAttributeConnectionUniformFailure(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestWriteJSONIsStable
-// 字段齐全、目标顺序稳定、可被 json.Unmarshal 读回
+// 字段齐全、环境顺序稳定、可被 json.Unmarshal 读回
 // ---------------------------------------------------------------------------
 
 func TestWriteJSONIsStable(t *testing.T) {
@@ -337,7 +337,7 @@ func TestWriteJSONIsStable(t *testing.T) {
 		}
 	}
 
-	// 验证目标顺序稳定：cases 中的 target_id 顺序与输入一致
+	// 验证环境顺序稳定：cases 中的 env_id 顺序与输入一致
 	casesRaw, ok := parsed["cases"].([]any)
 	if !ok {
 		t.Fatal("cases 不是数组")
@@ -345,9 +345,9 @@ func TestWriteJSONIsStable(t *testing.T) {
 	expectedOrder := []string{"cn-prod", "eu-prod", "us-prod"}
 	for i, c := range casesRaw {
 		m := c.(map[string]any)
-		tid := m["target_id"].(string)
+		tid := m["env_id"].(string)
 		if tid != expectedOrder[i] {
-			t.Errorf("cases[%d].target_id = %q, want %q", i, tid, expectedOrder[i])
+			t.Errorf("cases[%d].env_id = %q, want %q", i, tid, expectedOrder[i])
 		}
 	}
 
@@ -356,7 +356,7 @@ func TestWriteJSONIsStable(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestSummarySingleFailureHasConclusion
-// 单个失败目标：结论子句（→ 仅 X 不一致）存在
+// 单个失败环境：结论子句（→ 仅 X 不一致）存在
 // ---------------------------------------------------------------------------
 
 func TestSummarySingleFailureHasConclusion(t *testing.T) {
@@ -383,16 +383,16 @@ func TestSummarySingleFailureHasConclusion(t *testing.T) {
 		t.Fatal("未找到 check-ttl 的 Divergence")
 	}
 
-	t.Logf("单目标 Summary: %s", d.Summary)
+	t.Logf("单环境 Summary: %s", d.Summary)
 
 	if !strings.Contains(d.Summary, "→ 仅 eu-prod 不一致") {
-		t.Errorf("单失败目标的 Summary 应包含结论子句，实际: %s", d.Summary)
+		t.Errorf("单失败环境的 Summary 应包含结论子句，实际: %s", d.Summary)
 	}
 }
 
 // ---------------------------------------------------------------------------
 // TestSummaryMultipleFailuresNoConclusion
-// 多个失败目标：不应有结论子句
+// 多个失败环境：不应有结论子句
 // ---------------------------------------------------------------------------
 
 func TestSummaryMultipleFailuresNoConclusion(t *testing.T) {
@@ -419,18 +419,18 @@ func TestSummaryMultipleFailuresNoConclusion(t *testing.T) {
 		t.Fatal("未找到 check-ttl 的 Divergence")
 	}
 
-	t.Logf("多目标 Summary: %s", d.Summary)
+	t.Logf("多环境 Summary: %s", d.Summary)
 
 	if strings.Contains(d.Summary, "→") {
-		t.Errorf("多失败目标的 Summary 不应包含结论子句，实际: %s", d.Summary)
+		t.Errorf("多失败环境的 Summary 不应包含结论子句，实际: %s", d.Summary)
 	}
 
-	// 仍应包含失败和正常目标信息
+	// 仍应包含失败和正常环境信息
 	if !strings.Contains(d.Summary, "cn-prod") {
-		t.Errorf("Summary 应包含正常目标 cn-prod: %s", d.Summary)
+		t.Errorf("Summary 应包含正常环境 cn-prod: %s", d.Summary)
 	}
 	if !strings.Contains(d.Summary, "eu-prod") {
-		t.Errorf("Summary 应包含失败目标 eu-prod: %s", d.Summary)
+		t.Errorf("Summary 应包含失败环境 eu-prod: %s", d.Summary)
 	}
 }
 
@@ -448,19 +448,19 @@ func containsAll(s string, subs ...string) bool {
 }
 
 // ---------------------------------------------------------------------------
-// C3 第二部分: labels 必须走到输出里
+// C3 第二部分: 环境的名字必须走到输出里
 // ---------------------------------------------------------------------------
 
-func labeledCase(cr engine.CaseRun, region, env string) engine.CaseRun {
-	cr.TargetLabels = map[string]string{"region": region, "env": env}
+func namedCase(cr engine.CaseRun, name string) engine.CaseRun {
+	cr.EnvName = name
 	return cr
 }
 
-// 归因结论里应当出现「欧洲 线上」这样的人话，而不是只有 tgt-b 这种不透明 ID。
-func TestDivergenceSummaryNamesRegionAndEnv(t *testing.T) {
+// 归因结论里应当出现「欧洲线上」这样的名字，而不是 tgt-b 这种不透明 ID。
+func TestDivergenceSummaryNamesTheEnvironments(t *testing.T) {
 	rep := makeReport(
-		labeledCase(passCase("tgt-a", "case-ttl", passStep("check-ttl")), "中国", "线上"),
-		labeledCase(failCase("tgt-b", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")), "欧洲", "线上"),
+		namedCase(passCase("tgt-a", "case-ttl", passStep("check-ttl")), "中国线上"),
+		namedCase(failCase("tgt-b", "case-ttl", failStep("check-ttl", "ttl 期望 300，实际 600")), "欧洲线上"),
 	)
 
 	divs := Attribute(rep)
@@ -468,11 +468,11 @@ func TestDivergenceSummaryNamesRegionAndEnv(t *testing.T) {
 		t.Fatalf("期望 1 条差异，得到 %d 条", len(divs))
 	}
 	d := divs[0]
-	if !strings.Contains(d.Summary, "欧洲") || !strings.Contains(d.Summary, "线上") {
-		t.Errorf("结论里没有区域/环境: %q", d.Summary)
+	if !strings.Contains(d.Summary, "欧洲线上") || !strings.Contains(d.Summary, "中国线上") {
+		t.Errorf("结论里应写两个环境的名字: %q", d.Summary)
 	}
-	if !strings.Contains(d.Summary, "中国") {
-		t.Errorf("结论里没有对照目标的区域: %q", d.Summary)
+	if strings.Contains(d.Summary, "tgt-") {
+		t.Errorf("结论里不该出现内部 id: %q", d.Summary)
 	}
 	// ID 仍然是稳定的机器键。
 	if len(d.FailedTargets) != 1 || d.FailedTargets[0] != "tgt-b" {
@@ -480,11 +480,12 @@ func TestDivergenceSummaryNamesRegionAndEnv(t *testing.T) {
 	}
 }
 
-// JSON 报告里每条用例结果都应带上该目标的 labels。
-func TestWriteJSONCarriesLabels(t *testing.T) {
-	rep := makeReport(
-		labeledCase(passCase("tgt-a", "case-ttl", passStep("check-ttl")), "中国", "线上"),
-	)
+// JSON 报告里每条用例结果都应带上该环境的名字和 labels：名字给人看，
+// labels（区域、阶段）给分组。
+func TestWriteJSONCarriesNameAndLabels(t *testing.T) {
+	cr := namedCase(passCase("tgt-a", "case-ttl", passStep("check-ttl")), "中国线上")
+	cr.EnvLabels = map[string]string{"region": "中国", "env": "线上"}
+	rep := makeReport(cr)
 
 	var buf bytes.Buffer
 	if err := WriteJSON(&buf, rep, Attribute(rep)); err != nil {
@@ -492,66 +493,20 @@ func TestWriteJSONCarriesLabels(t *testing.T) {
 	}
 	var got struct {
 		Cases []struct {
-			TargetID string            `json:"target_id"`
-			Labels   map[string]string `json:"labels"`
+			EnvID   string            `json:"env_id"`
+			EnvName string            `json:"env_name"`
+			Labels  map[string]string `json:"labels"`
 		} `json:"cases"`
 	}
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("解析 JSON 失败: %v", err)
 	}
-	if len(got.Cases) != 1 || got.Cases[0].Labels["region"] != "中国" {
-		t.Errorf("JSON 报告里没有带上 labels: %s", buf.String())
+	if len(got.Cases) != 1 {
+		t.Fatalf("期望 1 条用例结果，得到 %d", len(got.Cases))
 	}
-}
-
-// 一个连不上的目标，跑 N 条用例不应产出 N 条一模一样的连接层差异。
-func TestConnectionDivergenceCollapsedToOne(t *testing.T) {
-	rep := makeReport(
-		passCase("tgt-a", "case-1", passStep("s")),
-		passCase("tgt-a", "case-2", passStep("s")),
-		passCase("tgt-a", "case-3", passStep("s")),
-		connFailCase("tgt-b", "case-1", "TLS 握手超时"),
-		connFailCase("tgt-b", "case-2", "TLS 握手超时"),
-		connFailCase("tgt-b", "case-3", "TLS 握手超时"),
-	)
-
-	var conn []Divergence
-	for _, d := range Attribute(rep) {
-		if d.StepName == "" {
-			conn = append(conn, d)
-		}
-	}
-	if len(conn) != 1 {
-		t.Fatalf("期望 1 条连接层差异，得到 %d 条: %+v", len(conn), conn)
-	}
-}
-
-// 同名步骤（或都没命名）不能被归成同一个归因点。
-func TestAttributeGroupsByStepIndexNotOnlyName(t *testing.T) {
-	rep := makeReport(
-		passCase("tgt-a", "case-1", passStep(""), passStep("")),
-		// tgt-b 第一步通过、第二步失败：只应产出第二步的一条差异。
-		engine.CaseRun{
-			TargetID:   "tgt-b",
-			CaseID:     "case-1",
-			Connection: engine.ConnResult{TargetID: "tgt-b", Connected: true, Subscribed: true, Status: engine.Pass},
-			Steps:      []engine.StepRun{passStep(""), failStep("", "ttl 期望 300，实际 600")},
-			Status:     engine.Fail,
-		},
-	)
-
-	var stepDivs []Divergence
-	for _, d := range Attribute(rep) {
-		if d.CaseID == "case-1" && d.StepName == "" && len(d.FailedTargets) > 0 {
-			// 连接层那条的 FailedTargets 为空（两边都连上了），不会走到这里。
-			stepDivs = append(stepDivs, d)
-		}
-	}
-	if len(stepDivs) != 1 {
-		t.Fatalf("期望 1 条步骤差异，得到 %d 条: %+v", len(stepDivs), stepDivs)
-	}
-	if len(stepDivs[0].FailedTargets) != 1 || stepDivs[0].FailedTargets[0] != "tgt-b" {
-		t.Errorf("FailedTargets = %v，期望 [tgt-b]", stepDivs[0].FailedTargets)
+	c := got.Cases[0]
+	if c.EnvID != "tgt-a" || c.EnvName != "中国线上" || c.Labels["region"] != "中国" || c.Labels["env"] != "线上" {
+		t.Errorf("JSON 报告应带上 id、名字和 labels: %s", buf.String())
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/morn/buoy/core/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,33 +13,33 @@ import (
 
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx/testbroker"
-	"github.com/morn/buoy/core/report"
+	"github.com/morn/buoy/desktop/theme"
 
 	// Force registration of codecs and verifiers used by the real run below.
 	_ "github.com/morn/buoy/core/codec"
 	_ "github.com/morn/buoy/core/verify"
 )
 
-// matrixWorkspace writes a workspace with three cases and two parameter sets,
+// matrixLibrary writes a library with three cases and two parameter sets,
 // so the matrix has a non-trivial row set (3 × 2 = 6 rows) and two targets in
 // different regions.
-func matrixWorkspace(t *testing.T) *Workspace {
+func matrixLibrary(t *testing.T) *Library {
 	t.Helper()
 	dir := t.TempDir()
 
-	writeFile(t, filepath.Join(dir, "targets.yaml"), `
-targets:
+	writeFile(t, filepath.Join(dir, "environments.yaml"), `
+environments:
   - id: alpha
     labels:
       region: 欧洲
-    broker:
+    connect:
       host: broker-alpha.local
       port: 1883
       protocol: "5"
   - id: beta
     labels:
       region: 亚洲
-    broker:
+    connect:
       host: broker-beta.local
       port: 1883
       protocol: "3.1.1"
@@ -49,11 +50,11 @@ defaultTimeoutMs: 5000
 param_sets:
   - id: set-a
     name: 常规参数
-    values:
+    params:
       freq: "440"
   - id: set-b
     name: 边界参数
-    values:
+    params:
       freq: "0"
 `)
 
@@ -96,20 +97,20 @@ cases:
           topic: t/3/reply
 `)
 
-	ws, _, err := OpenWorkspace(dir)
+	lib, _, err := LoadLibrary(dir)
 	if err != nil {
-		t.Fatalf("OpenWorkspace(%s) failed: %v", dir, err)
+		t.Fatalf("LoadLibrary(%s) failed: %v", dir, err)
 	}
-	return ws
+	return lib
 }
 
 // TestBuildMatrixRowsAreCasesTimesParamSets: 3 用例 × 2 参数集 → 6 行，顺序
 // 稳定（用例外层、参数集内层）。一维都不压：两个参数集下的同一用例是两行，
 // 不是一行里被覆盖掉的两个结果。
 func TestBuildMatrixRowsAreCasesTimesParamSets(t *testing.T) {
-	ws := matrixWorkspace(t)
+	lib := matrixLibrary(t)
 
-	m := buildMatrix(ws, nil)
+	m := buildMatrix(lib, plan.All(), nil)
 
 	if len(m.Rows) != 6 {
 		t.Fatalf("rows = %d, want 6; got %+v", len(m.Rows), m.Rows)
@@ -129,11 +130,11 @@ func TestBuildMatrixRowsAreCasesTimesParamSets(t *testing.T) {
 				i, got.CaseID, got.ParamSetID, w.CaseID, w.ParamSetID)
 		}
 	}
-	if len(m.Targets) != 2 || m.Targets[0].ID != "alpha" || m.Targets[1].ID != "beta" {
-		t.Errorf("targets = %+v, want alpha then beta", m.Targets)
+	if len(m.Envs) != 2 || m.Envs[0].ID != "alpha" || m.Envs[1].ID != "beta" {
+		t.Errorf("targets = %+v, want alpha then beta", m.Envs)
 	}
 	// Rebuilding gives the same order: the row set is not map iteration.
-	again := buildMatrix(ws, nil)
+	again := buildMatrix(lib, plan.All(), nil)
 	for i := range m.Rows {
 		if again.Rows[i].CaseID != m.Rows[i].CaseID ||
 			again.Rows[i].ParamSetID != m.Rows[i].ParamSetID ||
@@ -147,26 +148,25 @@ func TestBuildMatrixRowsAreCasesTimesParamSets(t *testing.T) {
 // heard of must not be painted as "passing". Nobody knows that cell's
 // verdict; green would tell a tester it is fine.
 func TestUnknownStatusGetsNeutralColorNotPass(t *testing.T) {
-	var theme ui.Theme
-	ui.NewTester(func(c *ui.Context) { theme = *c.Theme() }, 200, 100)
+	sc := theme.For(false, ui.Preferences{}).Status
 
-	unknown := statusColor(theme, engine.Status("future"))
-	if unknown == statusColor(theme, engine.Pass) {
+	unknown := statusColor(sc, engine.Status("future"))
+	if unknown == statusColor(sc, engine.Pass) {
 		t.Error("unknown status is painted with the pass color")
 	}
 	for _, s := range []engine.Status{engine.Fail, engine.Timeout, engine.Error, engine.Blocked} {
-		if statusColor(theme, s) == statusColor(theme, engine.Pass) {
+		if statusColor(sc, s) == statusColor(sc, engine.Pass) {
 			t.Errorf("status %q shares the pass color", s)
 		}
 	}
 	// The pending cell (zero status) is unknown too, and equally neutral.
-	if statusColor(theme, engine.Status("")) == statusColor(theme, engine.Pass) {
+	if statusColor(sc, engine.Status("")) == statusColor(sc, engine.Pass) {
 		t.Error("pending cell is painted with the pass color")
 	}
 	// An unknown verdict must not look like any verdict this build knows:
 	// borrowing "blocked" or "skipped" would claim a conclusion too.
 	for _, s := range []engine.Status{engine.Fail, engine.Timeout, engine.Error, engine.Blocked, engine.Skipped} {
-		if unknown == statusColor(theme, s) {
+		if unknown == statusColor(sc, s) {
 			t.Errorf("unknown status shares the color of %q", s)
 		}
 	}
@@ -181,11 +181,11 @@ func TestUnknownStatusGetsNeutralColorNotPass(t *testing.T) {
 // and not a mystery — the reason the engine recorded in Note must reach the
 // user, through the cell's accessible text.
 func TestMatrixShowsBlockedReasonOnHoverText(t *testing.T) {
-	ws := matrixWorkspace(t)
-	a := &app{ws: ws, section: "results"}
-	const note = "目标受保护，未解锁"
+	lib := matrixLibrary(t)
+	a := &app{lib: lib, section: "reports"}
+	const note = "环境受保护，未解锁"
 	a.cells = map[cellKey]cellState{
-		{CaseID: "c1", ParamSetID: "set-a", TargetID: "alpha"}: {
+		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {
 			Status: engine.Blocked,
 			Note:   note,
 		},
@@ -201,11 +201,11 @@ func TestMatrixShowsBlockedReasonOnHoverText(t *testing.T) {
 // TestMatrixVocabularyHasNoProtocolJargon: this screen is read by testers,
 // not by protocol implementers.
 func TestMatrixVocabularyHasNoProtocolJargon(t *testing.T) {
-	ws := matrixWorkspace(t)
-	a := &app{ws: ws, section: "results"}
+	lib := matrixLibrary(t)
+	a := &app{lib: lib, section: "reports"}
 	a.cells = map[cellKey]cellState{
-		{CaseID: "c1", ParamSetID: "set-a", TargetID: "alpha"}: {Status: engine.Pass},
-		{CaseID: "c2", ParamSetID: "set-b", TargetID: "beta"}:  {Status: engine.Blocked, Note: "缺少必填参数 freq"},
+		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {Status: engine.Pass},
+		{CaseID: "c2", ParamSetID: "set-b", EnvID: "beta"}:  {Status: engine.Blocked, Note: "缺少必填参数 freq"},
 	}
 
 	tt := ui.NewTester(a.view, 1200, 700)
@@ -228,26 +228,26 @@ func TestSummaryBarCountsMatchSummary(t *testing.T) {
 	echoResponder(t, host, port)
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "targets.yaml"), fmt.Sprintf(`
-targets:
+	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
+environments:
   - id: good
     labels:
       region: 欧洲
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "5"
   - id: unreachable
     labels:
       region: 亚洲
-    broker:
+    connect:
       host: 127.0.0.1
       port: 1
       protocol: "5"
   - id: locked
     labels:
       region: 亚洲
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "5"
@@ -306,12 +306,12 @@ cases:
           timeoutMs: 300
 `)
 
-	ws, _, err := OpenWorkspace(dir)
+	lib, _, err := LoadLibrary(dir)
 	if err != nil {
-		t.Fatalf("OpenWorkspace: %v", err)
+		t.Fatalf("LoadLibrary: %v", err)
 	}
-	r := &engine.Runner{Cfg: ws.Cfg}
-	rep := r.Run(context.Background(), ws.Suites[0], engine.RunOptions{})
+	r := &engine.Runner{Cfg: lib.Cfg}
+	rep := r.Run(context.Background(), lib.Suites[0], engine.RunOptions{})
 	s := rep.Summary
 
 	// The fixture is built so every bucket is exercised; if one is empty the
@@ -320,11 +320,11 @@ cases:
 		t.Fatalf("fixture did not exercise every bucket: %+v", s)
 	}
 
-	a := &app{ws: ws, section: "results", summary: s}
+	a := &app{lib: lib, section: "reports", summary: s}
 	tt := ui.NewTester(a.view, 1200, 700)
 
 	for _, want := range []string{
-		fmt.Sprintf("%d 个目标", len(ws.Cfg.Targets)),
+		fmt.Sprintf("%d 个环境", len(lib.Cfg.Environments)),
 		fmt.Sprintf("通过 %d", s.Passed),
 		fmt.Sprintf("失败 %d", s.Failed),
 		fmt.Sprintf("超时 %d", s.TimedOut),
@@ -340,12 +340,12 @@ cases:
 // TestMatrixColumnsUseSharedTargetDisplay: the column heads must read the
 // same as the target reads everywhere else in the product.
 func TestMatrixColumnsUseSharedTargetDisplay(t *testing.T) {
-	ws := matrixWorkspace(t)
-	a := &app{ws: ws, section: "results"}
+	lib := matrixLibrary(t)
+	a := &app{lib: lib, section: "reports"}
 	tt := ui.NewTester(a.view, 1200, 700)
 
-	for _, tg := range ws.Cfg.Targets {
-		want := report.TargetDisplay(tg.ID, tg.Labels)
+	for _, tg := range lib.Cfg.Environments {
+		want := tg.DisplayName()
 		if !tt.HasText(want) {
 			t.Errorf("column head %q missing; texts: %q", want, tt.Texts())
 		}

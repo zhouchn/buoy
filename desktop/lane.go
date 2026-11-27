@@ -57,7 +57,7 @@ const minSegmentPx float32 = 4
 //     to reality.
 //
 // 「拨过号吗」读的是 Connection.Dialed，不是 Connection.Connected：拨号失败
-// 和从未拨号的 Connected 都是 false，混为一谈会把一个花了 300ms 连不上的目标
+// 和从未拨号的 Connected 都是 false，混为一谈会把一个花了 300ms 连不上的环境
 // 画成它整轮什么都没做。这个事实由引擎落在数据上，所以这里仍然是纯函数——
 // 实时事件流和从磁盘重建的历史报告走的是同一条判别式。
 func layout(run engine.CaseRun, axis time.Duration, pxPerMs float32) []segment {
@@ -129,25 +129,18 @@ type selectedSegment struct {
 // ---------------------------------------------------------------------------
 
 const (
-	laneHeight    float32 = 28
-	laneGap       float32 = 2
-	laneRadius    float32 = 3
-	laneLabelSize float32 = 11
+	laneHeight float32 = 28
+	laneGap    float32 = 2
+	laneRadius float32 = 5
 )
 
 // laneView draws the swimlane for one cell below the matrix. It shows the
 // connection segment and each business step as colored bars, with the step
 // name inside when width allows.
-func (a *app) laneView(c *ui.Context, k cellKey) {
-	// Find the CaseRun for this cell.
-	var run *engine.CaseRun
-	for i := range a.runs {
-		r := &a.runs[i]
-		if r.CaseID == k.CaseID && r.ParamSetID == k.ParamSetID && r.TargetID == k.TargetID {
-			run = r
-			break
-		}
-	}
+func (a *app) laneView(c *ui.Context, rep reportView, k cellKey) {
+	// 这一格属于 rep，不是属于「当前那一轮」：曾经两处各自遍历 a.runs，
+	// 换一份报告时泳道还画着上一份的耗时。
+	run := rep.findRun(k)
 	if run == nil {
 		// No result for this cell (pending / not run yet).
 		ui.Text(c, statusText("")).TextColor(c.Theme().TextMuted)
@@ -166,12 +159,15 @@ func (a *app) laneView(c *ui.Context, k cellKey) {
 	pxPerMs := laneWidthPx / float32(axis.Milliseconds())
 
 	segs := layout(*run, axis, pxPerMs)
-	theme := *c.Theme()
+	// th，不是 theme：theme 是配色包的名字，在这里当局部变量用会把它遮掉。
+	th := *c.Theme()
+	tok := a.t()
 
+	defer a.reproduceButton(c, rep, k)
 	ui.Row(c).Gap(laneGap).Height(laneHeight).Children(func() {
 		for _, seg := range segs {
 			seg := seg // capture
-			color := statusColor(theme, seg.Status)
+			color := statusColor(tok.Status, seg.Status)
 			label := seg.Label
 			tooltip := label
 			if seg.Status != engine.Pass {
@@ -190,8 +186,8 @@ func (a *app) laneView(c *ui.Context, k cellKey) {
 				box.Children(func() {
 					ui.Text(c, label).
 						SingleLine().
-						FontSize(laneLabelSize).
-						TextColor(theme.Background)
+						FontSize(tok.Text.Meta).
+						TextColor(th.Background)
 				})
 			}
 

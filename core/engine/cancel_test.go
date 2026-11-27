@@ -40,7 +40,7 @@ func TestCancelDuringWaitReturnsPromptly(t *testing.T) {
 
 	target := makeTarget("tgt-cancel", h, p, false)
 	cfg := &config.Config{
-		Targets:          []config.Target{target},
+		Environments:     []config.Environment{target},
 		DefaultTimeoutMS: 10000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -72,7 +72,7 @@ func TestCancelledStepIsNotReportedAsPass(t *testing.T) {
 
 	target := makeTarget("tgt-cancel", h, p, false)
 	cfg := &config.Config{
-		Targets:          []config.Target{target},
+		Environments:     []config.Environment{target},
 		DefaultTimeoutMS: 10000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -118,12 +118,12 @@ func TestCancelledStepIsNotReportedAsPass(t *testing.T) {
 func TestCancelEmitsTargetFinished(t *testing.T) {
 	h, p := testbroker.Start(t)
 
-	targets := []config.Target{
+	targets := []config.Environment{
 		makeTarget("tgt-a", h, p, false),
 		makeTarget("tgt-b", h, p, false),
 	}
 	cfg := &config.Config{
-		Targets:          targets,
+		Environments:     targets,
 		DefaultTimeoutMS: 10000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -147,9 +147,9 @@ func TestCancelEmitsTargetFinished(t *testing.T) {
 	for _, ev := range c.snapshot() {
 		switch ev.Kind {
 		case TargetStarted:
-			started[ev.TargetID] = true
+			started[ev.EnvID] = true
 		case TargetFinished:
-			finished[ev.TargetID] = true
+			finished[ev.EnvID] = true
 		}
 	}
 
@@ -172,7 +172,7 @@ func TestDeadlineExceededIsTimeoutNotCancelled(t *testing.T) {
 
 	target := makeTarget("tgt-deadline", h, p, false)
 	cfg := &config.Config{
-		Targets:          []config.Target{target},
+		Environments:     []config.Environment{target},
 		DefaultTimeoutMS: 10000,
 		ClientIDPrefix:   "buoy-test",
 	}

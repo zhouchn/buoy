@@ -20,7 +20,7 @@ import (
 // Gap 1 + Gap 2: 把随产品一起发出去的那两份样例跑起来
 //
 // sample.yaml 以前只被解析和渲染，从没被执行过——C2（步骤之间按 topic 串台）
-// 正是在它身上最明显，却活过了整个测试套件。而且它和 targets.yaml 互相矛盾：
+// 正是在它身上最明显，却活过了整个测试套件。而且它和 environments.yaml 互相矛盾：
 // 样例第二步是 correlation 模式，配置里 tgt-a 却是 3.1.1，协议预检会把整条
 // 用例挡掉。两份出厂文件互相打架，没有任何测试会发现。
 // ---------------------------------------------------------------------------
@@ -40,10 +40,7 @@ func startSampleResponder(t *testing.T, host string, port int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("sample-responder"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("sample-responder")}})
 	if err != nil {
 		t.Fatalf("样例应答端拨号失败: %v", err)
 	}
@@ -108,17 +105,17 @@ func TestSampleSuiteRunsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("装载样例用例文件失败: %v", err)
 	}
-	cfg, err := config.Load("../config/testdata/targets.yaml")
+	cfg, err := config.Load("../config/testdata/environments.yaml")
 	if err != nil {
 		t.Fatalf("装载样例配置失败: %v", err)
 	}
-	if len(s.Cases) == 0 || len(cfg.Targets) == 0 {
+	if len(s.Cases) == 0 || len(cfg.Environments) == 0 {
 		t.Fatal("样例文件是空的")
 	}
 
 	// Gap 2: 两份出厂文件必须彼此自洽——每一格都跑得了每一条用例。
 	for _, c := range s.Cases {
-		for _, tgt := range cfg.Targets {
+		for _, tgt := range cfg.Environments {
 			if err := ProtocolPrecheck(c, tgt); err != nil {
 				t.Fatalf("样例用例与样例配置互相矛盾: %v", err)
 			}
@@ -126,10 +123,10 @@ func TestSampleSuiteRunsEndToEnd(t *testing.T) {
 	}
 
 	// 把 broker 指向进程内的那个，其余照配置原样用。
-	tgt := cfg.Targets[0]
-	tgt.Broker.Host = host
-	tgt.Broker.Port = port
-	tgt.Broker.CredentialRef = ""
+	tgt := cfg.Environments[0]
+	tgt.Connect.Host = host
+	tgt.Connect.Port = port
+	tgt.Connect.CredentialRef = ""
 
 	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
 	result := runner.RunCase(context.Background(), tgt, s.Cases[0], map[string]string{"sn": "SN123"})

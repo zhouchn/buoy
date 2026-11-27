@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 
@@ -38,9 +39,9 @@ func writeFile(t *testing.T, dir, name, content string) string {
 func configYAML(host string, port int, targetID string) string {
 	return fmt.Sprintf(`defaultTimeoutMs: 5000
 clientIdPrefix: buoy-test
-targets:
+environments:
   - id: %s
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "5"
@@ -100,7 +101,7 @@ cases:
       - name: send
         publish:
           topic: %s
-          payload: '{"sn":"{{inputs.sn}}"}'
+          payload: '{"sn":"{{params.sn}}"}'
         wait:
           mode: subscribe
           topic: %s
@@ -113,10 +114,7 @@ func startEcho(t *testing.T, host string, port int, reqTopic, resTopic string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("echo-cli"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("echo-cli")}})
 	if err != nil {
 		t.Fatalf("echo responder: dial failed: %v", err)
 	}
@@ -157,7 +155,7 @@ func TestRunExitsZeroOnSuccess(t *testing.T) {
 	suitePath := writeFile(t, dir, "suite.yaml", suiteYAML(reqTopic, resTopic))
 
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"run", suitePath, "--config", cfgPath, "--target", "local"}, &stdout, &stderr)
+	code := run([]string{"run", suitePath, "--config", cfgPath, "--env", "local"}, &stdout, &stderr)
 
 	if code != 0 {
 		t.Fatalf("期望退出码 0，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
@@ -174,7 +172,7 @@ func TestRunExitsOneOnAssertionFailure(t *testing.T) {
 	suitePath := writeFile(t, dir, "suite.yaml", suiteYAMLFailing(reqTopic, resTopic))
 
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"run", suitePath, "--config", cfgPath, "--target", "local"}, &stdout, &stderr)
+	code := run([]string{"run", suitePath, "--config", cfgPath, "--env", "local"}, &stdout, &stderr)
 
 	if code != 1 {
 		t.Fatalf("期望退出码 1，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
@@ -188,7 +186,7 @@ func TestRunExitsTwoOnConnectionError(t *testing.T) {
 	suitePath := writeFile(t, dir, "suite.yaml", suiteYAML("a", "b"))
 
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"run", suitePath, "--config", cfgPath, "--target", "dead"}, &stdout, &stderr)
+	code := run([]string{"run", suitePath, "--config", cfgPath, "--env", "dead"}, &stdout, &stderr)
 
 	if code != 2 {
 		t.Fatalf("期望退出码 2，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
@@ -207,7 +205,7 @@ func TestRunExitsThreeOnMissingSuiteFile(t *testing.T) {
 	}
 }
 
-func TestInputFlagParsesKeyValue(t *testing.T) {
+func TestParamFlagParsesKeyValue(t *testing.T) {
 	host, port := testbroker.Start(t)
 	reqTopic, resTopic := "test/req/input", "test/res/input"
 	startEcho(t, host, port, reqTopic, resTopic)
@@ -220,8 +218,8 @@ func TestInputFlagParsesKeyValue(t *testing.T) {
 	code := run([]string{
 		"run", suitePath,
 		"--config", cfgPath,
-		"--target", "local",
-		"--input", "sn=SN123",
+		"--env", "local",
+		"--param", "sn=SN123",
 	}, &stdout, &stderr)
 
 	if code != 0 {
@@ -237,11 +235,11 @@ func TestMissingRequiredInputNamesLabel(t *testing.T) {
 	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput("a", "b"))
 
 	var stdout, stderr bytes.Buffer
-	// No --input flag: the required input "sn" (label "设备序列号") is missing.
+	// No --param flag: the required input "sn" (label "设备序列号") is missing.
 	code := run([]string{
 		"run", suitePath,
 		"--config", cfgPath,
-		"--target", "local",
+		"--env", "local",
 	}, &stdout, &stderr)
 
 	// Missing required input is a usage error → exit code 3 (pre-checked in CLI).
@@ -267,7 +265,7 @@ func TestJSONFlagWritesReport(t *testing.T) {
 	code := run([]string{
 		"run", suitePath,
 		"--config", cfgPath,
-		"--target", "local",
+		"--env", "local",
 		"--json", jsonPath,
 	}, &stdout, &stderr)
 
@@ -303,14 +301,14 @@ func TestExitCodeTwoPrioritizedOverOne(t *testing.T) {
 	// Two targets: one real (will fail assertion), one dead (connection error).
 	cfgContent := fmt.Sprintf(`defaultTimeoutMs: 2000
 clientIdPrefix: buoy-test
-targets:
+environments:
   - id: ok-target
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "5"
   - id: dead-target
-    broker:
+    connect:
       host: 127.0.0.1
       port: 19999
       protocol: "5"
@@ -334,7 +332,7 @@ func TestCheckDoesNotPublish(t *testing.T) {
 	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
 
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"check", "--config", cfgPath, "--target", "local"}, &stdout, &stderr)
+	code := run([]string{"check", "--config", cfgPath, "--env", "local"}, &stdout, &stderr)
 
 	if code != 0 {
 		t.Fatalf("期望退出码 0，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
@@ -348,10 +346,7 @@ func TestCheckDoesNotPublish(t *testing.T) {
 	// Positive control: verify the counter can detect publishes by actually
 	// publishing through the same broker. This ensures the hook is working.
 	ctx := context.Background()
-	client, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("verify-counter"),
-	})
+	client, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("verify-counter")}})
 	if err != nil {
 		t.Fatalf("验证计数器: 连接失败: %v", err)
 	}
@@ -376,7 +371,7 @@ func TestCheckDoesNotPublish(t *testing.T) {
 // I3: 用例写法错误不能报成连接层故障
 //
 // 规范 §4 的核心价值就是「连接层 / 业务层」分得清。correlation 模式配
-// 3.1.1 目标是 YAML 写法问题，和「broker 挂了」是两回事；而且 CLI 拿着
+// 3.1.1 环境是 YAML 写法问题，和「broker 挂了」是两回事；而且 CLI 拿着
 // suite 和 config 的那一刻就知道，和缺参数完全对称，应当同样退出 3。
 // --------------------------------------------------------------------------
 
@@ -384,9 +379,9 @@ func TestCheckDoesNotPublish(t *testing.T) {
 func configYAMLProtocol(host string, port int, targetID, protocol string) string {
 	return fmt.Sprintf(`defaultTimeoutMs: 5000
 clientIdPrefix: buoy-test
-targets:
+environments:
   - id: %s
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "%s"
@@ -412,7 +407,7 @@ cases:
 `)
 
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"run", suitePath, "--config", cfgPath, "--target", "legacy"}, &stdout, &stderr)
+	code := run([]string{"run", suitePath, "--config", cfgPath, "--env", "legacy"}, &stdout, &stderr)
 
 	if code != 3 {
 		t.Fatalf("期望退出码 3（用法错误），实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
@@ -422,5 +417,41 @@ cases:
 		if !strings.Contains(out, want) {
 			t.Errorf("错误信息里应当点名 %q，实际:\n%s", want, out)
 		}
+	}
+}
+
+// 环境 id 是随机串，人记不住：--env 和 --unlock 也认名字。
+func TestEnvFlagsAcceptNames(t *testing.T) {
+	cfg := &config.Config{Environments: []config.Environment{
+		{ID: "e7f3a9", Name: "线上欧洲"},
+		{ID: "pre"},
+	}}
+	got := parseEnvs(cfg, "线上欧洲,pre,没有这个", false)
+	if strings.Join(got, ",") != "e7f3a9,pre,没有这个" {
+		t.Errorf("--env 应把名字换成 id，认不出的原样交给引擎报错，得到 %v", got)
+	}
+	if parseEnvs(cfg, "", false) != nil || parseEnvs(cfg, "pre", true) != nil {
+		t.Error("不指定或 --all 应表示全部")
+	}
+	if got := parseUnlock(cfg, "线上欧洲", nil); strings.Join(got, ",") != "e7f3a9" {
+		t.Errorf("--unlock 应把名字换成 id，得到 %v", got)
+	}
+}
+
+// TestCheckSaysWhatItSkips: 巡检的三条例外要说出来，不是静默忽略。
+func TestCheckSaysWhatItSkips(t *testing.T) {
+	host, port := testbroker.Start(t)
+	cfgPath := writeFile(t, t.TempDir(), "buoy.yaml", configYAML(host, port, "local"))
+	var stdout, stderr bytes.Buffer
+	run([]string{"check", "--config", cfgPath, "--env", "local"}, &stdout, &stderr)
+	for _, want := range []string{"随机 clientId", "clean 会话", "不带遗嘱"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("check 输出缺 %q:\n%s", want, stdout.String())
+		}
+	}
+	var help bytes.Buffer
+	run([]string{"check", "-h"}, &help, &help)
+	if !strings.Contains(help.String(), "不带遗嘱") {
+		t.Errorf("check -h 缺巡检例外说明:\n%s", help.String())
 	}
 }

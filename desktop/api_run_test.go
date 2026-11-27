@@ -24,7 +24,7 @@ import (
 
 // recorder is a runSink that captures everything the run emits. failAfter < 0
 // never fails; failAfter >= 0 makes the n-th event (0-based) and everything
-// after it fail, standing in for a window the user has closed.
+// after it fail, standing in for a view that is gone.
 type recorder struct {
 	mu        sync.Mutex
 	events    []engine.Event
@@ -76,20 +76,20 @@ func (r *recorder) snapshot() (*engine.RunReport, int) {
 	return r.report, r.doneCalls
 }
 
-// openRunnableWorkspace writes a workspace whose single target is a live
+// openRunnableLibrary writes a library whose single target is a live
 // in-process broker and whose single case waits for a reply nobody sends, so
 // the step runs for waitMS unless something cancels it.
-func openRunnableWorkspace(t *testing.T, waitMS int) *API {
+func openRunnableLibrary(t *testing.T, waitMS int) *API {
 	t.Helper()
 	host, port := testbroker.Start(t)
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "targets.yaml"), fmt.Sprintf(`
-targets:
+	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
+environments:
   - id: dock-1
     labels:
       site: harbor
-    broker:
+    connect:
       host: %s
       port: %d
       protocol: "5"
@@ -118,9 +118,8 @@ cases:
 `)
 
 	api := &API{creds: creds.Chain{}}
-	view := api.Open(dir)
-	if len(view.Warnings) != 0 {
-		t.Fatalf("workspace warnings: %v", view.Warnings)
+	if _, warnings := openAt(t, api, dir); len(warnings) != 0 {
+		t.Fatalf("load warnings: %v", warnings)
 	}
 	return api
 }
@@ -128,11 +127,10 @@ cases:
 // ---------------------------------------------------------------------------
 
 func TestRunStreamsEventsAndFinalReport(t *testing.T) {
-	api := openRunnableWorkspace(t, 100)
+	api := openRunnableLibrary(t, 100)
 	rec := newRecorder()
-	api.setSink(rec.sink())
 
-	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	api.running.Wait()
@@ -166,12 +164,11 @@ func TestRunStreamsEventsAndFinalReport(t *testing.T) {
 
 func TestRunCancelsWhenWindowIsGone(t *testing.T) {
 	// 步骤本身要等 30s。只有取消真的传下去了，这个测试才会快。
-	api := openRunnableWorkspace(t, 30000)
+	api := openRunnableLibrary(t, 30000)
 	rec := newRecorder()
 	rec.failAfter = 0 // 第一条事件就发不出去：窗口已经关了
-	api.setSink(rec.sink())
 
-	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
@@ -190,11 +187,10 @@ func TestRunCancelsWhenWindowIsGone(t *testing.T) {
 }
 
 func TestCancelStopsRunInProgress(t *testing.T) {
-	api := openRunnableWorkspace(t, 30000)
+	api := openRunnableLibrary(t, 30000)
 	rec := newRecorder()
-	api.setSink(rec.sink())
 
-	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	// 等第一条事件，确认 run 真的起来了，再取消。
@@ -213,16 +209,6 @@ func TestCancelStopsRunInProgress(t *testing.T) {
 	}
 }
 
-func TestRunWithoutAWindowCancelsImmediately(t *testing.T) {
-	// 没有窗口就没人在看。30s 的步骤必须立刻被取消，而不是把连接占满。
-	api := openRunnableWorkspace(t, 30000)
-
-	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	waitFor(t, &api.running, 5*time.Second)
-}
-
 func TestCancelWithoutRunIsNoop(t *testing.T) {
 	api := &API{}
 	api.Cancel()
@@ -230,11 +216,10 @@ func TestCancelWithoutRunIsNoop(t *testing.T) {
 }
 
 func TestCancelAfterRunFinishedIsNoop(t *testing.T) {
-	api := openRunnableWorkspace(t, 100)
+	api := openRunnableLibrary(t, 100)
 	rec := newRecorder()
-	api.setSink(rec.sink())
 
-	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	api.running.Wait()
@@ -245,44 +230,19 @@ func TestCancelAfterRunFinishedIsNoop(t *testing.T) {
 	}
 }
 
-func TestRunRejectsBadArgumentsWithoutStarting(t *testing.T) {
-	api := openRunnableWorkspace(t, 100)
-	rec := newRecorder()
-	api.setSink(rec.sink())
-
-	if err := api.Run([]string{"nope"}, []string{"dock-1"}, nil, false); err == nil {
-		t.Fatal("Run accepted an unknown case ID")
-	}
-	api.running.Wait()
-
-	if got := rec.kinds(); len(got) != 0 {
-		t.Errorf("emitted %v for a rejected run, want nothing", got)
-	}
-	if _, doneCalls := rec.snapshot(); doneCalls != 0 {
-		t.Errorf("done called %d times for a rejected run, want 0", doneCalls)
-	}
-	api.mu.Lock()
-	leftover := api.cancel
-	api.mu.Unlock()
-	if leftover != nil {
-		t.Error("a rejected run left a cancel func behind")
-	}
-}
-
-// 生产里两轮运行共用同一个 windowSink，而载荷里没有任何东西带着轮次身份。
-// 这个测试因此只用一个 recorder：给每轮各发一个 sink 会把被取代那轮的越界
-// 发射藏起来，正是真实缺陷的反面。
+// 两轮运行共用同一个 sink 时，载荷里没有任何东西带着轮次身份。这个测试
+// 因此只用一个 recorder：给每轮各发一个 sink 会把被取代那轮的越界发射藏
+// 起来，正是真实缺陷的反面。
 func TestSupersededRunGoesSilent(t *testing.T) {
-	api := openRunnableWorkspace(t, 30000)
+	api := openRunnableLibrary(t, 30000)
 	rec := newRecorder()
-	api.setSink(rec.sink())
 
-	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
 		t.Fatalf("first Run: %v", err)
 	}
 	waitForEvents(t, rec, 1, 5*time.Second)
 
-	if err := api.Run([]string{"q1"}, []string{"dock-1"}, nil, false); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
 	// 让第二轮也尽快收尾，这样整条用例只剩下「第一轮有没有闭嘴」这一个变量。

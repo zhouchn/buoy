@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -22,10 +23,7 @@ func startEchoForRun(t *testing.T, host string, port int, reqTopic, resTopic, pr
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: protocol,
-		ClientID: mqttx.NewClientID("echo-run"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: protocol, ClientID: mqttx.NewClientID("echo-run")}})
 	if err != nil {
 		t.Fatalf("echo responder: dial failed: %v", err)
 	}
@@ -61,10 +59,7 @@ func barrierEcho(t *testing.T, host string, port int, reqTopic, resTopic, protoc
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: protocol,
-		ClientID: mqttx.NewClientID("barrier-echo"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: protocol, ClientID: mqttx.NewClientID("barrier-echo")}})
 	if err != nil {
 		t.Fatalf("barrier echo: dial failed: %v", err)
 	}
@@ -109,10 +104,10 @@ func makeCase(id, reqTopic, resTopic, payload string, tags []string) suite.Case 
 	}
 }
 
-func makeTarget(id, host string, port int, protected bool) config.Target {
-	return config.Target{
+func makeTarget(id, host string, port int, protected bool) config.Environment {
+	return config.Environment{
 		ID:        id,
-		Broker:    config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+		Connect:   config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 		Protected: protected,
 	}
 }
@@ -129,7 +124,7 @@ func TestRunAcrossTargetsConcurrently(t *testing.T) {
 	barrier := &sync.WaitGroup{}
 	barrier.Add(n)
 
-	targets := make([]config.Target, n)
+	targets := make([]config.Environment, n)
 	ids := [n]string{"tgt-a", "tgt-b", "tgt-c"}
 	for i := range n {
 		h, p := testbroker.Start(t)
@@ -141,7 +136,7 @@ func TestRunAcrossTargetsConcurrently(t *testing.T) {
 		Cases: []suite.Case{makeCase("case-1", reqTopic, resTopic, `{"v":1}`, nil)},
 	}
 	cfg := &config.Config{
-		Targets:          targets,
+		Environments:     targets,
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -173,7 +168,7 @@ func TestTagFilterSelectsCases(t *testing.T) {
 	}
 
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("tgt", h, p, false)},
+		Environments:     []config.Environment{makeTarget("tgt", h, p, false)},
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
@@ -205,12 +200,12 @@ func TestProtectedTargetIsBlocked(t *testing.T) {
 	}
 
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("prod", h, p, true)},
+		Environments:     []config.Environment{makeTarget("prod", h, p, true)},
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
 	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
-	report := runner.Run(context.Background(), s, RunOptions{Unlock: false})
+	report := runner.Run(context.Background(), s, RunOptions{})
 
 	if report.Summary.Blocked != 1 {
 		t.Fatalf("expected 1 blocked, got %d", report.Summary.Blocked)
@@ -239,12 +234,12 @@ func TestProtectedTargetRunsWhenUnlocked(t *testing.T) {
 	}
 
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("prod", h, p, true)},
+		Environments:     []config.Environment{makeTarget("prod", h, p, true)},
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
 	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
-	report := runner.Run(context.Background(), s, RunOptions{Unlock: true})
+	report := runner.Run(context.Background(), s, RunOptions{Unlock: []string{"prod"}})
 
 	if report.Summary.Passed != 1 {
 		t.Fatalf("expected 1 passed, got %d (blocked=%d errored=%d)",
@@ -265,7 +260,7 @@ func TestCheckProbesConnectionOnly(t *testing.T) {
 	h, p, counter := testbroker.StartWithCounter(t)
 
 	cfg := &config.Config{
-		Targets: []config.Target{
+		Environments: []config.Environment{
 			makeTarget("prod", h, p, true),
 			makeTarget("staging", h, p, false),
 		},
@@ -280,10 +275,10 @@ func TestCheckProbesConnectionOnly(t *testing.T) {
 	}
 	for _, r := range results {
 		if r.Status != Pass {
-			t.Errorf("target %s: expected Pass, got %s (err=%s)", r.TargetID, r.Status, r.Error)
+			t.Errorf("target %s: expected Pass, got %s (err=%s)", r.EnvID, r.Status, r.Error)
 		}
 		if !r.Connected {
-			t.Errorf("target %s: expected Connected=true", r.TargetID)
+			t.Errorf("target %s: expected Connected=true", r.EnvID)
 		}
 	}
 	// Check only connects, never publishes.
@@ -303,11 +298,11 @@ func TestOneTargetFailureDoesNotAbortOthers(t *testing.T) {
 	}
 
 	cfg := &config.Config{
-		Targets: []config.Target{
+		Environments: []config.Environment{
 			makeTarget("good", hA, pA, false),
 			{
-				ID:     "bad",
-				Broker: config.BrokerConfig{Host: "127.0.0.1", Port: 1, Protocol: "5"},
+				ID:      "bad",
+				Connect: config.ConnectParams{Host: "127.0.0.1", Port: 1, Protocol: "5"},
 			},
 		},
 		DefaultTimeoutMS: 2000,
@@ -322,7 +317,7 @@ func TestOneTargetFailureDoesNotAbortOthers(t *testing.T) {
 
 	var goodRun, badRun *CaseRun
 	for i := range report.Cases {
-		switch report.Cases[i].TargetID {
+		switch report.Cases[i].EnvID {
 		case "good":
 			goodRun = &report.Cases[i]
 		case "bad":
@@ -343,5 +338,37 @@ func TestOneTargetFailureDoesNotAbortOthers(t *testing.T) {
 			status = string(badRun.Status)
 		}
 		t.Errorf("target 'bad' expected Error, got %s", status)
+	}
+}
+
+// 结果和原因说明里写环境的名字，不写内部 id：id 是随机串，人看不懂。
+func TestResultsNameTheEnvironment(t *testing.T) {
+	h, p, _ := testbroker.StartWithCounter(t)
+	env := makeTarget("e7f3a9", h, p, true)
+	env.Name = "线上欧洲"
+	cfg := &config.Config{Environments: []config.Environment{env}, DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	rep := runner.Run(context.Background(), &suite.Suite{
+		Cases: []suite.Case{makeCase("case-1", "req", "res", `{"v":1}`, nil)},
+	}, RunOptions{})
+	cr := rep.Cases[0]
+	if cr.EnvID != "e7f3a9" || cr.EnvName != "线上欧洲" || cr.EnvDisplay() != "线上欧洲" {
+		t.Fatalf("结果应带上 id 和名字，得到 id=%q name=%q", cr.EnvID, cr.EnvName)
+	}
+	if !strings.Contains(cr.Note, "线上欧洲") || strings.Contains(cr.Note, "e7f3a9") {
+		t.Errorf("受保护的说明应写名字、不写 id: %q", cr.Note)
+	}
+}
+
+// 配置里没写 defaultTimeoutMs 时等待步骤用兜底时长：broker 正常回包，这一格
+// 就该通过，而不是还没等就超时。
+func TestMissingDefaultTimeoutStillWaits(t *testing.T) {
+	h, p := testbroker.Start(t)
+	startEchoForRun(t, h, p, "zreq", "zres", "5")
+	cfg := &config.Config{Environments: []config.Environment{makeTarget("e", h, p, false)}}
+	rep := (&Runner{Cfg: cfg, Creds: creds.Chain{}}).Run(context.Background(),
+		&suite.Suite{Cases: []suite.Case{makeCase("c", "zreq", "zres", `{"v":1}`, nil)}}, RunOptions{})
+	if st := rep.Cases[0].Status; st != Pass {
+		t.Fatalf("没写默认超时时应照常等回包并通过，得到 %s", st)
 	}
 }

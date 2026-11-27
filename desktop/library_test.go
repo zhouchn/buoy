@@ -6,23 +6,23 @@ import (
 	"testing"
 )
 
-func TestOpenWorkspaceLoadsTargetsAndSuites(t *testing.T) {
+func TestLoadLibraryLoadsTargetsAndSuites(t *testing.T) {
 	dir := t.TempDir()
 
-	// Write a targets.yaml with two targets.
-	writeFile(t, filepath.Join(dir, "targets.yaml"), `
-targets:
+	// Write a environments.yaml with two targets.
+	writeFile(t, filepath.Join(dir, "environments.yaml"), `
+environments:
   - id: alpha
     labels:
       region: north
-    broker:
+    connect:
       host: broker-alpha.local
       port: 1883
       protocol: "5"
   - id: beta
     labels:
       region: south
-    broker:
+    connect:
       host: broker-beta.local
       port: 1883
       protocol: "3.1.1"
@@ -49,31 +49,31 @@ cases:
           topic: t/1/reply
 `)
 
-	ws, warnings, err := OpenWorkspace(dir)
+	lib, warnings, err := LoadLibrary(dir)
 	if err != nil {
-		t.Fatalf("OpenWorkspace failed: %v", err)
+		t.Fatalf("LoadLibrary failed: %v", err)
 	}
 	if len(warnings) != 0 {
 		t.Errorf("unexpected warnings: %v", warnings)
 	}
-	if ws.Dir != dir {
-		t.Errorf("Dir = %q, want %q", ws.Dir, dir)
+	if lib.Dir != dir {
+		t.Errorf("Dir = %q, want %q", lib.Dir, dir)
 	}
-	if got := len(ws.Cfg.Targets); got != 2 {
+	if got := len(lib.Cfg.Environments); got != 2 {
 		t.Errorf("target count = %d, want 2", got)
 	}
-	if got := len(ws.Suites); got != 1 {
+	if got := len(lib.Suites); got != 1 {
 		t.Errorf("suite count = %d, want 1", got)
 	}
-	if ws.Suites[0].Name != "basic-suite" {
-		t.Errorf("suite name = %q, want %q", ws.Suites[0].Name, "basic-suite")
+	if lib.Suites[0].Name != "basic-suite" {
+		t.Errorf("suite name = %q, want %q", lib.Suites[0].Name, "basic-suite")
 	}
 }
 
-func TestOpenWorkspacePartialFailure(t *testing.T) {
+func TestLoadLibraryPartialFailure(t *testing.T) {
 	dir := t.TempDir()
 
-	// No targets.yaml — that's fine, we're testing suite partial failure.
+	// No environments.yaml — that's fine, we're testing suite partial failure.
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -112,40 +112,40 @@ cases:
 	// One broken suite.
 	writeFile(t, filepath.Join(suitesDir, "broken.yaml"), `not: valid: yaml: [`)
 
-	ws, warnings, err := OpenWorkspace(dir)
+	lib, warnings, err := LoadLibrary(dir)
 	if err != nil {
-		t.Fatalf("OpenWorkspace should not fail entirely: %v", err)
+		t.Fatalf("LoadLibrary should not fail entirely: %v", err)
 	}
 	if len(warnings) != 1 {
 		t.Fatalf("want 1 warning, got %d: %v", len(warnings), warnings)
 	}
-	if got := len(ws.Suites); got != 2 {
+	if got := len(lib.Suites); got != 2 {
 		t.Errorf("suite count = %d, want 2 (good ones loaded despite broken file)", got)
 	}
 }
 
-func TestOpenWorkspaceEmptyDir(t *testing.T) {
+func TestLoadLibraryEmptyDir(t *testing.T) {
 	dir := t.TempDir()
 
-	ws, warnings, err := OpenWorkspace(dir)
+	lib, warnings, err := LoadLibrary(dir)
 	if err != nil {
 		t.Fatalf("empty dir should not error: %v", err)
 	}
 	if len(warnings) != 0 {
 		t.Errorf("unexpected warnings: %v", warnings)
 	}
-	if got := len(ws.Cfg.Targets); got != 0 {
+	if got := len(lib.Cfg.Environments); got != 0 {
 		t.Errorf("target count = %d, want 0", got)
 	}
-	if got := len(ws.Suites); got != 0 {
+	if got := len(lib.Suites); got != 0 {
 		t.Errorf("suite count = %d, want 0", got)
 	}
 }
 
-func TestOpenWorkspaceMissingTargetsFile(t *testing.T) {
+func TestLoadLibraryMissingTargetsFile(t *testing.T) {
 	dir := t.TempDir()
 
-	// Create a suites dir with one suite, but no targets.yaml.
+	// Create a suites dir with one suite, but no environments.yaml.
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -165,17 +165,17 @@ cases:
           topic: t/z/reply
 `)
 
-	ws, warnings, err := OpenWorkspace(dir)
+	lib, warnings, err := LoadLibrary(dir)
 	if err != nil {
-		t.Fatalf("missing targets.yaml should not error: %v", err)
+		t.Fatalf("missing environments.yaml should not error: %v", err)
 	}
 	if len(warnings) != 0 {
 		t.Errorf("unexpected warnings: %v", warnings)
 	}
-	if got := len(ws.Cfg.Targets); got != 0 {
+	if got := len(lib.Cfg.Environments); got != 0 {
 		t.Errorf("target count = %d, want 0", got)
 	}
-	if got := len(ws.Suites); got != 1 {
+	if got := len(lib.Suites); got != 1 {
 		t.Errorf("suite count = %d, want 1", got)
 	}
 }

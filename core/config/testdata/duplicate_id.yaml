@@ -1,12 +1,12 @@
 defaultTimeoutMs: 5000
-targets:
+environments:
   - id: dup
-    broker:
+    connect:
       host: broker-1.example.com
       port: 1883
       protocol: "5"
   - id: dup
-    broker:
+    connect:
       host: broker-2.example.com
       port: 1883
       protocol: "5"

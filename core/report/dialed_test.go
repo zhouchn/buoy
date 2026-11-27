@@ -27,7 +27,7 @@ func TestDialedSurvivesJSONRoundTrip(t *testing.T) {
 
 	// 受保护未解锁：没拨号，Elapsed 没有意义。
 	blocked := psCase("tgt-us", "c1", "set-a", us, true)
-	blocked.Connection = engine.ConnResult{TargetID: "tgt-us", Status: engine.Blocked}
+	blocked.Connection = engine.ConnResult{EnvID: "tgt-us", Status: engine.Blocked}
 	blocked.Status = engine.Blocked
 	blocked.Note = "受保护未解锁"
 
@@ -40,7 +40,7 @@ func TestDialedSurvivesJSONRoundTrip(t *testing.T) {
 
 	var got struct {
 		Cases []struct {
-			TargetID   string `json:"target_id"`
+			TargetID   string `json:"env_id"`
 			Connection struct {
 				Dialed    bool `json:"dialed"`
 				Connected bool `json:"connected"`

@@ -63,9 +63,9 @@ func msgStatusFallback(s engine.Status) string {
 // stepIndex 参与分组：两个同名步骤（或两个都没命名的步骤）必须是两个归因点，
 // 否则会被折叠成一个，报出一条根本不存在的差异。
 //
-// paramSetID 同理，而且后果更重：差异的定义是「同一参数集下，一些目标通过而
+// paramSetID 同理，而且后果更重：差异的定义是「同一参数集下，一些环境通过而
 // 另一些失败」。跨参数集的差别是参数差异，不是环境差异，不归 Attribute 管。
-// 少了这一维，同一个目标会在一组里同时以「通过」和「失败」出现，split() 把它
+// 少了这一维，同一个环境会在一组里同时以「通过」和「失败」出现，split() 把它
 // 既放进 failed 又放进 passed，报出一条根本不存在的跨环境差异。
 type groupKey struct {
 	caseID     string
@@ -75,50 +75,18 @@ type groupKey struct {
 }
 
 // connKey identifies the connection-layer aggregation point: one outcome per
-// (目标, 参数集)。
+// (环境, 参数集)。
 type connKey struct {
 	targetID   string
 	paramSetID string
 }
 
-// targetOutcome records one target's result for a groupKey.
-type targetOutcome struct {
+// envOutcome records one target's result for a groupKey.
+type envOutcome struct {
 	targetID string
-	labels   map[string]string
+	name     string // 环境给人看的名字（CaseRun.EnvDisplay）
 	passed   bool
 	detail   string // first failed assertion message, or connection error
-}
-
-// TargetDisplay renders a target for human-facing conclusions: 区域/环境在前，
-// 不透明的 ID 放在括号里作为稳定的机器键。
-//
-// 一个目标的身份只允许有这一种写法。这个产品的全部卖点就是并排扫视环境，
-// 四处各写一套（有的用 " · "、有的省掉 ID、有的因为 map 按键排序把环境排到
-// 区域前面）会让同一个目标在报告、归因和泳道上看起来像三个不同的东西。
-// 前端的 TargetDisplay()（src/labels.ts）是这个函数的逐字对应物。
-func TargetDisplay(id string, labels map[string]string) string {
-	region, env := labels["region"], labels["env"]
-	switch {
-	case region != "" && env != "":
-		return fmt.Sprintf("%s/%s（%s）", region, env, id)
-	case region != "":
-		return fmt.Sprintf("%s（%s）", region, id)
-	case env != "":
-		return fmt.Sprintf("%s（%s）", env, id)
-	}
-	if len(labels) == 0 {
-		return id
-	}
-	keys := make([]string, 0, len(labels))
-	for k := range labels {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, k+"="+labels[k])
-	}
-	return fmt.Sprintf("%s（%s）", strings.Join(parts, " "), id)
 }
 
 // Attribute analyses a RunReport and returns divergences: points where
@@ -128,12 +96,12 @@ func TargetDisplay(id string, labels map[string]string) string {
 // inconsistency.
 func Attribute(rep engine.RunReport) []Divergence {
 	// Collect outcomes grouped by (caseID, paramSetID, stepIndex, stepName).
-	groups := make(map[groupKey][]targetOutcome)
+	groups := make(map[groupKey][]envOutcome)
 
-	// 连接层按 (目标, 参数集) 聚合，而不是按 (目标, 用例, 参数集)：一个连不上的
-	// 目标跑 N 条用例会产出 N 条一模一样的结论，对读的人毫无增量。这个去重理由
+	// 连接层按 (环境, 参数集) 聚合，而不是按 (环境, 用例, 参数集)：一个连不上的
+	// 环境跑 N 条用例会产出 N 条一模一样的结论，对读的人毫无增量。这个去重理由
 	// 在一个参数集内部照样成立，但不跨参数集——换一套参数可能换一个 broker。
-	connByKey := make(map[connKey]*targetOutcome)
+	connByKey := make(map[connKey]*envOutcome)
 	var connOrder []connKey
 	var paramSetOrder []string
 	seenParamSet := make(map[string]bool)
@@ -150,10 +118,10 @@ func Attribute(rep engine.RunReport) []Divergence {
 		}
 
 		// Connection-layer attribution: one outcome per (target, param set).
-		ck := connKey{targetID: cr.TargetID, paramSetID: cr.ParamSetID}
+		ck := connKey{targetID: cr.EnvID, paramSetID: cr.ParamSetID}
 		o, seen := connByKey[ck]
 		if !seen {
-			o = &targetOutcome{targetID: cr.TargetID, labels: cr.TargetLabels, passed: true}
+			o = &envOutcome{targetID: cr.EnvID, name: cr.EnvDisplay(), passed: true}
 			connByKey[ck] = o
 			connOrder = append(connOrder, ck)
 		}
@@ -182,9 +150,9 @@ func Attribute(rep engine.RunReport) []Divergence {
 			if !passed {
 				detail = firstFailedMessage(step)
 			}
-			groups[sk] = append(groups[sk], targetOutcome{
-				targetID: cr.TargetID,
-				labels:   cr.TargetLabels,
+			groups[sk] = append(groups[sk], envOutcome{
+				targetID: cr.EnvID,
+				name:     cr.EnvDisplay(),
 				passed:   passed,
 				detail:   detail,
 			})
@@ -194,7 +162,7 @@ func Attribute(rep engine.RunReport) []Divergence {
 	var divs []Divergence
 
 	// Connection layer: at most one divergence per param set.
-	connByParamSet := make(map[string][]targetOutcome, len(paramSetOrder))
+	connByParamSet := make(map[string][]envOutcome, len(paramSetOrder))
 	for _, ck := range connOrder {
 		connByParamSet[ck.paramSetID] = append(connByParamSet[ck.paramSetID], *connByKey[ck])
 	}
@@ -262,7 +230,7 @@ func Attribute(rep engine.RunReport) []Divergence {
 // split separates outcomes into failed and passed, sorted by target ID.
 // ok is false when the results are uniform (all pass or all fail) — a uniform
 // failure is a code-level issue, not an environment inconsistency.
-func split(outcomes []targetOutcome) (failed, passed []targetOutcome, firstDetail string, ok bool) {
+func split(outcomes []envOutcome) (failed, passed []envOutcome, firstDetail string, ok bool) {
 	for _, o := range outcomes {
 		if o.passed {
 			passed = append(passed, o)
@@ -285,7 +253,7 @@ func split(outcomes []targetOutcome) (failed, passed []targetOutcome, firstDetai
 }
 
 // ids returns the stable machine keys (target IDs) for a set of outcomes.
-func ids(outcomes []targetOutcome) []string {
+func ids(outcomes []envOutcome) []string {
 	out := make([]string, len(outcomes))
 	for i, o := range outcomes {
 		out[i] = o.targetID
@@ -293,11 +261,11 @@ func ids(outcomes []targetOutcome) []string {
 	return out
 }
 
-// displays returns the human-facing names (区域/环境) for a set of outcomes.
-func displays(outcomes []targetOutcome) []string {
+// displays returns the human-facing names for a set of outcomes.
+func displays(outcomes []envOutcome) []string {
 	out := make([]string, len(outcomes))
 	for i, o := range outcomes {
-		out[i] = TargetDisplay(o.targetID, o.labels)
+		out[i] = o.name
 	}
 	return out
 }

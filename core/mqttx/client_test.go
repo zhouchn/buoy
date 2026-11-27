@@ -13,6 +13,7 @@ import (
 
 	pahov3 "github.com/eclipse/paho.mqtt.golang"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 )
@@ -31,10 +32,7 @@ func TestPublishSubscribeV5(t *testing.T) {
 	host, port := testbroker.Start(t)
 	ctx := context.Background()
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("test-v5"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("test-v5")}})
 	if err != nil {
 		t.Fatalf("Dial 失败: %v", err)
 	}
@@ -70,10 +68,7 @@ func TestPublishSubscribeV311(t *testing.T) {
 	host, port := testbroker.Start(t)
 	ctx := context.Background()
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "3.1.1",
-		ClientID: mqttx.NewClientID("test-v311"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "3.1.1", ClientID: mqttx.NewClientID("test-v311")}})
 	if err != nil {
 		t.Fatalf("Dial 失败: %v", err)
 	}
@@ -109,10 +104,7 @@ func TestCorrelationDataRoundTripsV5(t *testing.T) {
 	host, port := testbroker.Start(t)
 	ctx := context.Background()
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("test-corr"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("test-corr")}})
 	if err != nil {
 		t.Fatalf("Dial 失败: %v", err)
 	}
@@ -147,10 +139,7 @@ func TestWildcardSubscribe(t *testing.T) {
 	host, port := testbroker.Start(t)
 	ctx := context.Background()
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("test-wild"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("test-wild")}})
 	if err != nil {
 		t.Fatalf("Dial 失败: %v", err)
 	}
@@ -182,12 +171,7 @@ func TestDialWrongCredentialsFails(t *testing.T) {
 			host, port := testbroker.StartWithAuth(t, "good-user", "good-pass", nil)
 			ctx := context.Background()
 
-			_, err := mqttx.Dial(ctx, mqttx.Options{
-				Host: host, Port: port, Protocol: proto,
-				ClientID: mqttx.NewClientID("test-badcred"),
-				Username: "wrong-user",
-				Password: "wrong-pass",
-			})
+			_, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: proto, ClientID: mqttx.NewClientID("test-badcred"), Username: "wrong-user"}, Password: "wrong-pass"})
 			if err == nil {
 				t.Fatal("错误凭证应该连接失败，但 Dial 返回了 nil")
 			}
@@ -219,12 +203,7 @@ func TestSubscribeDeniedIsSubscribeError(t *testing.T) {
 			host, port := testbroker.StartWithAuth(t, "user", "pass", []string{deniedTopic})
 			ctx := context.Background()
 
-			c, err := mqttx.Dial(ctx, mqttx.Options{
-				Host: host, Port: port, Protocol: proto,
-				ClientID: mqttx.NewClientID("test-deny"),
-				Username: "user",
-				Password: "pass",
-			})
+			c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: proto, ClientID: mqttx.NewClientID("test-deny"), Username: "user"}, Password: "pass"})
 			if err != nil {
 				t.Fatalf("Dial 失败: %v", err)
 			}
@@ -250,10 +229,7 @@ func TestV311RejectsCorrelationData(t *testing.T) {
 	host, port := testbroker.Start(t)
 	ctx := context.Background()
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "3.1.1",
-		ClientID: mqttx.NewClientID("test-v311-noprops"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "3.1.1", ClientID: mqttx.NewClientID("test-v311-noprops")}})
 	if err != nil {
 		t.Fatalf("Dial 失败: %v", err)
 	}
@@ -327,13 +303,7 @@ func TestConnectTimeoutHonouredByBothProtocols(t *testing.T) {
 	for _, protocol := range []string{"5", "3.1.1"} {
 		t.Run("protocol-"+protocol, func(t *testing.T) {
 			start := time.Now()
-			_, err := mqttx.Dial(context.Background(), mqttx.Options{
-				Host:           host,
-				Port:           port,
-				Protocol:       protocol,
-				ClientID:       mqttx.NewClientID("timeout-test"),
-				ConnectTimeout: 300 * time.Millisecond,
-			})
+			_, err := mqttx.Dial(context.Background(), mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: protocol, ClientID: mqttx.NewClientID("timeout-test")}, ConnectTimeout: 300 * time.Millisecond})
 			elapsed := time.Since(start)
 			if err == nil {
 				t.Fatal("期望连接超时失败")

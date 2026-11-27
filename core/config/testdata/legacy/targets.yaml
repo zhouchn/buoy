@@ -1,0 +1,6 @@
+targets:
+  - id: old
+    broker:
+      host: broker.example.com
+      port: 1883
+      protocol: "5"

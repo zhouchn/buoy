@@ -1,0 +1,40 @@
+# 每个分组每个字段都有值：读写往返测试用。
+environments:
+  - id: full
+    connect:
+      transport: wss
+      host: broker.example.com
+      port: 8084
+      path: /mqtt-ws
+      protocol: "5"
+      clientId: "{{params.sn}}-buoy"
+      username: tester
+      tlsOptions:
+        caFile: /etc/buoy/ca.pem
+        certFile: /etc/buoy/client.pem
+        keyFile: /etc/buoy/client.key
+        insecure: true
+      session:
+        keepAliveSec: 45
+        clean: false
+        expirySec: 120
+        receiveMax: 10
+        maxPacketSize: 4096
+        topicAliasMax: 5
+        requestResponseInfo: true
+        requestProblemInfo: false
+      will:
+        topic: "d/{{params.sn}}/lwt"
+        payload: offline
+        qos: 1
+        retain: true
+        delaySec: 5
+        expirySec: 60
+        contentType: application/json
+        responseTopic: r
+        correlationData: c
+        payloadUtf8: true
+      v5:
+        userProperties:
+          - {key: a, value: "1"}
+          - {key: a, value: "2"}

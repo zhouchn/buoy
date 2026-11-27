@@ -262,7 +262,7 @@ func TestSampleTemplatesRender(t *testing.T) {
 		if err != nil {
 			t.Fatalf("case %s: ResolveInputs failed: %v", c.ID, err)
 		}
-		scope := vars.Scope{Inputs: resolved}
+		scope := vars.Scope{Params: resolved}
 
 		for _, step := range c.Steps {
 			templates := []struct {
@@ -313,13 +313,13 @@ func TestValidateRejectsMalformedTemplates(t *testing.T) {
 		name string
 		step Step
 	}{
-		{"publish.topic 没闭合", Step{Name: "s", Publish: Publish{Topic: "cmd/{{inputs.sn}/report"}, Wait: Wait{Mode: "subscribe"}}},
+		{"publish.topic 没闭合", Step{Name: "s", Publish: Publish{Topic: "cmd/{{params.sn}/report"}, Wait: Wait{Mode: "subscribe"}}},
 		{"payload 空表达式", Step{Name: "s", Publish: Publish{Payload: `{"v":"{{}}"}`}, Wait: Wait{Mode: "subscribe"}}},
-		{"wait.topic 没闭合", Step{Name: "s", Wait: Wait{Mode: "subscribe", Topic: "data/{{inputs.sn"}}},
+		{"wait.topic 没闭合", Step{Name: "s", Wait: Wait{Mode: "subscribe", Topic: "data/{{params.sn"}}},
 		{"断言期望值没闭合", Step{Name: "s", Wait: Wait{Mode: "subscribe"},
-			Assertions: []assert.Assertion{{Path: "body.ttl", Kind: assert.Equals, Expected: "{{env.expected_ttl"}}}},
+			Assertions: []assert.Assertion{{Path: "body.ttl", Kind: assert.Equals, Expected: "{{params.expected_ttl"}}}},
 		{"match 条件没闭合", Step{Name: "s", Wait: Wait{Mode: "subscribe",
-			Match: []assert.Assertion{{Path: "body.sn", Kind: assert.Equals, Expected: "{{inputs.sn"}}}}},
+			Match: []assert.Assertion{{Path: "body.sn", Kind: assert.Equals, Expected: "{{params.sn"}}}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -337,10 +337,10 @@ func TestValidateRejectsMalformedTemplates(t *testing.T) {
 func TestValidateAcceptsWellFormedTemplates(t *testing.T) {
 	c := Case{ID: "c1", Steps: []Step{{
 		Name:    "s",
-		Publish: Publish{Topic: "cmd/{{inputs.sn}}/report", Payload: `{"v":"{{inputs.firmware}}","t":{{nowms()}}}`},
-		Wait:    Wait{Mode: "subscribe", Topic: "data/{{inputs.sn}}/status"},
+		Publish: Publish{Topic: "cmd/{{params.sn}}/report", Payload: `{"v":"{{params.firmware}}","t":{{nowms()}}}`},
+		Wait:    Wait{Mode: "subscribe", Topic: "data/{{params.sn}}/status"},
 		Assertions: []assert.Assertion{
-			{Path: "body.ttl", Kind: assert.Equals, Expected: "{{env.expected_ttl}}"},
+			{Path: "body.ttl", Kind: assert.Equals, Expected: "{{params.expected_ttl}}"},
 		},
 	}}}
 	if err := c.Validate(); err != nil {
@@ -361,9 +361,9 @@ func TestValidateAcceptsNestedJSONPayloads(t *testing.T) {
 	payloads := []string{
 		`{"cmd":"set","data":{"ttl":60}}`, // 纯嵌套 JSON，没有模板
 		`{"a":{"b":1}}`,                   // 最小嵌套
-		`{"a":{"b":"{{inputs.sn}}"}}`,     // 合法模板嵌在对象里
-		`{"cmd":"set","data":{"sn":"{{inputs.sn}}","ttl":{{env.expected_ttl}}}}`, // 两个模板 + 嵌套收尾
-		`{"list":[{"id":1},{"id":2}]}`,                                           // 数组里嵌对象
+		`{"a":{"b":"{{params.sn}}"}}`,     // 合法模板嵌在对象里
+		`{"cmd":"set","data":{"sn":"{{params.sn}}","ttl":{{params.expected_ttl}}}}`, // 两个模板 + 嵌套收尾
+		`{"list":[{"id":1},{"id":2}]}`, // 数组里嵌对象
 	}
 	for _, p := range payloads {
 		t.Run(p, func(t *testing.T) {
@@ -383,7 +383,7 @@ func TestValidateAcceptsNestedJSONPayloads(t *testing.T) {
 func TestValidateStillRejectsUnclosedTemplates(t *testing.T) {
 	bad := []string{
 		`{"v":"{{}}"}`,       // 空表达式
-		`cmd/{{inputs.sn}/x`, // 没闭合
+		`cmd/{{params.sn}/x`, // 没闭合
 		`{{a{{b}}`,           // 嵌套的 {{
 		`{"a":{"b":"{{sn"}`,  // 嵌套 JSON 里有一个始终没闭合的模板
 	}
@@ -450,5 +450,36 @@ func TestResolveInputsGivenValueWinsOverDefault(t *testing.T) {
 	}
 	if got["note"] != "" {
 		t.Errorf("note = %q, want \"\"（显式给空就是空）", got["note"])
+	}
+}
+
+// 旧写法在载入时就拒掉并给出新写法：否则用例要跑到那一步才报「无法识别的变量来源」。
+func TestValidateRejectsLegacyRoots(t *testing.T) {
+	for _, tmpl := range []string{"d/{{inputs.sn}}", "d/{{ env.sn }}"} {
+		c := Case{ID: "c1", Steps: []Step{{
+			Name: "上报", Publish: Publish{Topic: tmpl}, Wait: Wait{Mode: "subscribe"},
+		}}}
+		err := c.Validate()
+		if err == nil {
+			t.Fatalf("%s: 期望校验失败", tmpl)
+		}
+		for _, s := range []string{"{{params.sn}}", "上报"} {
+			if !strings.Contains(err.Error(), s) {
+				t.Errorf("%s: 错误应包含 %q: %v", tmpl, s, err)
+			}
+		}
+	}
+}
+
+func TestCaseTemplates(t *testing.T) {
+	c := Case{ID: "c1", Steps: []Step{
+		{Name: "a", Publish: Publish{Topic: "t1", Payload: "p1"}, Wait: Wait{Mode: "subscribe", Topic: "w1",
+			Match: []assert.Assertion{{Path: "body.x", Kind: assert.Equals, Expected: "m1"}}}},
+		{Name: "b", Wait: Wait{Mode: "subscribe", Topic: "w2"},
+			Assertions: []assert.Assertion{{Path: "body.y", Kind: assert.Equals, Expected: "e2"}}},
+	}}
+	got := strings.Join(c.Templates(), ",")
+	if got != "t1,p1,w1,m1,w2,e2" {
+		t.Errorf("Templates() = %s", got)
 	}
 }

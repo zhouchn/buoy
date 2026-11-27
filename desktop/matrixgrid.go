@@ -1,0 +1,362 @@
+package main
+
+import (
+	"fmt"
+	"net"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/engine"
+)
+
+// ---------------------------------------------------------------------------
+// User-facing message templates (centralized for future i18n)
+// ---------------------------------------------------------------------------
+
+func msgUngrouped() string { return "未分组" }
+func msgConnLayer() string { return "连接层" }
+func msgConnUp() string    { return "可连" }
+func msgConnDown() string  { return "连不上" }
+func msgNoCheck() string   { return "—" }
+func msgLatency(ms int64) string {
+	return fmt.Sprintf("● %dms", ms)
+}
+func msgEnvHeaderLabel(name string, unlocked bool) string {
+	if unlocked {
+		return "环境 " + name + "，" + msgUnlockedThisRun() + "，点开看详情"
+	}
+	return "环境 " + name + "，点开看详情"
+}
+func msgUnlockedThisRun() string { return "本轮已解锁" }
+func msgOpenInWorkbench() string { return "在工作台打开" }
+func msgCheckColumn() string     { return "巡检这一列" }
+func msgCopyEnv() string         { return "复制环境" }
+func msgHeadMenuTitle() string   { return "环境操作" }
+
+// ---------------------------------------------------------------------------
+// 矩阵网格（主界面改版 spec §5.2）：列头是环境卡片，按区域分组；第一行是
+// 巡检的连接层结论；其后每行一条用例 × 参数集。
+//
+// 不用 ui.Table：它的列头只能是一行字，放不下环境的状态。照参数集表的做法
+// 自己排：列宽固定，外面一层 ScrollHorizontal——宁可滚动也不压缩，压扁的列
+// 谁也读不出「哪几格挂了」（原 matrixView 注释）。
+// ---------------------------------------------------------------------------
+
+const (
+	matrixRowHeaderWidth float32 = 168
+	matrixColumnWidth    float32 = 112
+	matrixColumnGap      float32 = 4
+	matrixRowGap         float32 = 4
+	// 行高固定：行头一列和格子区是两棵树，靠同样的行高对齐。
+	matrixRegionRowHeight float32 = 24
+	matrixCardRowHeight   float32 = 44
+)
+
+// envGroup is one region's columns. Region "" is 未分组.
+type envGroup struct {
+	Region string
+	Envs   []config.Environment
+}
+
+// groupEnvs groups envs by their region label: regions in order of first
+// appearance, 未分组 always last; within a group by stage label, then name.
+func groupEnvs(envs []config.Environment) []envGroup {
+	var order []string
+	by := map[string][]config.Environment{}
+	for _, e := range envs {
+		r := e.Labels["region"]
+		if _, seen := by[r]; !seen && r != "" {
+			order = append(order, r)
+		}
+		by[r] = append(by[r], e)
+	}
+	if _, ok := by[""]; ok {
+		order = append(order, "")
+	}
+	out := make([]envGroup, 0, len(order))
+	for _, r := range order {
+		es := by[r]
+		sort.SliceStable(es, func(i, j int) bool {
+			si, sj := es[i].Labels["env"], es[j].Labels["env"]
+			if si != sj {
+				return si < sj
+			}
+			return es[i].DisplayName() < es[j].DisplayName()
+		})
+		out = append(out, envGroup{Region: r, Envs: es})
+	}
+	return out
+}
+
+// flattenGroups is the columns of gs, left to right.
+func flattenGroups(gs []envGroup) []config.Environment {
+	var out []config.Environment
+	for _, g := range gs {
+		out = append(out, g.Envs...)
+	}
+	return out
+}
+
+// matrixColumnLabel is what a matrix column head reads: the stage, or the name when
+// the environment has none. 区域已经写在上面一行了。
+func matrixColumnLabel(e config.Environment) string {
+	if s := e.Labels["env"]; s != "" {
+		return s
+	}
+	return e.DisplayName()
+}
+
+// firstLine is s up to its first newline.
+func firstLine(s string) string {
+	l, _, _ := strings.Cut(s, "\n")
+	return l
+}
+
+// matrixGrid draws m: region row, environment cards, the 连接层 row, then
+// the case rows.
+func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
+	t := c.Theme()
+	meta := a.t().Text.Meta
+	groupWidth := func(n int) float32 {
+		return float32(n)*matrixColumnWidth + float32(max(n-1, 0))*matrixColumnGap
+	}
+	row := func(h float32, fn func()) {
+		ui.Row(c).Height(h).Gap(matrixColumnGap).AlignItems(ui.Center).Children(fn)
+	}
+	// 行头一列在左边不动，格子在右边横着滚：滚到第十二个环境时仍知道看的是
+	// 哪一行（原 ui.Table 的 Fixed 行头列）。没有共享滚动偏移的接口，两边靠
+	// 同样的固定行高对齐。
+	ui.Row(c).FillWidth().Gap(matrixColumnGap).AlignItems(ui.Start).Children(func() {
+		ui.Column(c).Width(matrixRowHeaderWidth).Shrink(0).Gap(matrixRowGap).Children(func() {
+			row(matrixRegionRowHeight, func() {
+				ui.Text(c, msgRowHeader()).SingleLine().FontSize(meta).TextColor(t.TextMuted)
+			})
+			row(matrixCardRowHeight, func() {})
+			row(cellHeight, func() {
+				ui.Text(c, msgConnLayer()).SingleLine().TextColor(t.TextMuted)
+			})
+			for _, r := range m.Rows {
+				// ButtonBase 而不是 Box：Tab 够得着、空格回车按得动、读屏读作按钮。
+				head := ui.ButtonBase(c.Key("row-head-" + r.CaseID + "/" + r.ParamSetID)).FillWidth().Height(cellHeight).
+					Radius(t.Radius).Label(r.Label).Tooltip(r.Label).AlignItems(ui.Center).Justify(ui.Start)
+				head.Children(func() {
+					ui.Text(c, r.Label).SingleLine()
+				})
+				if a.pick.cases[r.CaseID] {
+					head.Background(t.Accent.Alpha(pickTint))
+				}
+				switch {
+				case !head.Clicked():
+				case head.ClickModifiers()&ui.Cmd != 0:
+					// ⌘ 点是多选（存成计划用），不跳页。选的是用例：同一条用例在
+					// 各参数集下的行一起亮——计划只框用例，不框参数集。
+					a.togglePickCase(r.CaseID)
+				default:
+					a.section = "cases"
+					a.mock.caseSel = r.CaseID
+				}
+			}
+		})
+		ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
+			ui.Column(c).Gap(matrixRowGap).AlignItems(ui.Start).Children(func() {
+				// 区域，各带一个新建
+				row(matrixRegionRowHeight, func() {
+					for _, g := range m.Groups {
+						name := g.Region
+						if name == "" {
+							name = msgUngrouped()
+						}
+						region := g.Region
+						ui.Row(c).Width(groupWidth(len(g.Envs))).Shrink(0).AlignItems(ui.Center).Children(func() {
+							// + 紧跟在区域名后面，不放到组的末尾：组宽到要横滚时，末尾那个
+							// 按钮就在屏幕外了。
+							ui.Text(c, name).Shrink(1).MinWidth(0).SingleLine().FontSize(meta).TextColor(t.TextMuted)
+							// 安静的小按钮：它挨着一行小字的区域名，一个带边框的整号按钮
+							// 会比列头卡片还抢眼。
+							plus := ui.ButtonBase(c.Key("new-env-in-" + region)).PaddingX(6).Radius(t.Radius).
+								Label(msgNewEnvIn(name)).Tooltip(msgNewEnvIn(name))
+							plus.Children(func() {
+								col := t.TextMuted
+								if plus.Hovered() {
+									col = t.Text
+								}
+								ui.Text(c, "+").TextColor(col)
+							})
+							if plus.Clicked() {
+								a.requestNewEnv(region)
+							}
+						})
+					}
+				})
+				// 环境卡片
+				row(matrixCardRowHeight, func() {
+					for _, e := range m.Envs {
+						a.envHeaderCard(c, e)
+					}
+				})
+				// 连接层
+				row(cellHeight, func() {
+					for _, e := range m.Envs {
+						a.connLayerCell(c, e)
+					}
+				})
+				// 用例 × 参数集
+				for _, r := range m.Rows {
+					row(cellHeight, func() {
+						for _, e := range m.Envs {
+							ui.Column(c).Width(matrixColumnWidth).Shrink(0).Children(func() {
+								a.matrixCell(c, r, e.ID, e.DisplayName(), r.Cells[e.ID])
+							})
+						}
+					})
+				}
+			})
+		})
+	})
+}
+
+// envHeaderCard is one column head: the stage or name, a lock when
+// protected, and what the last check said. Clicking it opens the drawer.
+func (a *app) envHeaderCard(c *ui.Context, e config.Environment) {
+	t := c.Theme()
+	meta := a.t().Text.Meta
+	title := matrixColumnLabel(e)
+	unlocked := e.Protected && a.unlocked[e.ID]
+	switch {
+	case unlocked:
+		title = "🔓 " + title // 解锁了：这一列跑的时候会真的打到它
+	case e.Protected:
+		title = "🔒 " + title
+	}
+	tip := envAddress(e)
+	if e.Connect.Host == "" {
+		tip = msgEnvNoHost()
+	}
+	status, color := a.healthLine(e.ID)
+	selected := a.drawerEnv == e.ID
+	box := ui.ButtonBase(c.Key("env-head-"+e.ID)).Width(matrixColumnWidth).Height(matrixCardRowHeight).Shrink(0).
+		Justify(ui.Start).AlignItems(ui.Center).
+		PaddingX(6).PaddingY(4).Radius(6).Border(1, t.Border).
+		Label(msgEnvHeaderLabel(e.DisplayName(), unlocked)).Tooltip(tip)
+	box.Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, title).SingleLine().Shrink(1).MinWidth(0)
+				// 没填地址的环境连不上：列头就让人看见（原在「环境」页侧栏）。
+				if e.Connect.Host == "" {
+					ui.Column(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Danger).
+						Label(msgEnvNoHost()).Tooltip(msgEnvNoHost())
+				}
+			})
+			ui.Text(c, status).SingleLine().FontSize(meta).TextColor(color)
+		})
+	})
+	if selected || a.pick.envs[e.ID] {
+		box.Border(1, t.Accent)
+	}
+	// ⌘ 选中的列多一层底色：和「抽屉开着的那一列」（只有描边）分得开。
+	if a.pick.envs[e.ID] {
+		box.Background(t.Accent.Alpha(pickTint))
+	}
+	a.headMenu(c, e, box)
+	switch {
+	case !box.Clicked():
+	case box.ClickModifiers()&ui.Cmd != 0:
+		a.togglePickEnv(e.ID)
+	default:
+		a.requestDrawer(e.ID)
+	}
+}
+
+// envAddress is e's broker as a URL — transport://host:port, the path on
+// ws / wss: what hovering a column head shows (spec §5.2「悬停显示完整地址」).
+func envAddress(e config.Environment) string {
+	p := e.Connect
+	s := p.EffectiveTransport() + "://" + net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
+	if p.IsWS() {
+		s += p.WSPath()
+	}
+	return s
+}
+
+// healthLine is the status line of a column head, and its color.
+func (a *app) healthLine(id string) (string, ui.Color) {
+	t := a.t()
+	h, ok := a.health[id]
+	switch {
+	case !ok:
+		return msgNoCheck(), t.UI.TextMuted
+	case h.Checking:
+		return msgChecking(), t.UI.TextMuted
+	case h.Result.Connected:
+		return msgLatency(h.Result.Elapsed.Milliseconds()), statusColor(t.Status, engine.Pass)
+	default:
+		return firstLine(h.Result.Error), statusColor(t.Status, engine.Error)
+	}
+}
+
+// connLayerCell is the 连接层 row's cell for e: the check's verdict, as a
+// word on a tint — 颜色从不单独承载结论（statusColor 的注释）。
+func (a *app) connLayerCell(c *ui.Context, e config.Environment) {
+	t := c.Theme()
+	h, ok := a.health[e.ID]
+	word, st, detail := msgNoCheck(), engine.Status(""), ""
+	switch {
+	case !ok:
+	case h.Checking:
+		word = msgChecking()
+	case h.Result.Connected:
+		word, st, detail = msgConnUp(), engine.Pass, msgLatency(h.Result.Elapsed.Milliseconds())
+	default:
+		word, st, detail = msgConnDown(), engine.Error, firstLine(h.Result.Error)
+	}
+	color := statusColor(a.t().Status, st)
+	// 读屏读到的和悬停看到的是同一句：原因、时延不能只给看得见的人。
+	label := msgConnCellLabel(e.DisplayName(), word, detail)
+	// ButtonBase：点开看那次巡检的详情（spec §5.3），Tab 够得着。
+	b := ui.ButtonBase(c.Key("conn-cell-" + e.ID)).Width(matrixColumnWidth).Shrink(0).Height(cellHeight).
+		Radius(cellCornerRadius).Background(color.Alpha(cellBackgroundTint)).Label(label).Tooltip(label)
+	if a.selectedConn == e.ID {
+		b.Border(1, t.Accent)
+	}
+	b.Children(func() {
+		ui.Row(c).Fill().Center().Children(func() {
+			ui.Text(c, word).SingleLine()
+		})
+	})
+	if b.Clicked() {
+		a.toggleConnDetail(e.ID)
+	}
+}
+
+// headMenu is a column head's menu — right-click, or the menu key / Shift+F10
+// on a focused head (spec §5.2): 在工作台
+// 打开、巡检这一列、复制、删除. 只读的库只给前两项。
+func (a *app) headMenu(c *ui.Context, e config.Environment, head ui.Element) {
+	m := &a.headMenuState
+	// 右键，或列头有焦点时按菜单键 / Shift+F10：键盘也够得着复制、删除
+	// （review I2，不在卡片里再套一个 ⋯ 按钮）。
+	if head.RightClicked() || head.Focused() && (head.Shortcut(0, ui.KeyContextMenu) || head.Shortcut(ui.Shift, ui.KeyF10)) {
+		m.open(e.ID)
+	}
+	if m.owner != e.ID {
+		return
+	}
+	entries := []menuEntry{
+		{"open", msgOpenInWorkbench(), false, func() { a.openInWorkbenchFromHead(e.ID) }},
+		{"check", msgCheckColumn(), false, func() { a.startHealthCheck([]string{e.ID}, time.Now()) }},
+	}
+	if a.envsWritable() {
+		entries = append(entries,
+			menuEntry{"copy", msgCopyEnv(), false, func() { a.requestCopyEnv(e) }})
+		if !a.running { // 跑着的那一轮打的就是这些列（askDeleteEnv 也拦着）
+			entries = append(entries, menuEntry{"delete", msgDeleteEnvButton(), true, func() { a.askDeleteEnv(e.ID) }})
+		}
+	}
+	a.rowMenuPopover(c, m, e.ID, "head-menu-"+e.ID+"-", msgHeadMenuTitle(), entries, head)
+}

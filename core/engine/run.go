@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,16 +19,18 @@ import (
 
 // RunOptions controls which targets and cases to execute.
 type RunOptions struct {
-	TargetIDs []string // 空 = 全部目标
-	Tags      []string // 空 = 全部用例
-	// ParamSets 是本轮要跑的参数集维度。结果是 用例 × 目标 × 参数集 的三维。
+	EnvIDs []string // 空 = 全部环境
+	Tags   []string // 空 = 全部用例
+	// ParamSets 是本轮要跑的参数集维度。结果是 用例 × 环境 × 参数集 的三维。
 	//
 	// 空切片等价于一个匿名空参数集（ID 为 ""），因此不认识参数集的调用方
 	// 行为与扩维之前完全一致。它取代了原先的 Inputs：参数集必须在同一轮
 	// Run 里展开，否则「同一时刻其他环境/其他参数」这个归因前提不成立，
 	// 取消与并发度也无处定义。
 	ParamSets []paramset.Set
-	Unlock    bool // 显式解锁受保护目标
+	// Unlock 是本轮显式解锁的受保护环境 ID。解锁是按环境的：只解锁了 eu-prod，
+	// us-prod 照样挡住。nil 表示一个也没解锁。
+	Unlock []string
 
 	// OnEvent receives execution events while the run is in progress.
 	// nil 表示不发射。回调由引擎串行调用（见 emitter），消费方无需加锁。
@@ -60,7 +64,7 @@ type RunReport struct {
 func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunReport {
 	start := time.Now()
 
-	targets, missing := r.resolveTargets(o.TargetIDs)
+	targets, missing := r.resolveTargets(o.EnvIDs)
 	cases := s.FilterByTags(o.Tags)
 	sets := o.ParamSets
 	if len(sets) == 0 {
@@ -72,11 +76,11 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 	var missingRuns []CaseRun
 	for _, id := range missing {
 		missingRuns = append(missingRuns, CaseRun{
-			TargetID: id,
+			EnvID: id,
 			Connection: ConnResult{
-				TargetID: id,
-				Status:   Error,
-				Error:    msgTargetNotFound(id),
+				EnvID:  id,
+				Status: Error,
+				Error:  msgEnvNotFound(id),
 			},
 			Status: Error,
 		})
@@ -93,7 +97,7 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 	var wg sync.WaitGroup
 	for i, tgt := range targets {
 		wg.Add(1)
-		go func(idx int, t config.Target) {
+		go func(idx int, t config.Environment) {
 			// wg.Done 注册在最外层，无论后面的收尾逻辑出什么事都会执行。
 			defer wg.Done()
 
@@ -112,48 +116,54 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 			defer func() {
 				if rv := recover(); rv != nil {
 					panicked := CaseRun{
-						TargetID:     t.ID,
-						CaseID:       currentCaseID,
-						ParamSetID:   currentParamSetID,
-						TargetLabels: t.Labels,
+						EnvID:      t.ID,
+						CaseID:     currentCaseID,
+						ParamSetID: currentParamSetID,
+						EnvLabels:  t.Labels,
+						EnvName:    t.DisplayName(),
 						Connection: ConnResult{
-							TargetID: t.ID,
-							Status:   Error,
-							Error:    msgTargetPanic(t.ID, rv),
+							EnvID:  t.ID,
+							Status: Error,
+							Error:  msgEnvPanic(t.DisplayName(), rv),
 						},
 						Status: Error,
 					}
 					runs = append(runs, panicked)
 					em.emit(Event{
-						Kind: CaseFinished, TargetID: t.ID,
+						Kind: CaseFinished, EnvID: t.ID,
 						CaseID: currentCaseID, ParamSetID: currentParamSetID,
 						Case: &panicked,
 					})
 				}
 				results[idx] = targetResult{runs: runs}
 				// 即使发生 panic 也要收尾：否则界面上这条泳道永远停在「运行中」。
-				em.emit(Event{Kind: TargetFinished, TargetID: t.ID})
+				em.emit(Event{Kind: TargetFinished, EnvID: t.ID})
 			}()
 
-			em.emit(Event{Kind: TargetStarted, TargetID: t.ID})
+			em.emit(Event{Kind: TargetStarted, EnvID: t.ID})
 			for _, c := range cases {
 				currentCaseID = c.ID
-				// 目标内依旧串行：用例 × 参数集两层都在这一个 goroutine 里跑完。
+				// 环境内依旧串行：用例 × 参数集两层都在这一个 goroutine 里跑完。
 				for _, set := range sets {
+					// 参数集没列这个环境：这一格不适用，不跑、不出结果、不发事件。
+					// 它不是「阻塞」——阻塞是想跑而没跑成，不适用是本来就不该跑。
+					if !set.Applies(t.ID) {
+						continue
+					}
 					currentParamSetID = set.ID
 					// Protection lock: short-circuit before dial.
 					// 没有拨号，所以不发 Connected；但 CaseFinished 必须照发，
 					// 否则 GUI 的这一格永远等不到结果。
 					var cr CaseRun
-					if t.Protected && !o.Unlock {
-						cr = blockedRun(t, c.ID, msgTargetBlocked(t.ID, c.ID))
+					if t.Protected && !slices.Contains(o.Unlock, t.ID) {
+						cr = blockedRun(t, c.ID, msgEnvBlocked(t.DisplayName(), c.ID))
 					} else {
 						cr = r.runCase(ctx, t, c, set, em)
 					}
 					cr.ParamSetID = set.ID
 					runs = append(runs, cr)
 					em.emit(Event{
-						Kind: CaseFinished, TargetID: t.ID, CaseID: c.ID,
+						Kind: CaseFinished, EnvID: t.ID, CaseID: c.ID,
 						ParamSetID: set.ID, Case: &cr,
 					})
 				}
@@ -181,18 +191,19 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 // blockedRun produces a CaseRun for a cell that was deliberately not executed.
 // No network I/O occurs — this is the pre-dial short-circuit.
 //
-// 两种阻塞共用它：受保护目标未解锁，以及该参数集缺必填参数。两者都不是故障，
+// 两种阻塞共用它：受保护环境未解锁，以及该参数集缺必填参数。两者都不是故障，
 // 只是「这一格没跑」，所以原因走 Note 而不是 ConnResult.Error；调用方传入
 // note 说明是哪一种。
-func blockedRun(t config.Target, caseID, note string) CaseRun {
+func blockedRun(t config.Environment, caseID, note string) CaseRun {
 	targetID := t.ID
 	return CaseRun{
-		TargetID:     targetID,
-		TargetLabels: t.Labels,
-		CaseID:       caseID,
+		EnvID:     targetID,
+		EnvLabels: t.Labels,
+		EnvName:   t.DisplayName(),
+		CaseID:    caseID,
 		Connection: ConnResult{
-			TargetID: targetID,
-			Status:   Blocked,
+			EnvID:  targetID,
+			Status: Blocked,
 		},
 		Status: Blocked,
 		Note:   note,
@@ -230,12 +241,12 @@ func Summarize(runs []CaseRun) Summary {
 
 // resolveTargets returns the subset of configured targets matching the given
 // IDs, plus the list of IDs that were not found. Empty IDs means all targets.
-func (r *Runner) resolveTargets(ids []string) (targets []config.Target, missing []string) {
+func (r *Runner) resolveTargets(ids []string) (targets []config.Environment, missing []string) {
 	if len(ids) == 0 {
-		return r.Cfg.Targets, nil
+		return r.Cfg.Environments, nil
 	}
 	for _, id := range ids {
-		if t, ok := r.Cfg.Target(id); ok {
+		if t, ok := r.Cfg.Environment(id); ok {
 			targets = append(targets, t)
 		} else {
 			missing = append(missing, id)
@@ -258,9 +269,9 @@ func (r *Runner) Check(ctx context.Context, targetIDs []string) []ConnResult {
 	var missingResults []ConnResult
 	for _, id := range missing {
 		missingResults = append(missingResults, ConnResult{
-			TargetID: id,
-			Status:   Error,
-			Error:    msgTargetNotFound(id),
+			EnvID:  id,
+			Status: Error,
+			Error:  msgEnvNotFound(id),
 		})
 	}
 
@@ -269,13 +280,13 @@ func (r *Runner) Check(ctx context.Context, targetIDs []string) []ConnResult {
 
 	for i, tgt := range targets {
 		wg.Add(1)
-		go func(idx int, t config.Target) {
+		go func(idx int, t config.Environment) {
 			defer func() {
 				if rv := recover(); rv != nil {
 					results[idx] = ConnResult{
-						TargetID: t.ID,
-						Status:   Error,
-						Error:    msgTargetPanic(t.ID, rv),
+						EnvID:  t.ID,
+						Status: Error,
+						Error:  msgEnvPanic(t.DisplayName(), rv),
 					}
 				}
 				wg.Done()
@@ -289,49 +300,55 @@ func (r *Runner) Check(ctx context.Context, targetIDs []string) []ConnResult {
 }
 
 // probeTarget dials the target's broker and immediately closes the connection.
-func (r *Runner) probeTarget(ctx context.Context, t config.Target) ConnResult {
+func (r *Runner) probeTarget(ctx context.Context, t config.Environment) ConnResult {
 	start := time.Now()
 
+	// 健康检查没有参数集：用环境自己的身份。用户名或凭据别名里引用了参数，
+	// 就渲染不出该用哪个账号；这时只探连通性（匿名），而不是拿模板原文去查、
+	// 必然报「未找到」。
 	var username, password string
-	if t.Broker.CredentialRef != "" {
-		cred, err := r.Creds.Resolve(t.Broker.CredentialRef)
+	if u := t.Connect.Username; u != "" && !strings.Contains(u, "{{") {
+		pw, err := r.password(paramset.EnvPasswordKey(t.ID))
 		if err != nil {
 			return ConnResult{
-				TargetID: t.ID,
-				Status:   Error,
-				Elapsed:  time.Since(start),
-				Error:    msgCheckCredResolve(t.ID, t.Broker.CredentialRef, err),
+				EnvID:   t.ID,
+				Status:  Error,
+				Elapsed: time.Since(start),
+				Error:   msgCheckPassword(t.DisplayName(), err),
+			}
+		}
+		username, password = u, pw
+	} else if t.Connect.Username == "" && t.Connect.CredentialRef != "" && !strings.Contains(t.Connect.CredentialRef, "{{") {
+		cred, err := r.Creds.Resolve(t.Connect.CredentialRef)
+		if err != nil {
+			return ConnResult{
+				EnvID:   t.ID,
+				Status:  Error,
+				Elapsed: time.Since(start),
+				Error:   msgCheckCredResolve(t.DisplayName(), t.Connect.CredentialRef, err),
 			}
 		}
 		username = cred.Username
 		password = cred.Password
 	}
 
-	client, err := mqttx.Dial(ctx, mqttx.Options{
-		Host:           t.Broker.Host,
-		Port:           t.Broker.Port,
-		TLS:            t.Broker.TLS,
-		Protocol:       t.Broker.Protocol,
-		ClientID:       mqttx.NewClientID(r.Cfg.ClientIDPrefix),
-		Username:       username,
-		Password:       password,
-		ConnectTimeout: r.Cfg.ConnectTimeout(),
-	})
+	o := dialOptions(t.Connect, rendered{username: username}, password, r.Cfg.ConnectTimeout())
+	client, err := mqttx.Dial(ctx, checkOptions(o, r.Cfg.ClientIDPrefix))
 	if err != nil {
 		// 健康检查同样要说清「拨过号但没连上」：Check 没有事件流，这个字段
 		// 是它唯一能把这件事说出口的地方。
 		return ConnResult{
-			TargetID: t.ID,
-			Dialed:   true,
-			Status:   Error,
-			Elapsed:  time.Since(start),
-			Error:    msgCheckDial(t.ID, err),
+			EnvID:   t.ID,
+			Dialed:  true,
+			Status:  Error,
+			Elapsed: time.Since(start),
+			Error:   msgCheckDial(t.DisplayName(), err),
 		}
 	}
 	client.Close()
 
 	return ConnResult{
-		TargetID:  t.ID,
+		EnvID:     t.ID,
 		Dialed:    true,
 		Connected: true,
 		Status:    Pass,

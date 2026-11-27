@@ -88,7 +88,7 @@ func (s *keychainStore) Set(alias string, c Credential) error {
 	//
 	// 此前是「先无条件删除，再新增」：一旦新增失败（钥匙串锁定、用户在弹窗里
 	// 拒绝访问、security 不可用），之前能用的凭证已经没了，而用户看到的只有
-	// 「保存凭证 X 失败」——他从此跑不了这个目标，也不知道旧凭证是被毁了，
+	// 「保存凭证 X 失败」——他从此跑不了这个环境，也不知道旧凭证是被毁了，
 	// 而不仅仅是没被替换。
 	if err := exec.Command("/usr/bin/security",
 		"add-generic-password",

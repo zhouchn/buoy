@@ -32,12 +32,7 @@ func startEchoResponder(t *testing.T, host string, port int, reqTopic, resTopic,
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host:     host,
-		Port:     port,
-		Protocol: protocol,
-		ClientID: mqttx.NewClientID("echo"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: protocol, ClientID: mqttx.NewClientID("echo")}})
 	if err != nil {
 		t.Fatalf("echo responder: dial failed: %v", err)
 	}
@@ -74,10 +69,7 @@ func startCorrelationResponder(t *testing.T, host string, port int, reqTopic, pr
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: protocol,
-		ClientID: mqttx.NewClientID("echo-corr"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: protocol, ClientID: mqttx.NewClientID("echo-corr")}})
 	if err != nil {
 		t.Fatalf("correlation responder: dial failed: %v", err)
 	}
@@ -161,9 +153,9 @@ func TestRunCaseAllPass(t *testing.T) {
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "all-pass",
@@ -216,10 +208,7 @@ func TestVariableFlowsBetweenSteps(t *testing.T) {
 	// Echo responder that adds a "token" field.
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	ec, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("echo-var"),
-	})
+	ec, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("echo-var")}})
 	if err != nil {
 		t.Fatalf("echo dial: %v", err)
 	}
@@ -248,9 +237,9 @@ func TestVariableFlowsBetweenSteps(t *testing.T) {
 	}()
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "var-flow",
@@ -301,9 +290,9 @@ func TestInputsRenderIntoPayload(t *testing.T) {
 	startEchoResponder(t, host, port, baseTopic+"/SN001", baseTopic+"/res", "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "input-render",
@@ -314,7 +303,7 @@ func TestInputsRenderIntoPayload(t *testing.T) {
 		Steps: []suite.Step{
 			{
 				Name:    "send",
-				Publish: suite.Publish{Topic: baseTopic + "/{{inputs.sn}}", Payload: `{"sn":"{{inputs.sn}}"}`, Codec: "json"},
+				Publish: suite.Publish{Topic: baseTopic + "/{{params.sn}}", Payload: `{"sn":"{{params.sn}}"}`, Codec: "json"},
 				Wait:    suite.Wait{Mode: "subscribe", Topic: baseTopic + "/res", TimeoutMS: intPtr(3000)},
 				Assertions: []assert.Assertion{
 					{Path: "body.sn", Kind: assert.Equals, Expected: "SN001"},
@@ -347,9 +336,9 @@ func TestWaitTopicRendersTemplate(t *testing.T) {
 	startEchoResponder(t, host, port, reqTopic, resTopic, "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "wait-topic-render",
@@ -360,10 +349,10 @@ func TestWaitTopicRendersTemplate(t *testing.T) {
 		Steps: []suite.Step{
 			{
 				Name:    "send",
-				Publish: suite.Publish{Topic: "test/req/{{inputs.device}}", Payload: `{"ok":true}`, Codec: "json"},
+				Publish: suite.Publish{Topic: "test/req/{{params.device}}", Payload: `{"ok":true}`, Codec: "json"},
 				Wait: suite.Wait{
 					Mode:      "subscribe",
-					Topic:     "test/res/{{inputs.device}}",
+					Topic:     "test/res/{{params.device}}",
 					TimeoutMS: intPtr(3000),
 				},
 				Assertions: []assert.Assertion{
@@ -390,9 +379,9 @@ func TestAssertionFailureMarksCaseFail(t *testing.T) {
 	startEchoResponder(t, host, port, reqTopic, resTopic, "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "assert-fail",
@@ -439,9 +428,9 @@ func TestStepTimeoutMarksCaseTimeout(t *testing.T) {
 
 	// No echo responder — nothing will reply.
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "step-timeout",
@@ -487,7 +476,7 @@ func TestStepTimeoutMarksCaseTimeout(t *testing.T) {
 func TestTimeoutPrecedence(t *testing.T) {
 	t.Run("default_only", func(t *testing.T) {
 		w := suite.Wait{}
-		tgt := config.Target{}
+		tgt := config.Environment{}
 		got := resolveTimeout(w, tgt, 5*time.Second)
 		if got != 5*time.Second {
 			t.Errorf("expected 5s (default), got %v", got)
@@ -496,7 +485,7 @@ func TestTimeoutPrecedence(t *testing.T) {
 
 	t.Run("target_overrides_default", func(t *testing.T) {
 		w := suite.Wait{}
-		tgt := config.Target{TimeoutMS: intPtr(2000)}
+		tgt := config.Environment{TimeoutMS: intPtr(2000)}
 		got := resolveTimeout(w, tgt, 5*time.Second)
 		if got != 2*time.Second {
 			t.Errorf("expected 2s (target), got %v", got)
@@ -505,7 +494,7 @@ func TestTimeoutPrecedence(t *testing.T) {
 
 	t.Run("step_overrides_all", func(t *testing.T) {
 		w := suite.Wait{TimeoutMS: intPtr(500)}
-		tgt := config.Target{TimeoutMS: intPtr(2000)}
+		tgt := config.Environment{TimeoutMS: intPtr(2000)}
 		got := resolveTimeout(w, tgt, 5*time.Second)
 		if got != 500*time.Millisecond {
 			t.Errorf("expected 500ms (step), got %v", got)
@@ -518,9 +507,9 @@ func TestConnectionFailureIsErrorNotTimeout(t *testing.T) {
 	port := deadPort(t)
 
 	cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "dead",
-		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "dead",
+		Connect: config.ConnectParams{Host: "127.0.0.1", Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "conn-fail",
@@ -556,9 +545,9 @@ func TestSubscribeDeniedIsConnectionLayer(t *testing.T) {
 	host, port := testbroker.StartWithAuth(t, "user", "pass", []string{deniedTopic})
 
 	cfg := &config.Config{DefaultTimeoutMS: 2000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
+	target := config.Environment{
 		ID: "acl",
-		Broker: config.BrokerConfig{
+		Connect: config.ConnectParams{
 			Host:          host,
 			Port:          port,
 			Protocol:      "5",
@@ -605,9 +594,9 @@ func TestProtocolPrecheckCorrelationOn311(t *testing.T) {
 	port := deadPort(t)
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "v311",
-		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: port, Protocol: "3.1.1"},
+	target := config.Environment{
+		ID:      "v311",
+		Connect: config.ConnectParams{Host: "127.0.0.1", Port: port, Protocol: "3.1.1"},
 	}
 	tc := suite.Case{
 		ID:   "proto-check",
@@ -664,9 +653,9 @@ func TestCorrelationModeRoundTrip(t *testing.T) {
 	startCorrelationResponder(t, host, port, reqTopic, "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "corr-roundtrip",
@@ -712,9 +701,9 @@ func TestExpectNoneAutoAssertion(t *testing.T) {
 
 	// No echo responder — nothing will reply. expectNone should pass.
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "expect-none",
@@ -750,9 +739,9 @@ func TestExpectNoneCtxCancelIsNotPass(t *testing.T) {
 	host, port := testbroker.Start(t)
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "expect-none-cancel",
@@ -784,9 +773,9 @@ func TestExpectNoneCtxCancelIsNotPass(t *testing.T) {
 
 func TestInputResolveFailure(t *testing.T) {
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: 1883, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: "127.0.0.1", Port: 1883, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "missing-input",
@@ -830,10 +819,7 @@ func TestSkippedUndecodablePropagated(t *testing.T) {
 	// Custom responder: sends a garbage message first, then a valid one.
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	ec, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("echo-garbage"),
-	})
+	ec, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("echo-garbage")}})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -867,9 +853,9 @@ func TestSkippedUndecodablePropagated(t *testing.T) {
 	}()
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "undecodable",
@@ -897,16 +883,16 @@ func TestSkippedUndecodablePropagated(t *testing.T) {
 	}
 }
 
-func TestEnvVariablesResolve(t *testing.T) {
+func TestSysEnvResolves(t *testing.T) {
 	t.Setenv("BUOY_TEST_VALUE", "hello_from_env")
 
 	host, port := testbroker.Start(t)
 	startEchoResponder(t, host, port, "test/req/env", "test/res/env", "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	tc := suite.Case{
 		ID:   "env-resolve",
@@ -914,7 +900,7 @@ func TestEnvVariablesResolve(t *testing.T) {
 		Steps: []suite.Step{
 			{
 				Name:    "step-1",
-				Publish: suite.Publish{Topic: "test/req/env", Payload: `{"val":"{{env.BUOY_TEST_VALUE}}"}`, Codec: "json"},
+				Publish: suite.Publish{Topic: "test/req/env", Payload: `{"val":"{{sysenv.BUOY_TEST_VALUE}}"}`, Codec: "json"},
 				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/env", TimeoutMS: intPtr(3000)},
 				Assertions: []assert.Assertion{
 					{Path: "body.val", Kind: assert.Equals, Expected: "hello_from_env"},
@@ -974,10 +960,7 @@ func startTwoTopicResponder(t *testing.T, host string, port int, reqPrefix, res1
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	c, err := mqttx.Dial(ctx, mqttx.Options{
-		Host: host, Port: port, Protocol: "5",
-		ClientID: mqttx.NewClientID("echo-two-topic"),
-	})
+	c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5", ClientID: mqttx.NewClientID("echo-two-topic")}})
 	if err != nil {
 		t.Fatalf("two-topic responder: dial failed: %v", err)
 	}
@@ -1022,9 +1005,9 @@ func TestStepsOnDifferentWaitTopicsDoNotCrosstalk(t *testing.T) {
 	startTwoTopicResponder(t, host, port, reqPrefix, res1, res2)
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "local",
-		Broker: config.BrokerConfig{Host: host, Port: port, Protocol: "5"},
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
 	// wait.topic 里带模板，和真实用例一样：验证器拿到的必须是渲染后的 topic。
 	tc := suite.Case{
@@ -1035,7 +1018,7 @@ func TestStepsOnDifferentWaitTopicsDoNotCrosstalk(t *testing.T) {
 			{
 				Name:    "step-1",
 				Publish: suite.Publish{Topic: reqPrefix + "/1", Payload: `{"n":1}`, Codec: "json"},
-				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/{{inputs.sn}}/one", TimeoutMS: intPtr(3000)},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/{{params.sn}}/one", TimeoutMS: intPtr(3000)},
 				Assertions: []assert.Assertion{
 					{Path: "body.which", Kind: assert.Equals, Expected: "one"},
 				},
@@ -1043,7 +1026,7 @@ func TestStepsOnDifferentWaitTopicsDoNotCrosstalk(t *testing.T) {
 			{
 				Name:    "step-2",
 				Publish: suite.Publish{Topic: reqPrefix + "/2", Payload: `{"n":2}`, Codec: "json"},
-				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/{{inputs.sn}}/two", TimeoutMS: intPtr(3000)},
+				Wait:    suite.Wait{Mode: "subscribe", Topic: "test/res/{{params.sn}}/two", TimeoutMS: intPtr(3000)},
 				Assertions: []assert.Assertion{
 					{Path: "body.which", Kind: assert.Equals, Expected: "two"},
 				},
@@ -1074,11 +1057,11 @@ func TestStepsOnDifferentWaitTopicsDoNotCrosstalk(t *testing.T) {
 }
 
 // --------------------------------------------------------------------------
-// C3: 每格目标自己的变量
+// C3: 每格环境自己的变量
 //
-// 规范 §5.4 要求用 {{env.expected_ttl}} 表达「跨环境期望值本就不同」，
-// 而不是复制一份用例。但 {{env.*}} 以前是进程环境变量，--all 跑下来每个
-// 目标拿到的是同一份，于是复制用例成了唯一出路——正中反目标。
+// 规范 §5.4 要求用 {{params.expected_ttl}} 表达「跨环境期望值本就不同」，
+// 而不是复制一份用例。但 {{params.*}} 以前是进程环境变量，--all 跑下来每个
+// 环境拿到的是同一份，于是复制用例成了唯一出路——正中反环境。
 // --------------------------------------------------------------------------
 
 func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
@@ -1088,18 +1071,18 @@ func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
 	resTopic := "test/res/tgtvars"
 	startEchoResponder(t, host, port, reqTopic, resTopic, "5")
 
-	// 进程环境里也有同名变量：目标自己的 vars 必须覆盖它。
+	// 进程环境里也有同名变量：环境自己的 vars 必须覆盖它。
 	t.Setenv("expected_ttl", "999")
 
-	broker := config.BrokerConfig{Host: host, Port: port, Protocol: "5"}
+	broker := config.ConnectParams{Host: host, Port: port, Protocol: "5"}
 	cfg := &config.Config{
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
-		Targets: []config.Target{
+		Environments: []config.Environment{
 			{ID: "tgt-eu", Labels: map[string]string{"region": "欧洲", "env": "线上"},
-				Vars: map[string]string{"expected_ttl": "60"}, Broker: broker},
+				Params: map[string]string{"expected_ttl": "60"}, Connect: broker},
 			{ID: "tgt-us", Labels: map[string]string{"region": "美国", "env": "线上"},
-				Vars: map[string]string{"expected_ttl": "30"}, Broker: broker},
+				Params: map[string]string{"expected_ttl": "30"}, Connect: broker},
 		},
 	}
 	tc := suite.Case{
@@ -1107,10 +1090,10 @@ func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
 		Name: "每格期望值不同",
 		Steps: []suite.Step{{
 			Name:    "查询 TTL",
-			Publish: suite.Publish{Topic: reqTopic, Payload: `{"ttl":{{env.expected_ttl}}}`, Codec: "json"},
+			Publish: suite.Publish{Topic: reqTopic, Payload: `{"ttl":{{params.expected_ttl}}}`, Codec: "json"},
 			Wait:    suite.Wait{Mode: "subscribe", Topic: resTopic, TimeoutMS: intPtr(3000)},
 			Assertions: []assert.Assertion{
-				{Path: "body.ttl", Kind: assert.Equals, Expected: "{{env.expected_ttl}}"},
+				{Path: "body.ttl", Kind: assert.Equals, Expected: "{{params.expected_ttl}}"},
 			},
 		}},
 	}
@@ -1118,15 +1101,15 @@ func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
 	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
 	want := map[string]string{"tgt-eu": "60", "tgt-us": "30"}
 	for id, ttl := range want {
-		tgt, _ := cfg.Target(id)
+		tgt, _ := cfg.Environment(id)
 		result := runner.RunCase(context.Background(), tgt, tc, nil)
 		if result.Status != Pass {
-			t.Fatalf("目标 %s: 期望通过，实际 %s（连接错误 %q，步骤错误 %q）",
+			t.Fatalf("环境 %s: 期望通过，实际 %s（连接错误 %q，步骤错误 %q）",
 				id, result.Status, result.Connection.Error, result.Steps[0].Error)
 		}
 		got := result.Steps[0].Assertions[0].Expected
 		if got != ttl {
-			t.Errorf("目标 %s: 断言期望值渲染为 %q，应当是该目标自己的 %q", id, got, ttl)
+			t.Errorf("环境 %s: 断言期望值渲染为 %q，应当是该环境自己的 %q", id, got, ttl)
 		}
 	}
 }
@@ -1134,10 +1117,10 @@ func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
 // Labels 必须随结果一路带到报告里，否则人看到的只是 tgt-b 这种不透明 ID。
 func TestTargetLabelsReachCaseRun(t *testing.T) {
 	cfg := &config.Config{DefaultTimeoutMS: 100, ClientIDPrefix: "buoy-test"}
-	target := config.Target{
-		ID:     "tgt-b",
-		Labels: map[string]string{"region": "欧洲", "env": "线上"},
-		Broker: config.BrokerConfig{Host: "127.0.0.1", Port: deadPort(t), Protocol: "5"},
+	target := config.Environment{
+		ID:      "tgt-b",
+		Labels:  map[string]string{"region": "欧洲", "env": "线上"},
+		Connect: config.ConnectParams{Host: "127.0.0.1", Port: deadPort(t), Protocol: "5"},
 	}
 	tc := suite.Case{ID: "c1", Steps: []suite.Step{{
 		Name: "s1", Wait: suite.Wait{Mode: "subscribe", Topic: "x"},
@@ -1146,11 +1129,11 @@ func TestTargetLabelsReachCaseRun(t *testing.T) {
 	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
 	result := runner.RunCase(context.Background(), target, tc, nil)
 
-	if result.TargetLabels["region"] != "欧洲" || result.TargetLabels["env"] != "线上" {
-		t.Errorf("CaseRun.TargetLabels = %v，期望带上目标的 region/env", result.TargetLabels)
+	if result.EnvLabels["region"] != "欧洲" || result.EnvLabels["env"] != "线上" {
+		t.Errorf("CaseRun.TargetLabels = %v，期望带上环境的 region/env", result.EnvLabels)
 	}
-	if result.TargetID != "tgt-b" {
-		t.Errorf("TargetID = %q，ID 仍应作为稳定的机器键保留", result.TargetID)
+	if result.EnvID != "tgt-b" {
+		t.Errorf("TargetID = %q，ID 仍应作为稳定的机器键保留", result.EnvID)
 	}
 }
 
@@ -1177,8 +1160,8 @@ func TestUserFacingMessagesCarryNoProtocolJargon(t *testing.T) {
 		"msgRenderWaitTopic":  msgRenderWaitTopic("c1", "s1"),
 		"msgAssert":           msgAssert("c1", "s1", "t1"),
 		"msgTimeout":          msgTimeout("c1", "s1", "t1", 10*time.Second),
-		"msgTargetBlocked":    msgTargetBlocked("t1", "c1"),
-		"msgTargetNotFound":   msgTargetNotFound("t1"),
+		"msgTargetBlocked":    msgEnvBlocked("t1", "c1"),
+		"msgTargetNotFound":   msgEnvNotFound("t1"),
 		"msgCancelled":        msgCancelled("c1", "s1"),
 		"msgCheckDial":        msgCheckDial("t1", errors.New("boom")),
 	}
@@ -1198,14 +1181,14 @@ func TestUserFacingMessagesCarryNoProtocolJargon(t *testing.T) {
 func TestTimeoutSplitsConclusionFromDetail(t *testing.T) {
 	host, port := testbroker.Start(t)
 	cfg := &config.Config{
-		Targets:          []config.Target{makeTarget("t1", host, port, false)},
+		Environments:     []config.Environment{makeTarget("t1", host, port, false)},
 		DefaultTimeoutMS: 150,
 		ClientIDPrefix:   "buoy-test",
 	}
 	tc := makeCase("quiet-case", "jargon/req", "jargon/res", `{"v":1}`, nil)
 
 	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
-	result := runner.RunCase(context.Background(), cfg.Targets[0], tc, nil)
+	result := runner.RunCase(context.Background(), cfg.Environments[0], tc, nil)
 
 	if len(result.Steps) != 1 {
 		t.Fatalf("step count = %d, want 1", len(result.Steps))

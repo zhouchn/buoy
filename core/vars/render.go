@@ -31,7 +31,11 @@ func msgPathTooShort() string {
 }
 
 func msgUnknownRoot(root string) string {
-	return fmt.Sprintf("无法识别的变量来源 %q（可用: inputs、env、steps）", root)
+	return fmt.Sprintf("无法识别的变量来源 %q（可用: params、sysenv、steps）", root)
+}
+
+func msgLegacyRoot(path, replacement string) string {
+	return fmt.Sprintf("{{%s}} 是旧写法，请改为 {{%s}}", path, replacement)
 }
 
 func msgStepIndexRequired() string {
@@ -91,7 +95,7 @@ func msgUUIDFailed() string { return "生成 UUID 失败" }
 func msgRandomFailed() string { return "生成随机数失败" }
 
 // Lookup resolves a dot-separated path against the Scope.
-// Paths start with "inputs.", "env.", or "steps." followed by field segments.
+// Paths start with "params.", "sysenv.", or "steps." followed by field segments.
 // For steps, the index is 1-based: "steps.1" refers to Steps[0].
 // Array elements use numeric segments: "body.items.0.id".
 func Lookup(path string, s Scope) (any, error) {
@@ -100,16 +104,55 @@ func Lookup(path string, s Scope) (any, error) {
 		return nil, &PathError{Path: path, Reason: msgPathTooShort()}
 	}
 
+	if _, repl, ok := LegacyRoot(path); ok {
+		return nil, &PathError{Path: path, Reason: msgLegacyRoot(path, repl+path[strings.Index(path, "."):])}
+	}
+
 	switch parts[0] {
-	case "inputs":
-		return lookupMap(path, parts[1:], toAnyMap(s.Inputs))
-	case "env":
-		return lookupMap(path, parts[1:], toAnyMap(s.Env))
+	case "params":
+		return lookupMap(path, parts[1:], toAnyMap(s.Params))
+	case "sysenv":
+		return lookupMap(path, parts[1:], toAnyMap(s.SysEnv))
 	case "steps":
 		return lookupStep(path, parts[1:], s)
 	default:
 		return nil, &PathError{Path: path, Reason: msgUnknownRoot(parts[0])}
 	}
+}
+
+// LegacyRoot reports whether expr starts with a root that 2026-11-24 retired:
+// inputs and env both became params. It returns the old root and its
+// replacement so a caller can say exactly what to write instead.
+func LegacyRoot(expr string) (old, replacement string, ok bool) {
+	root, _, found := strings.Cut(strings.TrimSpace(expr), ".")
+	if !found {
+		return "", "", false
+	}
+	switch root {
+	case "inputs", "env":
+		return root, "params", true
+	}
+	return "", "", false
+}
+
+// ParamRefs lists the parameter keys tmpl reads through {{params.KEY…}}, in
+// order of first appearance and without repeats. For a nested path only the
+// first segment counts: that is the key a parameter set supplies.
+func ParamRefs(tmpl string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range templateRe.FindAllStringSubmatch(tmpl, -1) {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(m[1]), "params.")
+		if !ok {
+			continue
+		}
+		key, _, _ := strings.Cut(rest, ".")
+		if key != "" && !seen[key] {
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 func lookupStep(fullPath string, parts []string, s Scope) (any, error) {
@@ -187,7 +230,7 @@ func toAnyMap(m map[string]string) map[string]any {
 }
 
 // Render replaces all {{...}} expressions in tmpl with their resolved values.
-// Expressions can be variable paths (inputs.sn, steps.1.response.body.x)
+// Expressions can be variable paths (params.sn, steps.1.response.body.x)
 // or built-in functions (uuid(), now(), nowms(), randint(a,b)).
 // Returns an error if any expression cannot be resolved.
 func Render(tmpl string, s Scope) (string, error) {

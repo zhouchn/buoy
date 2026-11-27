@@ -52,15 +52,15 @@ func splitDetail(err error) (msg, detail string) {
 // ConnResult captures the connection-layer outcome: can we reach the broker,
 // complete TLS/auth, and subscribe to the required topics?
 type ConnResult struct {
-	TargetID string
+	EnvID string
 	// Dialed 是「这一格真的发起过拨号尝试吗」。它和 Connected（拨号成没成功）
 	// 是两件事：拨号失败是 Dialed==true, Connected==false，而受保护未解锁、
 	// 协议预检失败、参数渲染失败、凭证解析失败都是 Dialed==false。
 	//
 	// 少了它，消费方就只能靠「有没有收到过 Connected 事件」来分辨这两者——
 	// 那个事实只存在于实时事件流里，从磁盘重建的历史报告拿不到，于是每一格
-	// 都会被当成「从未拨号」。泳道必须分得出：花了 300ms 连不上的目标按这段
-	// 耗时画，根本没拨号的目标才铺满整条轴。
+	// 都会被当成「从未拨号」。泳道必须分得出：花了 300ms 连不上的环境按这段
+	// 耗时画，根本没拨号的环境才铺满整条轴。
 	//
 	// 设置它的位置就是决定发不发 Connected 事件的那个位置：两者是同一个判断
 	// 的两种表达，不允许分叉。
@@ -95,15 +95,17 @@ type StepRun struct {
 //   - Any step Timeout           → CaseRun.Status = Timeout
 //   - Any step Fail              → CaseRun.Status = Fail
 //   - Status == Blocked          → 这一格被有意跳过，没有发生网络 I/O：
-//     目标受保护且未解锁，或该参数集缺必填参数。原因在 Note 里，
+//     环境受保护且未解锁，或该参数集缺必填参数。原因在 Note 里，
 //     Connection.Status 同样是 Blocked，Steps 为空。
 //   - Otherwise                  → CaseRun.Status = Pass
 type CaseRun struct {
-	TargetID string
-	// TargetLabels 是这一格的区域/环境等分类信息。ID 是稳定的机器键，
-	// labels 才是人看得懂的那一面，必须一路带到报告和归因结论里。
-	TargetLabels map[string]string
-	CaseID       string
+	EnvID string
+	// EnvName 是环境给人看的名字（config.Environment.DisplayName）。ID 是
+	// 稳定的机器键，界面和报告上不出现；名字必须一路带到报告和归因结论里。
+	EnvName string
+	// EnvLabels 是这一格的区域/阶段等分类信息，供分组与归因。
+	EnvLabels map[string]string
+	CaseID    string
 	// ParamSetID 是这一格用的参数集 ID。空串表示匿名参数集（调用方没有传
 	// RunOptions.ParamSets）。格子的键是 (TargetID, CaseID, ParamSetID)。
 	ParamSetID string
@@ -112,4 +114,13 @@ type CaseRun struct {
 	Status     Status
 	Elapsed    time.Duration
 	Note       string // 非错误的说明文字（受保护未解锁、缺必填参数的原因）
+}
+
+// EnvDisplay is the environment as people see it: its name, or its ID for
+// a run that carried none (a report written before environments had names).
+func (c CaseRun) EnvDisplay() string {
+	if c.EnvName != "" {
+		return c.EnvName
+	}
+	return c.EnvID
 }
