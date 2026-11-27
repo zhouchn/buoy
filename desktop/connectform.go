@@ -323,15 +323,15 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 			})
 		}
 		a.connRow(c, msgEnvHost(), func() {
-			outline(ui.TextInput(k("host"), &d.host).Grow(1).MinWidth(0).
+			outline(widget.TextInput(k("host"), a.t(), &d.host).Grow(1).MinWidth(0).
 				Placeholder(msgRequired()+"，如 mqtt.example.com").Label(msgEnvHost()).Disabled(disabled), "host")
 			ui.Text(c, msgEnvPort()).TextColor(t.TextMuted)
-			outline(digitsInput(k("port"), &d.port).Width(72).Placeholder(msgRequired()).
+			outline(widget.DigitsInput(k("port"), a.t(), &d.port).Width(72).Placeholder(msgRequired()).
 				Label(msgEnvPort()).Disabled(disabled), "port")
 		})
 		if ws {
 			a.connRow(c, "路径", func() {
-				outline(ui.TextInput(k("path"), &d.path).Grow(1).MinWidth(0).Placeholder(config.DefaultWSPath).Label("路径").Disabled(disabled), "path")
+				outline(widget.TextInput(k("path"), a.t(), &d.path).Grow(1).MinWidth(0).Placeholder(config.DefaultWSPath).Label("路径").Disabled(disabled), "path")
 			})
 		}
 		a.connRow(c, msgEnvClientID(), func() {
@@ -339,14 +339,14 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 			if mode == formTemplates {
 				ph = msgAutoClientID()
 			}
-			outline(ui.TextInput(k("cid"), &d.clientID).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvClientID()).Disabled(disabled), "clientId")
+			outline(widget.TextInput(k("cid"), a.t(), &d.clientID).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvClientID()).Disabled(disabled), "clientId")
 		})
 		a.connRow(c, msgEnvUsername(), func() {
 			ph := "留空为匿名"
 			if mode == formTemplates {
 				ph = msgAnonymous()
 			}
-			outline(ui.TextInput(k("user"), &d.username).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvUsername()).Disabled(disabled), "username")
+			outline(widget.TextInput(k("user"), a.t(), &d.username).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvUsername()).Disabled(disabled), "username")
 		})
 
 		ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
@@ -397,7 +397,7 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 				a.connGroup(c, func() {
 					a.textRow(c, k("will-topic"), "主题", &d.willTopic, hint("留空 = 不设遗嘱"), disabled, outline, "will.topic")
 					a.connRow(c, "内容", func() {
-						ta := ui.TextArea(k("will-body"), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
+						ta := widget.TextArea(k("will-body"), a.t(), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
 							Font("monospace").Disabled(disabled)
 						if mode == formTemplates {
 							ta.Placeholder(msgTemplateHint())
@@ -425,7 +425,7 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 				ui.Collapsible(k("adv-props"), "属性", &open.props, func() {
 					a.connGroup(c, func() {
 						a.connRow(c, "User Properties", func() {
-							ui.TextArea(k("uprops"), &d.userProps).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
+							widget.TextArea(k("uprops"), a.t(), &d.userProps).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
 								Font("monospace").Placeholder("每行一个 key=value").Disabled(disabled)
 						})
 					})
@@ -439,7 +439,7 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 func (a *app) textRow(c *ui.Context, kc *ui.Context, label string, v *string, placeholder string, disabled bool,
 	outline func(ui.Element, string) ui.Element, field string) {
 	a.connRow(c, label, func() {
-		outline(ui.TextInput(kc, v).Grow(1).MinWidth(0).Placeholder(placeholder).Label(label).Disabled(disabled), field)
+		outline(widget.TextInput(kc, a.t(), v).Grow(1).MinWidth(0).Placeholder(placeholder).Label(label).Disabled(disabled), field)
 	})
 }
 
@@ -448,7 +448,7 @@ func (a *app) textRow(c *ui.Context, kc *ui.Context, label string, v *string, pl
 func (a *app) numberRow(c *ui.Context, kc *ui.Context, label string, v *string, unit string, disabled bool,
 	outline func(ui.Element, string) ui.Element, field string) {
 	a.connRow(c, label, func() {
-		outline(digitsInput(kc, v).Width(120).Shrink(0).Label(label).Disabled(disabled), field)
+		outline(widget.DigitsInput(kc, a.t(), v).Width(120).Shrink(0).Label(label).Disabled(disabled), field)
 		if unit != "" {
 			ui.Text(c, unit).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted).SingleLine().Shrink(1).MinWidth(0)
 		}

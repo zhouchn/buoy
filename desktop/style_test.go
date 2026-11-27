@@ -13,7 +13,7 @@ import (
 
 // 界面文件的写法规矩，由这个测试守着，不靠人记：
 //
-//   - 按钮、下拉框、菜单、分段按钮用 widget 的，不直接用库的。库的那些尺寸是
+//   - 按钮、输入框、下拉框、菜单、分段按钮用 widget 的，不直接用库的。库的那些尺寸是
 //     Theme.Spacing 的倍数，在这套 5 的间距下松成一片；一处直接用，就多一种
 //     样子。
 //   - 状态底色（悬停、选中、强调色标记）用 theme 的 Fill，不写
@@ -82,6 +82,9 @@ var libraryControls = map[string]string{
 	"PopoverMenuButton": "widget.Dropdown / widget.MenuButton",
 	"Select":            "widget.Dropdown",
 	"Segmented":         "widget.Segmented",
+	"TextInput":         "widget.TextInput / DigitsInput",
+	"TextArea":          "widget.TextArea",
+	"NumberInput":       "widget.DigitsInput",
 }
 
 // styleViolation says what is wrong with call (sel being its function),

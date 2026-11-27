@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/morn/buoy/desktop/theme"
 )
 
 // 所有「展示的文字原地变输入框」的地方：变之前、变之后、名字出错时，它下面
@@ -189,5 +191,21 @@ func TestInPlaceEditShowsTheOriginalWhenEmptied(t *testing.T) {
 	}
 	if a.conn.cur().nameDraft != "预发 欧洲" {
 		t.Fatal("没打进去")
+	}
+}
+
+// 原地改名的框里，字离左边要比圆角远：不然光标和第一个字落在弯里，看着贴
+// 着边（标题原来是 6 - 1 = 5，比圆角 6 还小）。
+func TestInPlaceBoxesClearTheFieldCorner(t *testing.T) {
+	tok := theme.For(false, ui.Preferences{})
+	boxes := map[string]editBox{
+		"标题":   {padX: titlePadX, padY: titlePadY},
+		"侧栏一行": sideRowBox(tok.UI),
+		"参数格":  cellBox,
+	}
+	for name, b := range boxes {
+		if in := b.padX - inputBorder; in <= tok.Radius.Field {
+			t.Errorf("%s：框里左右只留 %v，不比圆角 %v 大", name, in, tok.Radius.Field)
+		}
 	}
 }

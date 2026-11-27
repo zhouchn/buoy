@@ -157,11 +157,11 @@ func (a *app) saveEnvPanel(c *ui.Context, s *connSession) {
 	t := c.Theme()
 	a.card(c, ui.Column(c).Gap(8).Padding(10).MaxWidth(560)).Children(func() {
 		ui.Text(c, msgSaveAsEnv()).FontSize(a.t().Text.Title).Bold()
-		a.connRow(c, msgEnvName(), func() { ui.TextInput(c.Key("se-name"), &d.name).Grow(1).MinWidth(0).Label(msgEnvName()) })
+		a.connRow(c, msgEnvName(), func() { widget.TextInput(c.Key("se-name"), a.t(), &d.name).Grow(1).MinWidth(0).Label(msgEnvName()) })
 		a.connRow(c, msgEnvRegion(), func() {
-			ui.TextInput(c.Key("se-region"), &d.region).Grow(1).MinWidth(0).Placeholder(msgRequired()).Label(msgEnvRegion())
+			widget.TextInput(c.Key("se-region"), a.t(), &d.region).Grow(1).MinWidth(0).Placeholder(msgRequired()).Label(msgEnvRegion())
 			ui.Text(c, msgEnvStage()).TextColor(t.TextMuted)
-			ui.TextInput(c.Key("se-stage"), &d.stage).Grow(1).MinWidth(0).Label(msgEnvStage())
+			widget.TextInput(c.Key("se-stage"), a.t(), &d.stage).Grow(1).MinWidth(0).Label(msgEnvStage())
 		})
 		a.connRow(c, msgEnvProtected(), func() { ui.Checkbox(c.Key("se-protected"), &d.protected, msgProtectedHint()) })
 		ui.Text(c, msgRewriteHint()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
@@ -174,7 +174,7 @@ func (a *app) saveEnvPanel(c *ui.Context, s *connSession) {
 			{"se-will-topic", "遗嘱主题", &d.willTopic},
 			{"se-will-body", "遗嘱内容", &d.willPayload},
 		} {
-			a.connRow(c, f.label, func() { ui.TextInput(c.Key(f.key), f.v).Grow(1).MinWidth(0).Label(f.label) })
+			a.connRow(c, f.label, func() { widget.TextInput(c.Key(f.key), a.t(), f.v).Grow(1).MinWidth(0).Label(f.label) })
 		}
 		if d.err != "" {
 			ui.Text(c, d.err).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()

@@ -40,6 +40,9 @@ type Radii struct {
 	// Inner rounds what sits inside a control or a card: 分段按钮里的一段、
 	// 矩阵的格子和列头卡片。比外面小一档，弧线才是同心的。
 	Inner float32
+	// Field rounds a text input. 比按钮小一档：输入框比按钮宽得多、字从左边
+	// 起，圆角一大，光标和第一个字就落在弯里，看着像贴着边。
+	Field float32
 	// Panel rounds what floats or holds controls: 菜单、编辑器的框。
 	Panel float32
 	// Dialog rounds a dialog over the window.
@@ -92,6 +95,7 @@ func (t *Tokens) furnish() *Tokens {
 	}
 	t.Radius = Radii{
 		Inner:  max(u.Radius-2, 0),
+		Field:  max(u.Radius-2, 0),
 		Panel:  u.Radius + 2,
 		Dialog: u.Space(2.5),
 	}

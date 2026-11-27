@@ -311,23 +311,6 @@ func TestTimeoutPlaceholderSaysTheDefault(t *testing.T) {
 	}
 }
 
-// 超时和端口的框只收数字：敲进去的字母不进框。
-func TestDigitsInputTakesDigitsOnly(t *testing.T) {
-	s := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		digitsInput(c.Key("n"), &s).Label("数字")
-	}, 300, 100)
-	if err := tt.Click("数字"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	tt.Type("12ab3")
-	tt.Frame()
-	if s != "123" {
-		t.Errorf("应只留下数字 123，得到 %q", s)
-	}
-}
-
 // setAlphaConnect changes environment alpha's connect params in the library
 // and on disk, as if it had been saved that way.
 func setAlphaConnect(t *testing.T, a *app, mod func(*config.ConnectParams)) {

@@ -249,7 +249,7 @@ func (a *app) mockCaseYAML(c *ui.Context, mc mockCase) {
 			widget.Button(c.Key("mk-yaml-save"), a.t(), "保存")
 		})
 		body := a.mock.caseYAML[mc.ID]
-		ui.TextArea(c.Key("mk-yaml"), &body).Grow(1).Fill()
+		widget.TextArea(c.Key("mk-yaml"), a.t(), &body).Grow(1).Fill()
 		a.mock.caseYAML[mc.ID] = body
 		ui.Text(c, "保存会重写整个文件，注释与排版会丢失").
 			FontSize(a.t().Text.Meta).TextColor(t.TextMuted)

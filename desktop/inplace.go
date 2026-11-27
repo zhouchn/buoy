@@ -88,11 +88,11 @@ const (
 // 的习惯，不能让它把焦点甩到不相干的控件上、再当成「点了别处」。
 func (a *app) inPlaceInput(c *ui.Context, key, original string, draft *string, box editBox, st *inPlaceEdit, style func(ui.Element)) editResult {
 	t := c.Theme()
-	in := ui.TextInput(c.Key(key), draft).AutoFocus()
+	in := widget.TextInput(c.Key(key), a.t(), draft).AutoFocus()
 	if style != nil {
 		style(in)
 	}
-	in.PaddingX(box.padX - inputBorder).PaddingY(box.padY - inputBorder).Radius(t.Radius).Placeholder(original)
+	in.PaddingX(box.padX - inputBorder).PaddingY(box.padY - inputBorder).Radius(a.t().Radius.Field).Placeholder(original)
 	if box.size > 0 {
 		in.FontSize(box.size)
 	}

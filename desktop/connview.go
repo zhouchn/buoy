@@ -125,8 +125,12 @@ func (a *app) connForm(c *ui.Context) {
 
 // titlePadX and titlePadY are the padding of the title's button: the box
 // its rename input keeps (inPlaceInput).
+//
+// 左右要比输入框的圆角宽：原来是 6，减去边框只剩 5，比圆角（6）还小，光标
+// 和第一个字落在弯里，看着贴着边。按钮靠负的外边距把字对回原位，加宽这里
+// 不挪字。
 const (
-	titlePadX float32 = 6
+	titlePadX float32 = 10
 	titlePadY float32 = 2
 )
 
@@ -181,7 +185,7 @@ func (a *app) passwordInput(c *ui.Context, busy bool) {
 		value = &mask
 	}
 	ui.Row(c).Grow(1).MinWidth(0).Children(func() {
-		in := ui.TextInput(c.Key("mk-pass"), value).Grow(1).MinWidth(0).
+		in := widget.TextInput(c.Key("mk-pass"), a.t(), value).Grow(1).MinWidth(0).
 			PaddingEnd(t.Space(1) + eye).Disabled(busy).Label("密码")
 		// 保存的密码从不明文显示：眼睛只看这一次新输的。
 		if !m.showPass || m.passKept {
@@ -385,7 +389,7 @@ func (a *app) namingRow(c *ui.Context) {
 	m := a.conn.cur()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "保存为").FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-		in := ui.TextInput(c.Key("mk-naming"), &m.namingDraft).Width(280).
+		in := widget.TextInput(c.Key("mk-naming"), a.t(), &m.namingDraft).Width(280).
 			Placeholder(m.liveForm.host).AutoFocus().Label("连接名")
 		if m.namingErr != "" {
 			in.Border(1, t.Danger)
@@ -464,7 +468,7 @@ func (a *app) subsPane(c *ui.Context, up bool) {
 			ui.Text(c, "还没有订阅").FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 		}
 		if up {
-			ui.TextInput(c.Key("mk-newsub"), &m.newSub).FillWidth().Placeholder("devices/+/status")
+			widget.TextInput(c.Key("mk-newsub"), a.t(), &m.newSub).FillWidth().Placeholder("devices/+/status")
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				a.qosPicker(c, "mk-newsub-qos", &m.newSubQoS)
 				if widget.Button(c.Key("mk-sub-go"), a.t(), "订阅").Disabled(strings.TrimSpace(m.newSub) == "").Clicked() {
@@ -646,7 +650,7 @@ func (a *app) publishBox(c *ui.Context) {
 	box.Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).PaddingX(12).PaddingY(6).Children(func() {
 			ui.Text(c, "发布到").FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Shrink(0)
-			topic := ui.TextInput(c.Key("mk-pub"), &m.pubTopic).Grow(1).MinWidth(0).Placeholder("主题").
+			topic := widget.TextInput(c.Key("mk-pub"), a.t(), &m.pubTopic).Grow(1).MinWidth(0).Placeholder("主题").
 				Label("主题").PaddingX(0).PaddingY(2).Border(0, ui.Color{}).Background(ui.Color{})
 			if topic.Submitted() || topic.Shortcut(ui.Cmd, ui.KeyEnter) {
 				send()
@@ -655,7 +659,7 @@ func (a *app) publishBox(c *ui.Context) {
 		ui.Column(c).Height(1).Background(t.Border).Shrink(0).MarginX(12)
 		// Lines 而不是 Height：TextArea 自带一个约五行的最小高度，写死的
 		// 高度压不住它。两行起、随内容长到八行，和聊天输入框一样。
-		body := ui.TextArea(c.Key("mk-body"), &m.pubBody).MinHeight(0).Lines(2, 8).MinWidth(0).
+		body := widget.TextArea(c.Key("mk-body"), a.t(), &m.pubBody).MinHeight(0).Lines(2, 8).MinWidth(0).
 			Font("monospace").Placeholder("消息内容").Label("消息内容").
 			PaddingX(12).PaddingY(8).Border(0, ui.Color{}).Background(ui.Color{})
 		if body.Shortcut(ui.Cmd, ui.KeyEnter) {
@@ -725,10 +729,10 @@ func (a *app) saveCasePanel(c *ui.Context) {
 		ui.Textf(c, "发布 %s → 等待 %s → 断言回包内容", sent.Topic, got.Topic).
 			FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 		a.fieldRow(c, "用例名", func() {
-			ui.TextInput(c.Key("mk-save-name"), &m.caseName).Grow(1)
+			widget.TextInput(c.Key("mk-save-name"), a.t(), &m.caseName).Grow(1)
 		})
 		a.fieldRow(c, "存到", func() {
-			ui.TextInput(c.Key("mk-save-file"), &m.saveFile).Grow(1)
+			widget.TextInput(c.Key("mk-save-file"), a.t(), &m.saveFile).Grow(1)
 		})
 		ui.Row(c).Gap(8).Children(func() {
 			if widget.PrimaryButton(c.Key("mk-save-do"), a.t(), "保存并打开").Clicked() {

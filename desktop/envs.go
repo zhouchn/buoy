@@ -597,22 +597,6 @@ func (a *app) timeoutHint() string {
 	return msgDefaultTimeout(int(a.lib.Cfg.DefaultTimeout().Milliseconds()))
 }
 
-// digitsInput is a text input that keeps only the digits typed into *s: a
-// port, a timeout in milliseconds. 不用 ui.NumberInput：它编辑的是一个数，
-// 表达不了「留空用默认」。
-func digitsInput(c *ui.Context, s *string) ui.Element {
-	in := ui.TextInput(c, s)
-	if in.Changed() {
-		*s = strings.Map(func(r rune) rune {
-			if r >= '0' && r <= '9' {
-				return r
-			}
-			return -1
-		}, *s)
-	}
-	return in
-}
-
 // envEditFor is the drawer's editing state for e, started afresh when it
 // was about another environment. A new environment's is its own.
 func (a *app) envEditFor(e config.Environment) *envEditing {
@@ -694,12 +678,12 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 				if noUser {
 					hint = msgNoUserNoPassword()
 				}
-				outline(ui.TextInput(c.Key("env-pass-"+e.ID), &d.password).Grow(1).MinWidth(0).Password().
+				outline(widget.TextInput(c.Key("env-pass-"+e.ID), a.t(), &d.password).Grow(1).MinWidth(0).Password().
 					Placeholder(hint).Label(msgEnvPassword()).Disabled(!writable || noUser), "password")
 			})
 			if ed.orig.cred != "" {
 				a.connRow(c, msgEnvCred(), func() {
-					ui.TextInput(c.Key("env-cred-"+e.ID), &d.cred).Grow(1).MinWidth(0).
+					widget.TextInput(c.Key("env-cred-"+e.ID), a.t(), &d.cred).Grow(1).MinWidth(0).
 						Label(msgEnvCred()).Disabled(!writable)
 					// 迁移直接改文件：表单里还有没存的修改时不做，免得两边打架。
 					dirty := ed.draft.changed(ed.orig)
@@ -715,14 +699,14 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 				})
 			}
 			a.connRow(c, msgEnvRegion(), func() {
-				ui.TextInput(c.Key("env-region-"+e.ID), &d.region).Grow(1).MinWidth(0).
+				widget.TextInput(c.Key("env-region-"+e.ID), a.t(), &d.region).Grow(1).MinWidth(0).
 					Placeholder("如 us").Label(msgEnvRegion()).Disabled(!writable)
 				ui.Text(c, msgEnvStage()).TextColor(t.TextMuted)
-				ui.TextInput(c.Key("env-stage-"+e.ID), &d.stage).Grow(1).MinWidth(0).
+				widget.TextInput(c.Key("env-stage-"+e.ID), a.t(), &d.stage).Grow(1).MinWidth(0).
 					Placeholder("如 staging").Label(msgEnvStage()).Disabled(!writable)
 			})
 			a.connRow(c, msgEnvTimeout(), func() {
-				outline(digitsInput(c.Key("env-timeout-"+e.ID), &d.timeout).Width(140).
+				outline(widget.DigitsInput(c.Key("env-timeout-"+e.ID), a.t(), &d.timeout).Width(140).
 					Placeholder(a.timeoutHint()).Label(msgEnvTimeout()).Disabled(!writable), "timeout")
 			})
 			a.connRow(c, msgEnvProtected(), func() {
@@ -804,12 +788,12 @@ func (a *app) envParamsRows(c *ui.Context, envID string, writable bool) {
 			for i := range d.params {
 				p := &d.params[i]
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					outline := ui.TextInput(c.Key(fmt.Sprintf("env-pk-%s-%d", envID, i)), &p.key).Width(140).
+					outline := widget.TextInput(c.Key(fmt.Sprintf("env-pk-%s-%d", envID, i)), a.t(), &p.key).Width(140).
 						Placeholder(msgEnvParamKey()).Label(msgEnvParamKey()).Disabled(!writable)
 					if a.envEdit.errField == "params" {
 						outline.Border(1, t.Danger)
 					}
-					ui.TextInput(c.Key(fmt.Sprintf("env-pv-%s-%d", envID, i)), &p.value).Grow(1).MinWidth(0).
+					widget.TextInput(c.Key(fmt.Sprintf("env-pv-%s-%d", envID, i)), a.t(), &p.value).Grow(1).MinWidth(0).
 						Placeholder(msgEnvParamValue()).Label(msgEnvParamValue()).Disabled(!writable)
 					if writable && widget.IconButton(c.Key(fmt.Sprintf("env-px-%s-%d", envID, i)), a.t(), msgRemoveEnvParam(), widget.CloseIcon).Clicked() {
 						drop = i
