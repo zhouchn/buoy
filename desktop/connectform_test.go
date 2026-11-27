@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -169,5 +170,46 @@ func TestSwitchingAwayFromTLSWarns(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(msgPathDroppedOnSave()) {
 		t.Errorf("ws 切到 mqtt 应提示路径会丢; texts %q", tt.Texts())
+	}
+}
+
+// 默认值提示一律在框里、一律「默认 …」，框后只有单位：原来一半写在框里一半
+// 写在框后，说法有「留空为」「留空 =」「留空自动」好几种。
+func TestConnectFormDefaultsSitInTheirInputs(t *testing.T) {
+	d := draftOfConnect(config.ConnectParams{Host: "h", Port: 8883, Protocol: "5"})
+	d.transport = 1 // mqtts：TLS 一组出来
+	open := connGroups{tls: true, session: true, will: true, props: true}
+	a := &app{}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().Children(func() {
+			a.connectForm(c, "f", &d, &open, formConcrete, false, "")
+		})
+	}, 900, 3000)
+	// 框里的淡字测不到（Tester 只给画出来的字），测的是框外：说明在，单位后面
+	// 不再跟着默认值。淡字的写法由 TestMsgDefault 守。
+	if !tt.HasText(msgCertPathNote()) {
+		t.Errorf("证书路径的说明不见了; texts %q", tt.Texts())
+	}
+	for _, unit := range []string{"秒", "字节"} {
+		if !tt.HasText(unit) {
+			t.Errorf("框后没有单位 %q", unit)
+		}
+	}
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, "留空") {
+			t.Errorf("还有旧说法 %q", s)
+		}
+		if strings.Contains(s, "·") && (strings.HasPrefix(s, "秒") || strings.HasPrefix(s, "字节")) {
+			t.Errorf("框后除了单位还有别的: %q", s)
+		}
+	}
+}
+
+// 是数就空一格，是一种效果就连着写。
+func TestMsgDefault(t *testing.T) {
+	for in, want := range map[string]string{"30": "默认 30", "不过期": "默认不过期", "匿名": "默认匿名", "": "默认"} {
+		if got := msgDefault(in); got != want {
+			t.Errorf("msgDefault(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

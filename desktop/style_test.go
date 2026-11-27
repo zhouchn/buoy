@@ -18,6 +18,7 @@ import (
 //     样子。
 //   - 状态底色（悬停、选中、强调色标记）用 theme 的 Fill，不写
 //     Text.Alpha(0.06) 这种：原来同一个「被指着」有三个数。
+//   - 输入框的默认值提示用 msgDefault（「默认 …」），不写「留空 …」。
 //   - 圆角用 t.Radius 或 theme 的 Radius 档位，不写数字、不加减：小圆点
 //     （Size(n, n).Radius(n/2)）除外，那是圆，不是圆角。
 //
@@ -101,6 +102,12 @@ func styleViolation(call *ast.CallExpr, sel *ast.SelectorExpr) string {
 	if name == "Alpha" {
 		if x, ok := sel.X.(*ast.SelectorExpr); ok && (x.Sel.Name == "Text" || x.Sel.Name == "Accent") {
 			return fmt.Sprintf("%s.Alpha(…)：状态底色用 theme 的 Fill（Hover / Chosen / Well / Accent）", x.Sel.Name)
+		}
+	}
+	// 默认值提示一个写法（msgDefault）：不再各写各的「留空为」「留空 =」。
+	if name == "Placeholder" && len(call.Args) == 1 {
+		if lit, ok := call.Args[0].(*ast.BasicLit); ok && strings.Contains(lit.Value, "留空") {
+			return "Placeholder(" + lit.Value + ")：默认值用 msgDefault，写成「默认 …」"
 		}
 	}
 	if name == "Radius" && len(call.Args) == 1 {

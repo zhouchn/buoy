@@ -70,9 +70,9 @@ func msgEnvParams() string    { return "环境参数" }
 func msgEnvParamsHint() string {
 	return "这个环境上所有参数集都一样的值，参数集里的值会盖过它"
 }
-func msgAutoClientID() string         { return "留空自动生成，可写 {{params.sn}}-buoy" }
-func msgAnonymous() string            { return "留空为匿名，可写 {{params.account}}" }
-func msgDefaultTimeout(ms int) string { return fmt.Sprintf("留空用默认 %d", ms) }
+func msgAutoClientID() string         { return msgDefault("自动生成") + "，可写 {{params.sn}}-buoy" }
+func msgAnonymous() string            { return msgDefault("匿名") + "，可写 {{params.account}}" }
+func msgDefaultTimeout(ms int) string { return msgDefault(strconv.Itoa(ms)) }
 func msgProtectedHint() string        { return "跑之前要在这里显式解锁" }
 func msgEnvParamKey() string          { return "参数名" }
 func msgEnvParamValue() string        { return "值" }

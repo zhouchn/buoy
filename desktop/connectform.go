@@ -23,6 +23,18 @@ func msgBadNumber(label string) string {
 	return fmt.Sprintf("%s 要是不小于 0 的整数，或者留空", label)
 }
 func msgTemplateHint() string { return "可写 {{params.x}}" }
+func msgCertPathNote() string { return "证书和私钥写绝对路径，或 ~/ 开头" }
+
+// msgDefault is the faint text in an input left empty: what it then is.
+// 一律写在框里、一律「默认 …」：框里的淡字本来就是「不填会怎样」，不用再说
+// 「留空」。是数就空一格（默认 30），是一种效果就连着写（默认不过期）。单位
+// 不在这里，在框后（formRows.number）——填了值也要看单位。
+func msgDefault(v string) string {
+	if v != "" && v[0] >= '0' && v[0] <= '9' {
+		return "默认 " + v
+	}
+	return "默认" + v
+}
 
 // ---------------------------------------------------------------------------
 // The connect params form, shared by the environment drawer and the 工作台
@@ -301,6 +313,7 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 		return base
 	}
 	k := func(s string) *ui.Context { return c.Key(key + "-" + s) }
+	rows := formRows{a: a, c: c, disabled: disabled, outline: outline}
 	v5 := envProtocols[d.protocol] == "5"
 	secure := connTransports[d.transport] == config.TransportMQTTS || connTransports[d.transport] == config.TransportWSS
 	ws := connTransports[d.transport] == config.TransportWS || connTransports[d.transport] == config.TransportWSS
@@ -335,14 +348,14 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 			})
 		}
 		a.connRow(c, msgEnvClientID(), func() {
-			ph := "留空自动生成"
+			ph := msgDefault("自动生成")
 			if mode == formTemplates {
 				ph = msgAutoClientID()
 			}
 			outline(widget.TextInput(k("cid"), a.t(), &d.clientID).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvClientID()).Disabled(disabled), "clientId")
 		})
 		a.connRow(c, msgEnvUsername(), func() {
-			ph := "留空为匿名"
+			ph := msgDefault("匿名")
 			if mode == formTemplates {
 				ph = msgAnonymous()
 			}
@@ -354,9 +367,11 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 				ui.Divider(c)
 				ui.Collapsible(k("adv-tls"), "TLS", &open.tls, func() {
 					a.connGroup(c, func() {
-						a.textRow(c, k("ca"), "CA 证书", &d.caFile, "留空用系统信任链；绝对路径或 ~/ 开头", disabled, outline, "tlsOptions.caFile")
-						a.textRow(c, k("cert"), "客户端证书", &d.certFile, "双向认证时填", disabled, outline, "tlsOptions.certFile")
-						a.textRow(c, k("key"), "客户端私钥", &d.keyFile, "", disabled, outline, "tlsOptions.keyFile")
+						rows.text(k("ca"), "CA 证书", &d.caFile, msgDefault("系统信任链"), "tlsOptions.caFile")
+						rows.text(k("cert"), "客户端证书", &d.certFile, "双向认证时填", "tlsOptions.certFile")
+						rows.text(k("key"), "客户端私钥", &d.keyFile, "", "tlsOptions.keyFile")
+						// 格式说明不是默认值，不进框：三个文件都一样，写一次。
+						rows.note(msgCertPathNote())
 						a.connRow(c, "", func() {
 							ui.Checkbox(k("insecure"), &d.insecure, "跳过证书校验（只用于自签名的测试环境）").Disabled(disabled)
 						})
@@ -371,15 +386,15 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 			ui.Divider(c)
 			ui.Collapsible(k("adv-session"), "会话", &open.session, func() {
 				a.connGroup(c, func() {
-					a.numberRow(c, k("keepalive"), "Keep Alive", &d.keepAlive, fmt.Sprintf("秒 · 留空 = %d", config.DefaultKeepAliveSec), disabled, outline, "session.keepAliveSec")
+					rows.number(k("keepalive"), "Keep Alive", &d.keepAlive, "秒", strconv.Itoa(config.DefaultKeepAliveSec), "session.keepAliveSec")
 					a.connRow(c, clean, func() {
 						ui.Checkbox(k("clean"), &d.clean, "连接时丢弃旧会话").Disabled(disabled)
 					})
 					if v5 {
-						a.numberRow(c, k("sexp"), "Session Expiry", &d.expiry, "秒 · 留空 = 断开即结束", disabled, outline, "session.expirySec")
-						a.numberRow(c, k("rmax"), "Receive Max", &d.receiveMax, "", disabled, outline, "session.receiveMax")
-						a.numberRow(c, k("pmax"), "Max Packet", &d.maxPacket, "字节 · 留空 = 不限", disabled, outline, "session.maxPacketSize")
-						a.numberRow(c, k("alias"), "Topic Alias Max", &d.topicAliasMax, "", disabled, outline, "session.topicAliasMax")
+						rows.number(k("sexp"), "Session Expiry", &d.expiry, "秒", "断开即结束", "session.expirySec")
+						rows.number(k("rmax"), "Receive Max", &d.receiveMax, "", "", "session.receiveMax")
+						rows.number(k("pmax"), "Max Packet", &d.maxPacket, "字节", "不限", "session.maxPacketSize")
+						rows.number(k("alias"), "Topic Alias Max", &d.topicAliasMax, "", "", "session.topicAliasMax")
 						a.connRow(c, "", func() {
 							ui.Checkbox(k("reqresp"), &d.reqResponse, "请求响应信息").Disabled(disabled)
 							ui.Checkbox(k("reqprob"), &d.reqProblem, "请求问题信息").Disabled(disabled)
@@ -395,7 +410,7 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 			ui.Divider(c)
 			ui.Collapsible(k("adv-will"), will, &open.will, func() {
 				a.connGroup(c, func() {
-					a.textRow(c, k("will-topic"), "主题", &d.willTopic, hint("留空 = 不设遗嘱"), disabled, outline, "will.topic")
+					rows.text(k("will-topic"), "主题", &d.willTopic, hint(msgDefault("不设遗嘱")), "will.topic")
 					a.connRow(c, "内容", func() {
 						ta := widget.TextArea(k("will-body"), a.t(), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
 							Font("monospace").Disabled(disabled)
@@ -408,11 +423,11 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 						ui.Checkbox(k("will-retain"), &d.willRetain, "retain").Disabled(disabled)
 					})
 					if v5 {
-						a.numberRow(c, k("will-delay"), "Will Delay", &d.willDelay, "秒", disabled, outline, "will.delaySec")
-						a.numberRow(c, k("will-exp"), "消息过期", &d.willExpiry, "秒 · 留空 = 不过期", disabled, outline, "will.expirySec")
-						a.textRow(c, k("will-ct"), "Content-Type", &d.willContentType, "application/json", disabled, outline, "will.contentType")
-						a.textRow(c, k("will-rt"), "Response Topic", &d.willResponse, "", disabled, outline, "will.responseTopic")
-						a.textRow(c, k("will-cd"), "Correlation", &d.willCorrel, "", disabled, outline, "will.correlationData")
+						rows.number(k("will-delay"), "Will Delay", &d.willDelay, "秒", "", "will.delaySec")
+						rows.number(k("will-exp"), "消息过期", &d.willExpiry, "秒", "不过期", "will.expirySec")
+						rows.text(k("will-ct"), "Content-Type", &d.willContentType, "application/json", "will.contentType")
+						rows.text(k("will-rt"), "Response Topic", &d.willResponse, "", "will.responseTopic")
+						rows.text(k("will-cd"), "Correlation", &d.willCorrel, "", "will.correlationData")
 						a.connRow(c, "", func() {
 							ui.Checkbox(k("will-utf8"), &d.willUTF8, "内容是 UTF-8 文本").Disabled(disabled)
 						})
@@ -435,22 +450,42 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 	})
 }
 
-// textRow is a labelled text input row of the connect form.
-func (a *app) textRow(c *ui.Context, kc *ui.Context, label string, v *string, placeholder string, disabled bool,
-	outline func(ui.Element, string) ui.Element, field string) {
-	a.connRow(c, label, func() {
-		outline(widget.TextInput(kc, a.t(), v).Grow(1).MinWidth(0).Placeholder(placeholder).Label(label).Disabled(disabled), field)
+// formRows draws the labelled rows of the connect form: one form's
+// disabled, and its outline, which marks the field in error.
+type formRows struct {
+	a        *app
+	c        *ui.Context
+	disabled bool
+	outline  func(ui.Element, string) ui.Element
+}
+
+// text is a text input row editing *v, keyed kc; placeholder says what an
+// empty one means, field names it for outline.
+func (r formRows) text(kc *ui.Context, label string, v *string, placeholder, field string) {
+	r.a.connRow(r.c, label, func() {
+		r.outline(widget.TextInput(kc, r.a.t(), v).Grow(1).MinWidth(0).Placeholder(placeholder).Label(label).Disabled(r.disabled), field)
 	})
 }
 
-// numberRow is a labelled whole-number input with its unit after it; ""
-// is the default.
-func (a *app) numberRow(c *ui.Context, kc *ui.Context, label string, v *string, unit string, disabled bool,
-	outline func(ui.Element, string) ui.Element, field string) {
-	a.connRow(c, label, func() {
-		outline(widget.DigitsInput(kc, a.t(), v).Width(120).Shrink(0).Label(label).Disabled(disabled), field)
-		if unit != "" {
-			ui.Text(c, unit).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted).SingleLine().Shrink(1).MinWidth(0)
+// number is a whole-number input row editing *v, keyed kc, with unit
+// after it; def is what an empty one is (msgDefault), "" for no word.
+func (r formRows) number(kc *ui.Context, label string, v *string, unit, def, field string) {
+	r.a.connRow(r.c, label, func() {
+		in := widget.DigitsInput(kc, r.a.t(), v).Width(120).Shrink(0).Label(label).Disabled(r.disabled)
+		if def != "" {
+			in.Placeholder(msgDefault(def))
 		}
+		r.outline(in, field)
+		if unit != "" {
+			ui.Text(r.c, unit).FontSize(r.a.t().Text.Meta).TextColor(r.c.Theme().TextMuted).SingleLine()
+		}
+	})
+}
+
+// note is a line of small print under the rows above it, in the inputs'
+// column.
+func (r formRows) note(s string) {
+	r.a.connRow(r.c, "", func() {
+		ui.Text(r.c, s).FontSize(r.a.t().Text.Meta).TextColor(r.c.Theme().TextMuted).Wrap().Grow(1).MinWidth(0)
 	})
 }
