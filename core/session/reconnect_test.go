@@ -186,4 +186,3 @@ func TestDropFailsInFlightPublish(t *testing.T) {
 		t.Errorf("掉线时在途发布应以掉线原因失败: %+v", ev)
 	}
 }
-

@@ -24,14 +24,15 @@
 
 规格：`specs/2026-11-25-main-ui-redesign-design.md`（主界面）、`specs/2026-11-25-unified-connect-params-design.md`（连接参数）、`specs/2026-11-05-buoy-desktop-ui-design.md`（桌面 UI 总规格，§7.x）、`specs/2026-10-29-buoy-design.md`（产品设计）、`../project-charter.md`（里程碑 M1–M5）。
 
-**仍是 mock 的三块**（界面在，数据是假的）：
+**仍是 mock 的两块**（界面在，数据是假的）：
 - 「用例」页：`desktop/mock.go` 的 `mockCasesView` / `mockCases`
 - 报告存档：`desktop/mock.go` 的 `archivedReports` / `mockReports`（只有「本次运行」是真的）
-- 工作台的 MQTT 收发：`desktop/mock_connect.go`（连接参数、保存、密码是真的；连接、订阅、发布、消息流是假的）
 
 ---
 
-## 0. 先提交（前置，必须先做）
+## 0. 先提交 —— 已完成（2026-11-27）
+
+> 七块分不开（core/config 删掉 Target 后各层都跟着改，desktop 是同一个包），按使用者的决定改为三次提交：`4620c4e` 删旧 Web 前端、`16a0342` 全部代码（说明里按七块列出）、`543185a` 文档。
 
 **现状：** 分支 `feat/desktop-run-mode` 上从 §7.12（数据目录、连接身份、凭据）起的所有改动都没提交，七块工作混在一个工作区里。
 
@@ -135,7 +136,9 @@
 
 ---
 
-## 3. 工作台接真实 MQTT
+## 3. 工作台接真实 MQTT —— 已完成（2026-11-27）
+
+> 规格 `specs/2026-11-27-workbench-real-mqtt-design.md`，计划 `plans/2026-11-27-workbench-real-mqtt.md`。`mqttx.Client` 补了退订、断开信号、授予的 QoS、丢弃计数；新包 `core/session`（`Session`、`Pool`、`Stream`）；desktop 的 `mock_connect.go` 换成 `conn.go` + `connview.go`。保留 5000 条、配对规则、codec 扩展点见规格 §5.6。
 
 **依据：** UI 规格 §7.4（完整客户端、多条连接同时在线、每条连接各持一个 `mqttx.Client`）；统一连接参数规格 §2「本轮不做」把它留到这里。
 
@@ -181,7 +184,7 @@
 
 **现状：** 工作台的「存成用例」面板只跳到用例页（mock）；没有断言生成。
 
-**依赖：** 第 3 项（真的收发消息才有回包可配对）与第 4 项（能写回用例文件）。
+**依赖：** 第 3 项（已完成：默认配对是 `session.Stream.ReplyTo`）与第 4 项（能写回用例文件）。
 
 **要做：**
 - 选中一条发出的消息 + 它的回包 → 生成一个步骤（publish、wait、断言草稿），追加到某条用例或新建一条
