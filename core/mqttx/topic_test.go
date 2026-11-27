@@ -1,4 +1,4 @@
-package verify
+package mqttx
 
 import "testing"
 
@@ -46,8 +46,8 @@ func TestTopicMatch(t *testing.T) {
 		{"a/#/b", "a/x/b", false},
 	}
 	for _, c := range cases {
-		if got := topicMatch(c.filter, c.topic); got != c.want {
-			t.Errorf("topicMatch(%q, %q) = %v, 期望 %v", c.filter, c.topic, got, c.want)
+		if got := TopicMatch(c.filter, c.topic); got != c.want {
+			t.Errorf("TopicMatch(%q, %q) = %v, 期望 %v", c.filter, c.topic, got, c.want)
 		}
 	}
 }

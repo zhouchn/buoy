@@ -33,3 +33,4 @@ func TestV311Defaults(t *testing.T) {
 		t.Errorf("默认 CONNECT = keepalive %d clean %v will %v", c.Keepalive, c.Clean, c.WillFlag)
 	}
 }
+func TestV311IncomingCarriesQoSAndRetain(t *testing.T) { incomingQoSRetain(t, "3.1.1") }

@@ -62,9 +62,11 @@ func dialV311(ctx context.Context, o Options) (Client, error) {
 
 	opts.SetDefaultPublishHandler(func(_ pahov3.Client, m pahov3.Message) {
 		msg := &message.Message{
-			Topic: m.Topic(),
-			Raw:   m.Payload(),
-			At:    time.Now(),
+			Topic:  m.Topic(),
+			Raw:    m.Payload(),
+			At:     time.Now(),
+			QoS:    m.Qos(),
+			Retain: m.Retained(),
 		}
 		inc.push(msg)
 	})

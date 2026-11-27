@@ -9,6 +9,7 @@ import (
 	"github.com/morn/buoy/core/assert"
 	"github.com/morn/buoy/core/codec"
 	"github.com/morn/buoy/core/message"
+	"github.com/morn/buoy/core/mqttx"
 )
 
 func init() {
@@ -139,7 +140,7 @@ func matches(r Request, msg *message.Message) bool {
 		// wait topic 都订阅到同一条连接上，所有消息汇入同一个通道；不比
 		// topic 的话，一个没有 match 条件的步骤会认领任意一个 topic 上的
 		// 第一条消息——步骤之间互相串台，而且报告会把失败归到错的 topic 上。
-		if !topicMatch(r.Wait.Topic, msg.Topic) {
+		if !mqttx.TopicMatch(r.Wait.Topic, msg.Topic) {
 			return false
 		}
 		return matchAllAssertions(r, msg)

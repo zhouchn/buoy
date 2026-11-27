@@ -114,3 +114,4 @@ func TestV5InboundTopicAliasesResolved(t *testing.T) {
 		}
 	}
 }
+func TestV5IncomingCarriesQoSAndRetain(t *testing.T) { incomingQoSRetain(t, "5") }

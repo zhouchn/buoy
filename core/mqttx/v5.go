@@ -64,9 +64,11 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 		OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 			func(pr paho.PublishReceived) (bool, error) {
 				msg := &message.Message{
-					Topic: resolve(pr.Packet.Topic, pr.Packet.Properties),
-					Raw:   pr.Packet.Payload,
-					At:    time.Now(),
+					Topic:  resolve(pr.Packet.Topic, pr.Packet.Properties),
+					Raw:    pr.Packet.Payload,
+					At:     time.Now(),
+					QoS:    pr.Packet.QoS,
+					Retain: pr.Packet.Retain,
 				}
 				if pr.Packet.Properties != nil {
 					msg.CorrelationData = pr.Packet.Properties.CorrelationData

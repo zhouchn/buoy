@@ -12,5 +12,8 @@ type Message struct {
 	Body            any
 	Properties      map[string]string
 	CorrelationData []byte
-	At              time.Time
+	// QoS 与 Retain 是收到这条消息时 PUBLISH 包上的值。
+	QoS    byte
+	Retain bool
+	At     time.Time
 }

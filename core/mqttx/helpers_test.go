@@ -98,3 +98,39 @@ func dialRecorded(t *testing.T, p config.ConnectParams) *testbroker.Connects {
 	c.Close()
 	return rec
 }
+
+// incomingQoSRetain publishes a retained QoS 1 message, then subscribes
+// with QoS 1 from a second client and checks the message it gets carries
+// both.
+func incomingQoSRetain(t *testing.T, protocol string) {
+	t.Helper()
+	host, port := testbroker.Start(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dial := func(prefix string) mqttx.Client {
+		c, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{
+			Transport: config.TransportMQTT, Host: host, Port: port, Protocol: protocol,
+			ClientID: mqttx.NewClientID(prefix)}})
+		if err != nil {
+			t.Fatalf("%s: Dial: %v", protocol, err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	pub := dial("pub")
+	if err := pub.Publish(ctx, mqttx.PublishMsg{Topic: "t/r", Payload: []byte("x"), QoS: 1, Retain: true}); err != nil {
+		t.Fatalf("%s: Publish: %v", protocol, err)
+	}
+	sub := dial("sub")
+	if err := sub.Subscribe(ctx, "t/r", 1); err != nil {
+		t.Fatalf("%s: Subscribe: %v", protocol, err)
+	}
+	select {
+	case m := <-sub.Incoming():
+		if m.Topic != "t/r" || !m.Retain || m.QoS != 1 {
+			t.Errorf("%s: 收到 topic %q retain %v qos %d，想要 t/r true 1", protocol, m.Topic, m.Retain, m.QoS)
+		}
+	case <-ctx.Done():
+		t.Fatalf("%s: 没收到保留消息", protocol)
+	}
+}

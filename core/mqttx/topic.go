@@ -1,8 +1,8 @@
-package verify
+package mqttx
 
 import "strings"
 
-// topicMatch reports whether a received topic matches an MQTT topic filter.
+// TopicMatch reports whether a received topic matches an MQTT topic filter.
 //
 // MQTT 通配语义：
 //   - "+" 匹配恰好一层（可以是空串那一层）
@@ -13,7 +13,7 @@ import "strings"
 //
 // 这里不引入第三方依赖：规则只有三条，自己写一份带测试的小函数比拉一个
 // 库更便宜，也更容易在报告里解释。
-func topicMatch(filter, topic string) bool {
+func TopicMatch(filter, topic string) bool {
 	if filter == "" {
 		return true
 	}
