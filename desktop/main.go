@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -22,6 +23,10 @@ func main() {
 	prefsAt := prefsPath()
 	a.applyPrefs(loadPrefs(prefsAt))
 	mygo.App.OnQuit(func() {
+		// 工作台的连接正常下线（发 DISCONNECT，不触发遗嘱），最多等 2 秒，
+		// 不让退出卡住。关掉最后一个窗口也走这里：没注册 OnWindowAllClosed，
+		// mygo 就直接退出。
+		a.conn.shutdown(2 * time.Second)
 		if err := savePrefs(prefsAt, a.prefs()); err != nil {
 			log.Printf("保存界面偏好失败: %v", err)
 		}

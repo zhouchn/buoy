@@ -110,6 +110,18 @@ func (k *Kicker) Kick(clientID string) bool {
 	return true
 }
 
+// Connected reports whether the client with clientID is connected now.
+func (k *Kicker) Connected(clientID string) bool {
+	k.mu.Lock()
+	s := k.server
+	k.mu.Unlock()
+	if s == nil {
+		return false
+	}
+	cl, ok := s.Clients.Get(clientID)
+	return ok && !cl.Closed()
+}
+
 var errKicked = errors.New("testbroker: kicked")
 
 // RequireClientCert makes a TLS or WSS broker ask for a client certificate

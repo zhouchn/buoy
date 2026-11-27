@@ -478,6 +478,9 @@ func (m *connState) remove(id string) {
 			break
 		}
 	}
+	if s := m.sessions[id]; s != nil {
+		m.closeSession(s) // 连着的先正常下线：删掉的连接不能还挂在 broker 上
+	}
 	delete(m.sessions, id)
 	if wasSaved {
 		m.dropSecret(id)
@@ -683,6 +686,18 @@ func (m *connState) closeSession(s *connSession) {
 			s.stream.Apply(session.Event{Kind: session.EvPubAck, Seq: seq, Err: errors.New(msgPubCanceled())})
 		}
 	}
+}
+
+// shutdown ends every session (已连上的正常下线) and waits up to timeout;
+// true when all are gone. 退出应用时调。
+func (m *connState) shutdown(timeout time.Duration) bool {
+	if m.rt == nil {
+		return true
+	}
+	for _, s := range m.sessions {
+		s.live = nil
+	}
+	return m.rt.pool.Shutdown(timeout)
 }
 
 // drainConn folds what the sessions reported into the 连接 page, on the UI
@@ -1158,7 +1173,18 @@ func (a *app) attachConnStore() {
 	}
 	conns, err := config.LoadConnections(a.lib.Dir)
 	prev := *m
-	*m = connState{sessions: map[string]*connSession{}, secrets: map[string]string{}, loadedDir: a.lib.Dir}
+	// 会话的 Pool 跟着走：没保存的草稿连着就接着连着，它们的事件还要从这个
+	// Pool 里来。
+	*m = connState{rt: prev.rt, sessions: map[string]*connSession{}, secrets: map[string]string{}, loadedDir: a.lib.Dir}
+	defer func() {
+		// 没跟过来的（上一个目录保存的连接、第一次接上目录前的一切）正常下线：
+		// 它们从侧栏消失了，就不能还连在 broker 上。
+		for id, s := range prev.sessions {
+			if m.sessions[id] != s {
+				prev.closeSession(s)
+			}
+		}
+	}()
 	// 从一个目录换到另一个：没保存的草稿是窗口里的东西，跟着走，不悄悄丢掉。
 	// 上一个目录保存的连接不跟——它们属于那个目录。第一次接上目录时（prev 是
 	// 演示用的种子数据）什么都不带。
