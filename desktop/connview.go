@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/session"
-	"github.com/morn/buoy/desktop/theme"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // --- 视图 -----------------------------------------------------------------
@@ -478,7 +478,7 @@ func (a *app) subsPane(c *ui.Context, up bool) {
 
 // qosPicker is a compact QoS 0 / 1 / 2 menu.
 func (a *app) qosPicker(c *ui.Context, key string, qos *int) {
-	a.dropdown(c, key, fmt.Sprintf("QoS %d", *qos), qosEntries(qos))
+	widget.Dropdown(c, a.t(), &a.dropdownState, key, fmt.Sprintf("QoS %d", *qos), qosEntries(qos))
 }
 
 // streamView is the messages, oldest first, sent and received together: the
@@ -677,43 +677,22 @@ func (a *app) publishBox(c *ui.Context) {
 	})
 }
 
-// chip is the quiet face of a control on the composer's bottom edge: no
-// border, a tint while the pointer is on it, the accent while on.
-func chip(tok *theme.Tokens, b ui.Element, on bool) ui.Element {
-	t := tok.UI
-	b = b.PaddingX(tok.Control.Chip.X).PaddingY(tok.Control.Chip.Y).Radius(t.Radius).Gap(4)
-	switch {
-	case on:
-		b.Background(tok.Fill.Accent).TextColor(t.Accent)
-	case b.Hovered():
-		b.Background(tok.Fill.Hover).TextColor(t.Text)
-	default:
-		b.TextColor(t.TextMuted)
-	}
-	return b
-}
-
 // qosChip is the QoS menu as a chip of the composer.
 func (a *app) qosChip(c *ui.Context, key string, qos *int) {
-	b := chip(a.t(), ui.ButtonBase(c.Key(key)), false).Label(fmt.Sprintf("QoS %d", *qos))
+	b := widget.Chip(a.t(), ui.ButtonBase(c.Key(key)), false).Label(fmt.Sprintf("QoS %d", *qos))
 	b.Children(func() {
 		ui.Textf(c, "QoS %d", *qos).FontSize(a.t().Text.Meta).SingleLine()
-		ui.Icon(c, chevronIcon).Size(10, 10)
+		ui.Icon(c, widget.ChevronIcon).Size(10, 10)
 	})
-	m := &a.dropdownState
-	b.Role(ui.RoleMenuButton).Expanded(m.owner == key)
-	if b.Clicked() {
-		m.toggle(key)
-	}
-	a.menuPopover(c, m, key, b, menuSpec{title: "QoS", keyPrefix: key + "-item-", entries: qosEntries(qos)})
+	widget.MenuButton(c, a.t(), &a.dropdownState, key, b, widget.MenuSpec{Title: "QoS", KeyPrefix: key + "-item-", Items: qosEntries(qos)})
 }
 
 // qosEntries are the items of a QoS menu, choosing into *qos.
-func qosEntries(qos *int) []menuEntry {
-	entries := make([]menuEntry, 3)
+func qosEntries(qos *int) []widget.MenuItem {
+	entries := make([]widget.MenuItem, 3)
 	for q := range entries {
 		label := fmt.Sprintf("QoS %d", q)
-		entries[q] = menuEntry{key: label, label: label, checked: *qos == q, do: func() { *qos = q }}
+		entries[q] = widget.MenuItem{Key: label, Label: label, Checked: *qos == q, Do: func() { *qos = q }}
 	}
 	return entries
 }
@@ -721,14 +700,9 @@ func qosEntries(qos *int) []menuEntry {
 // flagChip is an on/off flag as a chip of the composer: a check box to
 // assistive technology, a tinted chip to the eye.
 func (a *app) flagChip(c *ui.Context, key string, on *bool, label string) {
-	b := chip(a.t(), ui.CheckboxBase(c.Key(key), on), *on).Label(label)
+	b := widget.Chip(a.t(), ui.CheckboxBase(c.Key(key), on), *on).Label(label)
 	b.Children(func() { ui.Text(c, label).FontSize(a.t().Text.Meta).SingleLine() })
 }
-
-// chevronIcon is the small 「⌄」 of a menu chip.
-var chevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10">
-<path d="M2 3.5 L5 6.5 L8 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>`))
 
 // saveCasePanel turns the sent message selected and the reply after it
 // into one step of a case: 发布这一条 → 等那一条 → 断言它的内容.
@@ -837,21 +811,21 @@ func (a *app) connItem(c *ui.Context, id string) {
 		}
 	}
 	it := ui.SidebarItem(c, id, nil, m.title(id))
-	menuOpen := m.menu.owner == id
+	menuOpen := m.menu.Shows(id)
 	hover := it.Hovered() || menuOpen
 	it.Children(func() {
 		if !m.isSaved(id) {
 			ui.Text(c, "未保存").FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Shrink(0)
 		}
 		if hover {
-			more := a.moreButton(c, &m.menu, id, "conn-more-"+id, "更多操作 "+m.title(id))
+			more := widget.MoreButton(c, a.t(), &m.menu, id, "conn-more-"+id, "更多操作 "+m.title(id))
 			a.connMenu(c, id, more)
 		} else if status != "" {
 			ui.Column(c).Size(8, 8).Radius(4).Shrink(0).Background(dot).Label(status)
 		}
 	})
 	if it.RightClicked() {
-		m.menu.open(id)
+		m.menu.Open(id)
 	}
 	if it.DoubleClicked() {
 		a.startSideRename(id)
@@ -862,30 +836,30 @@ func (a *app) connItem(c *ui.Context, id string) {
 // a right click.
 func (a *app) connMenu(c *ui.Context, id string, anchor ui.Element) {
 	m := &a.conn
-	if m.menu.owner != id {
+	if !m.menu.Shows(id) {
 		return
 	}
 	// 连接和断开按状态二选一，放最前：这是对一条连接最常做的事。没有「编辑」：
 	// 单击这一行就是表单；连着时不给改，断开后顶栏有「编辑连接」。
-	var entries []menuEntry
+	var entries []widget.MenuItem
 	s := m.session(id)
 	switch {
 	case s == nil:
 	case s.phase == connConnected || s.phase == connConnecting:
-		entries = append(entries, menuEntry{key: "drop", label: "断开", do: func() { a.dropSession(s) }})
+		entries = append(entries, widget.MenuItem{Key: "drop", Label: "断开", Do: func() { a.dropSession(s) }})
 	default:
 		// 连上过的叫「重新连接」，和顶栏那个按钮同名。
 		label := "连接"
 		if s.hasSession() {
 			label = "重新连接"
 		}
-		entries = append(entries, menuEntry{key: "connect", label: label, do: func() { a.connectStart(s, time.Now()) }})
+		entries = append(entries, widget.MenuItem{Key: "connect", Label: label, Do: func() { a.connectStart(s, time.Now()) }})
 	}
 	entries = append(entries,
-		menuEntry{key: "copy", label: "复制", do: func() { a.copyConn(id) }},
-		menuEntry{key: "rename", label: "重命名", do: func() { a.startSideRename(id) }},
-		menuEntry{key: "delete", label: "删除", danger: true, do: func() { a.deleteConn(id) }})
-	a.menuPopover(c, &m.menu, id, anchor, menuSpec{title: "连接操作", keyPrefix: "conn-menu-", entries: entries, rowEnd: true})
+		widget.MenuItem{Key: "copy", Label: "复制", Do: func() { a.copyConn(id) }},
+		widget.MenuItem{Key: "rename", Label: "重命名", Do: func() { a.startSideRename(id) }},
+		widget.MenuItem{Key: "delete", Label: "删除", Danger: true, Do: func() { a.deleteConn(id) }})
+	widget.MenuPopover(c, a.t(), &m.menu, id, anchor, widget.MenuSpec{Title: "连接操作", KeyPrefix: "conn-menu-", Items: entries, AlignEnd: true, EndFallback: a.sidebarW() - 22})
 }
 
 // sideRenameRow is a sidebar row turned into an input: Enter or a click

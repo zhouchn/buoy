@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -306,11 +307,11 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 
 	ui.Column(k("form")).Gap(8).Children(func() {
 		a.connRow(c, msgEnvProtocol(), func() {
-			a.segmented(k("proto"), &d.protocol, "MQTT 3.1.1", "MQTT 5").Label(msgEnvProtocol()).Disabled(disabled)
+			widget.Segmented(k("proto"), a.t(), &d.protocol, "MQTT 3.1.1", "MQTT 5").Label(msgEnvProtocol()).Disabled(disabled)
 		})
 		a.connRow(c, "传输", func() {
 			old := d.transport
-			a.segmented(k("trans"), &d.transport, connTransports...).Label("传输").Disabled(disabled)
+			widget.Segmented(k("trans"), a.t(), &d.transport, connTransports...).Label("传输").Disabled(disabled)
 			if d.transport != old && (d.port == "" || d.port == connDefaultPorts[old]) {
 				d.port = connDefaultPorts[d.transport] // 端口还是旧传输的默认值时跟着换
 			}

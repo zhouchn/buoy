@@ -1286,22 +1286,22 @@ func TestMoreMenuKeys(t *testing.T) {
 	}
 	tt.Frame()
 	m := &a.conn
-	if m.menu.hi != -1 {
-		t.Fatalf("刚打开就高亮了第 %d 项", m.menu.hi)
+	if m.menu.Highlighted() != -1 {
+		t.Fatalf("刚打开就高亮了第 %d 项", m.menu.Highlighted())
 	}
 	// 断开、复制、重命名、删除：下键走到最后停住，上键一路回到断开。
 	for i, want := range []int{0, 1, 2, 3, 3} {
 		tt.Key(0, ui.KeyDown)
 		tt.Frame()
-		if m.menu.hi != want {
-			t.Fatalf("第 %d 次下键后高亮 %d，应为 %d", i+1, m.menu.hi, want)
+		if m.menu.Highlighted() != want {
+			t.Fatalf("第 %d 次下键后高亮 %d，应为 %d", i+1, m.menu.Highlighted(), want)
 		}
 	}
 	for _, want := range []int{2, 1, 0, 0} {
 		tt.Key(0, ui.KeyUp)
 		tt.Frame()
-		if m.menu.hi != want {
-			t.Fatalf("上键后高亮 %d，应为 %d", m.menu.hi, want)
+		if m.menu.Highlighted() != want {
+			t.Fatalf("上键后高亮 %d，应为 %d", m.menu.Highlighted(), want)
 		}
 	}
 	if m.sel != "本地 broker" {
@@ -1312,7 +1312,7 @@ func TestMoreMenuKeys(t *testing.T) {
 	if m.session("预发 欧洲").phase != connDropped {
 		t.Error("回车没选中断开")
 	}
-	if m.menu.owner != "" {
+	if m.menu.Owner() != "" {
 		t.Error("选了一项菜单还开着")
 	}
 
@@ -1325,12 +1325,12 @@ func TestMoreMenuKeys(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyUp)
 	tt.Frame()
-	if m.menu.hi != 3 { // 断开后是重新连接、复制、重命名、删除
-		t.Errorf("没有高亮时上键应落在最后一项，得到 %d", m.menu.hi)
+	if m.menu.Highlighted() != 3 { // 断开后是重新连接、复制、重命名、删除
+		t.Errorf("没有高亮时上键应落在最后一项，得到 %d", m.menu.Highlighted())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if m.menu.owner != "" {
+	if m.menu.Owner() != "" {
 		t.Error("Esc 没关掉菜单")
 	}
 }

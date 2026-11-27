@@ -5,6 +5,7 @@ import (
 
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/plan"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -158,12 +159,12 @@ func (a *app) reportList(c *ui.Context) {
 func (a *app) reportPicker(c *ui.Context) {
 	shown := a.shownReport()
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-		var entries []menuEntry
+		var entries []widget.MenuItem
 		for _, r := range a.reports() {
-			entries = append(entries, menuEntry{key: r.ID, label: r.Label,
-				checked: r.ID == shown.ID, do: func() { a.selectReport(r.ID) }})
+			entries = append(entries, widget.MenuItem{Key: r.ID, Label: r.Label,
+				Checked: r.ID == shown.ID, Do: func() { a.selectReport(r.ID) }})
 		}
-		a.dropdown(c, "report-picker", shown.Label, entries).Label(msgReportPicker()).Tooltip(msgReportPicker()).Shrink(1).MinWidth(0)
+		widget.Dropdown(c, a.t(), &a.dropdownState, "report-picker", shown.Label, entries).Label(msgReportPicker()).Tooltip(msgReportPicker()).Shrink(1).MinWidth(0)
 		if shown.State != "" {
 			ui.Badge(c, shown.State)
 		}

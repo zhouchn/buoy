@@ -128,14 +128,14 @@ func TestPlanRowMenu(t *testing.T) {
 	if got := strings.Join(planMenuLabels(tt), ","); got != "重命名,删除" {
 		t.Errorf("菜单 %q; texts %q", got, tt.Texts())
 	}
-	a.plans.menu.close()
+	a.plans.menu.Close()
 	tt.Frame()
 	if err := tt.RightClick("全部"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.plans.menu.owner != "" || len(planMenuLabels(tt)) != 0 {
-		t.Errorf("「全部」不该有菜单: owner %q", a.plans.menu.owner)
+	if a.plans.menu.Owner() != "" || len(planMenuLabels(tt)) != 0 {
+		t.Errorf("「全部」不该有菜单: owner %q", a.plans.menu.Owner())
 	}
 }
 
@@ -213,8 +213,8 @@ func TestDeleteSelectedPlanFallsBackToAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.plans.menu.owner != "" {
-		t.Errorf("运行中开了菜单: %q", a.plans.menu.owner)
+	if a.plans.menu.Owner() != "" {
+		t.Errorf("运行中开了菜单: %q", a.plans.menu.Owner())
 	}
 }
 
@@ -227,8 +227,8 @@ func TestPlanMenuHiddenWhenFileUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.plans.menu.owner != "" {
-		t.Errorf("只读时开了菜单: %q", a.plans.menu.owner)
+	if a.plans.menu.Owner() != "" {
+		t.Errorf("只读时开了菜单: %q", a.plans.menu.Owner())
 	}
 	if !tt.HasText(msgPlansReadOnly()) {
 		t.Errorf("没有说明只读; texts %q", tt.Texts())

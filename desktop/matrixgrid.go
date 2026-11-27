@@ -12,6 +12,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -342,21 +343,21 @@ func (a *app) headMenu(c *ui.Context, e config.Environment, head ui.Element) {
 	// 右键，或列头有焦点时按菜单键 / Shift+F10：键盘也够得着复制、删除
 	// （review I2，不在卡片里再套一个 ⋯ 按钮）。
 	if head.RightClicked() || head.Focused() && (head.Shortcut(0, ui.KeyContextMenu) || head.Shortcut(ui.Shift, ui.KeyF10)) {
-		m.open(e.ID)
+		m.Open(e.ID)
 	}
-	if m.owner != e.ID {
+	if !m.Shows(e.ID) {
 		return
 	}
-	entries := []menuEntry{
-		{key: "open", label: msgOpenInWorkbench(), do: func() { a.openInWorkbenchFromHead(e.ID) }},
-		{key: "check", label: msgCheckColumn(), do: func() { a.startHealthCheck([]string{e.ID}, time.Now()) }},
+	entries := []widget.MenuItem{
+		{Key: "open", Label: msgOpenInWorkbench(), Do: func() { a.openInWorkbenchFromHead(e.ID) }},
+		{Key: "check", Label: msgCheckColumn(), Do: func() { a.startHealthCheck([]string{e.ID}, time.Now()) }},
 	}
 	if a.envsWritable() {
 		entries = append(entries,
-			menuEntry{key: "copy", label: msgCopyEnv(), do: func() { a.requestCopyEnv(e) }})
+			widget.MenuItem{Key: "copy", Label: msgCopyEnv(), Do: func() { a.requestCopyEnv(e) }})
 		if !a.running { // 跑着的那一轮打的就是这些列（askDeleteEnv 也拦着）
-			entries = append(entries, menuEntry{key: "delete", label: msgDeleteEnvButton(), danger: true, do: func() { a.askDeleteEnv(e.ID) }})
+			entries = append(entries, widget.MenuItem{Key: "delete", Label: msgDeleteEnvButton(), Danger: true, Do: func() { a.askDeleteEnv(e.ID) }})
 		}
 	}
-	a.menuPopover(c, m, e.ID, head, menuSpec{title: msgHeadMenuTitle(), keyPrefix: "head-menu-" + e.ID + "-", entries: entries, rowEnd: true})
+	widget.MenuPopover(c, a.t(), m, e.ID, head, widget.MenuSpec{Title: msgHeadMenuTitle(), KeyPrefix: "head-menu-" + e.ID + "-", Items: entries, AlignEnd: true, EndFallback: a.sidebarW() - 22})
 }

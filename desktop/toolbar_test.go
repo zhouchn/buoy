@@ -273,3 +273,65 @@ func TestMatrixToolbarHasNoPageTitle(t *testing.T) {
 		t.Errorf("没有库时的标题; texts %q", tt2.Texts())
 	}
 }
+
+// 工具栏的计划下拉框：点开是画在窗口里的菜单，选中的那项带勾；「存成计划」
+// 不能用时点了没反应、菜单也不关；选一项就换计划、菜单收起。
+func TestPlanDropdown(t *testing.T) {
+	lib, _ := planLibrary(t)
+	a := &app{lib: lib, section: "reports", selectedPlan: "smoke", sidebarHidden: true}
+	a.mock = newMockState()
+	a.conn = testConnState(t)
+	tt := ui.NewTester(a.view, 1200, 700)
+	if err := tt.Click("冒烟"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.Menu() != nil {
+		t.Fatalf("弹出的是系统菜单 %v，应画在窗口里", tt.Menu())
+	}
+	if !a.dropdownState.Shows("plan-picker") || !tt.HasText(msgSavePickAsPlan()) {
+		t.Fatalf("点了计划按钮菜单没开; texts %q", tt.Texts())
+	}
+	if err := tt.Click(msgSavePickAsPlan()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.dropdownState.Shows("plan-picker") {
+		t.Error("点了不能用的「存成计划」，菜单却关了")
+	}
+	if err := tt.Click("拼错"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.selectedPlan != "typo" {
+		t.Errorf("从下拉框选了「拼错」，计划是 %q", a.selectedPlan)
+	}
+	if a.dropdownState.Owner() != "" {
+		t.Error("选完一项菜单没收起")
+	}
+}
+
+// 键盘：按钮有焦点时 ↓ 打开，↑↓ 跳过不能选的项，Enter 选中。
+func TestPlanDropdownKeys(t *testing.T) {
+	lib, _ := planLibrary(t)
+	a := &app{lib: lib, section: "reports", selectedPlan: "smoke", sidebarHidden: true}
+	a.mock = newMockState()
+	a.conn = testConnState(t)
+	tt := ui.NewTester(a.view, 1200, 700)
+	if err := tt.Click("冒烟"); err != nil { // 开
+		t.Fatal(err)
+	}
+	tt.Frame()
+	// ↑ 从无高亮开始到最后一项能选的：「存成计划」此时不能用，落在它上面那项。
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	plans := a.lib.PlanList()
+	if a.dropdownState.Highlighted() != len(plans)-1 {
+		t.Fatalf("↑ 高亮在第 %d 项，want %d（跳过不能用的「存成计划」）", a.dropdownState.Highlighted(), len(plans)-1)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if want := plans[len(plans)-1].ID; a.selectedPlan != want {
+		t.Errorf("Enter 选的是 %q，want %q", a.selectedPlan, want)
+	}
+}

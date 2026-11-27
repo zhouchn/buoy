@@ -10,6 +10,7 @@ import (
 
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/plan"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 func msgPlansTitle() string       { return "计划" }
@@ -55,7 +56,7 @@ type planEditing struct {
 	// saveErr is why the last write of plans.yaml failed, "" when it did not.
 	saveErr string
 	// menu is the row whose menu shows.
-	menu rowMenu
+	menu widget.MenuState
 	// rename is the plan being renamed, by ID, "" for none; renameDraft and
 	// renameEdit are its input's text and state (see inPlaceInput).
 	rename, renameDraft string
@@ -166,17 +167,18 @@ func (a *app) planItem(c *ui.Context, p plan.Plan) {
 	if !a.planEditable(p) {
 		return
 	}
-	if it.Hovered() || e.menu.owner == p.ID {
+	if it.Hovered() || e.menu.Shows(p.ID) {
 		it.Children(func() {
-			more := a.moreButton(c, &e.menu, p.ID, "plan-more-"+p.ID, msgPlanMore(p.Label()))
-			a.menuPopover(c, &e.menu, p.ID, more, menuSpec{title: msgPlanMenuTitle(), keyPrefix: "plan-menu-", rowEnd: true, entries: []menuEntry{
-				{key: "rename", label: msgRenamePlan(), do: func() { a.startPlanRename(p.ID) }},
-				{key: "delete", label: msgDeletePlan(), danger: true, do: func() { a.askDeletePlan(p.ID) }},
-			}})
+			more := widget.MoreButton(c, a.t(), &e.menu, p.ID, "plan-more-"+p.ID, msgPlanMore(p.Label()))
+			widget.MenuPopover(c, a.t(), &e.menu, p.ID, more, widget.MenuSpec{Title: msgPlanMenuTitle(), KeyPrefix: "plan-menu-",
+				AlignEnd: true, EndFallback: a.sidebarW() - 22, Items: []widget.MenuItem{
+					{Key: "rename", Label: msgRenamePlan(), Do: func() { a.startPlanRename(p.ID) }},
+					{Key: "delete", Label: msgDeletePlan(), Danger: true, Do: func() { a.askDeletePlan(p.ID) }},
+				}})
 		})
 	}
 	if it.RightClicked() {
-		e.menu.open(p.ID)
+		e.menu.Open(p.ID)
 	}
 	if it.DoubleClicked() {
 		a.startPlanRename(p.ID)
@@ -202,7 +204,7 @@ func (a *app) planRenameRow(c *ui.Context, p plan.Plan) {
 func (a *app) startPlanRename(id string) {
 	for _, p := range a.lib.Plans {
 		if p.ID == id {
-			a.plans.menu.close()
+			a.plans.menu.Close()
 			a.plans.rename, a.plans.renameEdit = id, inPlaceEdit{}
 			a.plans.renameDraft = p.Label()
 			return

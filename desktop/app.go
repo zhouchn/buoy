@@ -9,6 +9,7 @@ import (
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/core/suite"
 	"github.com/morn/buoy/desktop/theme"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // app holds the whole interface state of the desktop window. The view
@@ -52,10 +53,10 @@ type app struct {
 	// and the cell it was about.
 	reproNote reproNoteState
 	// headMenuState is the matrix column head whose menu is open.
-	headMenuState rowMenu
+	headMenuState widget.MenuState
 	// dropdownState is the dropdown whose menu shows, by key (dropdown.go):
 	// 同一时刻只开得了一个。
-	dropdownState rowMenu
+	dropdownState widget.MenuState
 	// drawerEnv is the environment whose drawer is open on the matrix, ""
 	// when none is (drawer.go).
 	drawerEnv string

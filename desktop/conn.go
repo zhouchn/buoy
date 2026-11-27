@@ -14,6 +14,7 @@ import (
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/session"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 func msgNoCredRefInConnection() string {
@@ -205,7 +206,7 @@ type connState struct {
 	reread    bool
 
 	// menu is the connection menu that shows (「⋯」 or a right click).
-	menu rowMenu
+	menu widget.MenuState
 
 	// sideRename is the connection renamed in place in the sidebar (双击或
 	// 菜单「重命名」), by ID; sideDraft and sideEdit as the title's.

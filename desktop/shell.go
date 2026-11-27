@@ -10,6 +10,7 @@ import (
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/desktop/theme"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -283,7 +284,7 @@ func (a *app) toolbar(c *ui.Context) {
 			}
 			a.planPicker(c)
 			a.paramSetPicker(c)
-			a.segmented(c.Key("matrix-mode"), &a.matrixMode, msgViewResults(), msgViewParams())
+			widget.Segmented(c.Key("matrix-mode"), a.t(), &a.matrixMode, msgViewResults(), msgViewParams())
 			ui.Spacer(c)
 			a.reportPicker(c)
 			// 巡检只连不发，和「跑一轮」分开：它回答的是连接层（spec §5.1）。
@@ -357,14 +358,14 @@ func (a *app) planPicker(c *ui.Context) {
 			ui.Text(c, current.Label()).SingleLine()
 			return
 		}
-		var entries []menuEntry
+		var entries []widget.MenuItem
 		for _, p := range a.lib.PlanList() {
-			entries = append(entries, menuEntry{key: p.ID, label: p.Label(),
-				checked: p.ID == current.ID, do: func() { a.selectPlan(p.ID) }})
+			entries = append(entries, widget.MenuItem{Key: p.ID, Label: p.Label(),
+				Checked: p.ID == current.ID, Do: func() { a.selectPlan(p.ID) }})
 		}
-		entries = append(entries, menuEntry{key: "save-pick", label: msgSavePickAsPlan(), sepAbove: true,
-			disabled: !a.canSavePick(), do: a.savePickAsPlan})
-		a.dropdown(c, "plan-picker", current.Label(), entries)
+		entries = append(entries, widget.MenuItem{Key: "save-pick", Label: msgSavePickAsPlan(), SepAbove: true,
+			Disabled: !a.canSavePick(), Do: a.savePickAsPlan})
+		widget.Dropdown(c, a.t(), &a.dropdownState, "plan-picker", current.Label(), entries)
 	})
 }
 
@@ -401,16 +402,16 @@ func (a *app) paramSetPicker(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Text(c, msgParamSetLabel()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-	var entries []menuEntry
+	var entries []widget.MenuItem
 	for _, ps := range a.lib.ParamSets {
 		// 用 paramSetLabel 不用 Name：没起名字的参数集在菜单里会是空白一项。
-		entries = append(entries, menuEntry{key: ps.ID, label: paramSetLabel(ps),
-			checked: a.isParamSetSelected(ps.ID), do: func() { a.toggleParamSet(ps.ID) }})
+		entries = append(entries, widget.MenuItem{Key: ps.ID, Label: paramSetLabel(ps),
+			Checked: a.isParamSetSelected(ps.ID), Do: func() { a.toggleParamSet(ps.ID) }})
 	}
 	if a.paramSetsWritable() {
-		entries = append(entries, menuEntry{key: "new", label: msgNewParamSet(), sepAbove: true, do: a.newLensSet})
+		entries = append(entries, widget.MenuItem{Key: "new", Label: msgNewParamSet(), SepAbove: true, Do: a.newLensSet})
 	}
-	a.dropdown(c, "paramset-picker", a.paramSetSummary(), entries)
+	widget.Dropdown(c, a.t(), &a.dropdownState, "paramset-picker", a.paramSetSummary(), entries)
 }
 
 // paramSetSummary is what the param-set button says: which sets the next run
