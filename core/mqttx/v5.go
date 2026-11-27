@@ -2,6 +2,7 @@ package mqttx
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -15,6 +16,7 @@ import (
 )
 
 type clientV5 struct {
+	*lifecycle
 	client *paho.Client
 	conn   net.Conn
 	inc    *incomingChan
@@ -40,6 +42,7 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 	}
 
 	inc := newIncoming()
+	lc := newLifecycle()
 	// aliases maps the topic aliases the broker assigns to their topics.
 	// 声明了 topicAliasMax，broker 就会在第二条起只发别名、主题留空；paho 只管
 	// 发出去的别名，收进来的要自己还原，否则等待步骤对不上主题。
@@ -61,6 +64,16 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 	cfg := paho.ClientConfig{
 		Conn:     conn,
 		ClientID: o.ClientID,
+		// paho 先关连接、再在另一个 goroutine 里报原因：原因在这里记下并关
+		// Done。paho 自己的 Done 只作兜底（见下）。
+		OnClientError: func(err error) { lc.end(errors.New(msgConnectionLost(o.Host, o.Port, err))) },
+		OnServerDisconnect: func(d *paho.Disconnect) {
+			reason := msgDisconnectReason(d.ReasonCode)
+			if d.Properties != nil && d.Properties.ReasonString != "" {
+				reason += "（" + d.Properties.ReasonString + "）"
+			}
+			lc.end(errors.New(msgServerDisconnect(o.Host, o.Port, reason)))
+		},
 		OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 			func(pr paho.PublishReceived) (bool, error) {
 				msg := &message.Message{
@@ -126,7 +139,17 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 		return nil, fmt.Errorf("%s", msgConnectReasonCode(o.Host, o.Port, ca.ReasonCode))
 	}
 
-	return &clientV5{client: c, conn: conn, inc: inc, host: o.Host, port: o.Port}, nil
+	// paho 的 Done 关了却一直没有回调报原因（不该发生）：稍等后按「连接断开」
+	// 收尾，不让 Done 永远不关。
+	go func() {
+		<-c.Done()
+		select {
+		case <-lc.done:
+		case <-time.After(time.Second):
+			lc.end(errors.New(msgConnectionLost(o.Host, o.Port, errors.New("连接已关闭"))))
+		}
+	}()
+	return &clientV5{lifecycle: lc, client: c, conn: conn, inc: inc, host: o.Host, port: o.Port}, nil
 }
 
 func (c *clientV5) Subscribe(ctx context.Context, topic string, qos byte) (byte, error) {
@@ -190,10 +213,13 @@ func (c *clientV5) Dropped() uint64 { return c.inc.dropped.Load() }
 
 func (c *clientV5) Close() error {
 	c.once.Do(func() {
+		c.closing.Store(true)
 		if c.client != nil {
-			// Disconnect 内部已关闭 conn，不再重复 Close。
+			// Disconnect 内部已关闭 conn，不再重复 Close。reason 0 = 正常断开，
+			// broker 不发遗嘱。
 			_ = c.client.Disconnect(&paho.Disconnect{ReasonCode: 0})
 		}
+		c.end(nil)
 	})
 	return nil
 }

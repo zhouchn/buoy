@@ -4,6 +4,7 @@ package testbroker
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -59,7 +60,37 @@ type brokerOpts struct {
 	denySubscribe     []string
 	hooks             []mqtt.Hook
 	requireClientCert bool
+	kicker            *Kicker
 }
+
+// Kicker drops clients of a broker started with Kickable, as a network
+// failure would: the socket is closed without a DISCONNECT, so the broker
+// publishes the client's will.
+type Kicker struct {
+	mu     sync.Mutex
+	server *mqtt.Server
+}
+
+// Kickable lets k drop clients of the broker.
+func Kickable(k *Kicker) Opt { return func(o *brokerOpts) { o.kicker = k } }
+
+// Kick drops the client with clientID; false if it is not connected.
+func (k *Kicker) Kick(clientID string) bool {
+	k.mu.Lock()
+	s := k.server
+	k.mu.Unlock()
+	if s == nil {
+		return false
+	}
+	cl, ok := s.Clients.Get(clientID)
+	if !ok {
+		return false
+	}
+	cl.Stop(errKicked)
+	return true
+}
+
+var errKicked = errors.New("testbroker: kicked")
 
 // RequireClientCert makes a TLS or WSS broker ask for a client certificate
 // signed by its CA (Certs.ClientCertFile / ClientKeyFile).
@@ -104,6 +135,11 @@ func start(t *testing.T, kind Listener, o brokerOpts) (string, int, *Certs) {
 	server := mqtt.New(&mqtt.Options{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
+	if o.kicker != nil {
+		o.kicker.mu.Lock()
+		o.kicker.server = server
+		o.kicker.mu.Unlock()
+	}
 	if o.allowAll {
 		if err := server.AddHook(new(auth.AllowHook), nil); err != nil {
 			l.Close()

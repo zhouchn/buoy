@@ -2,6 +2,7 @@ package mqttx
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 )
 
 type clientV311 struct {
+	*lifecycle
 	client pahov3.Client
 	inc    *incomingChan
 	host   string
@@ -28,8 +30,12 @@ func dialV311(ctx context.Context, o Options) (Client, error) {
 	defer cancel()
 
 	inc := newIncoming()
+	lc := newLifecycle()
 
 	opts := pahov3.NewClientOptions()
+	opts.SetConnectionLostHandler(func(_ pahov3.Client, err error) {
+		lc.end(errors.New(msgConnectionLost(o.Host, o.Port, err)))
+	})
 
 	// 证书读不出来在这里就报，不等 paho 拨号时才吞成一句网络错误。
 	if o.Secure() {
@@ -96,7 +102,7 @@ func dialV311(ctx context.Context, o Options) (Client, error) {
 		return nil, fmt.Errorf("%s: %w", msgConnectFailed(o.Host, o.Port), ctx.Err())
 	}
 
-	return &clientV311{client: c, inc: inc, host: o.Host, port: o.Port}, nil
+	return &clientV311{lifecycle: lc, client: c, inc: inc, host: o.Host, port: o.Port}, nil
 }
 
 func (c *clientV311) Subscribe(ctx context.Context, topic string, qos byte) (byte, error) {
@@ -153,9 +159,11 @@ func (c *clientV311) Dropped() uint64 { return c.inc.dropped.Load() }
 
 func (c *clientV311) Close() error {
 	c.once.Do(func() {
+		c.closing.Store(true)
 		if c.client != nil && c.client.IsConnected() {
-			c.client.Disconnect(250)
+			c.client.Disconnect(250) // 发 DISCONNECT：broker 不发遗嘱
 		}
+		c.end(nil)
 	})
 	return nil
 }
