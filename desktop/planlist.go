@@ -169,10 +169,10 @@ func (a *app) planItem(c *ui.Context, p plan.Plan) {
 	if it.Hovered() || e.menu.owner == p.ID {
 		it.Children(func() {
 			more := a.moreButton(c, &e.menu, p.ID, "plan-more-"+p.ID, msgPlanMore(p.Label()))
-			a.rowMenuPopover(c, &e.menu, p.ID, "plan-menu-", msgPlanMenuTitle(), []menuEntry{
-				{"rename", msgRenamePlan(), false, func() { a.startPlanRename(p.ID) }},
-				{"delete", msgDeletePlan(), true, func() { a.askDeletePlan(p.ID) }},
-			}, more)
+			a.menuPopover(c, &e.menu, p.ID, more, menuSpec{title: msgPlanMenuTitle(), keyPrefix: "plan-menu-", rowEnd: true, entries: []menuEntry{
+				{key: "rename", label: msgRenamePlan(), do: func() { a.startPlanRename(p.ID) }},
+				{key: "delete", label: msgDeletePlan(), danger: true, do: func() { a.askDeletePlan(p.ID) }},
+			}})
 		})
 	}
 	if it.RightClicked() {

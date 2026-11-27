@@ -158,13 +158,12 @@ func (a *app) reportList(c *ui.Context) {
 func (a *app) reportPicker(c *ui.Context) {
 	shown := a.shownReport()
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-		ui.PopoverMenuButton(c.Key("report-picker"), shown.Label, func(m *ui.Menu) {
-			for _, r := range a.reports() {
-				if m.Item(r.Label).Checked(r.ID == shown.ID).Chosen() {
-					a.selectReport(r.ID)
-				}
-			}
-		}).Label(msgReportPicker()).Tooltip(msgReportPicker()).Shrink(1).MinWidth(0)
+		var entries []menuEntry
+		for _, r := range a.reports() {
+			entries = append(entries, menuEntry{key: r.ID, label: r.Label,
+				checked: r.ID == shown.ID, do: func() { a.selectReport(r.ID) }})
+		}
+		a.dropdown(c, "report-picker", shown.Label, entries).Label(msgReportPicker()).Tooltip(msgReportPicker()).Shrink(1).MinWidth(0)
 		if shown.State != "" {
 			ui.Badge(c, shown.State)
 		}

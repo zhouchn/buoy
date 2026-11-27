@@ -207,16 +207,13 @@ func (a *app) drawerOpenRow(c *ui.Context, e config.Environment) {
 		}
 		return
 	}
-	ui.PopoverMenuButton(c.Key("drawer-open-wb-pick"), msgPickSetToOpen(), func(m *ui.Menu) {
-		for _, s := range a.lib.ParamSets {
-			if !s.Applies(e.ID) {
-				continue
-			}
-			if m.Item(paramSetLabel(s)).Chosen() {
-				open(s.ID)
-			}
+	var entries []menuEntry
+	for _, s := range a.lib.ParamSets {
+		if s.Applies(e.ID) {
+			entries = append(entries, menuEntry{key: s.ID, label: paramSetLabel(s), do: func() { open(s.ID) }})
 		}
-	})
+	}
+	a.dropdown(c, "drawer-open-wb-pick", msgPickSetToOpen(), entries)
 }
 
 // fillFromEnv replaces s's form with what environment envID gives with set
@@ -253,27 +250,25 @@ func (a *app) fillRow(c *ui.Context, s *connSession) {
 		setLabel = paramSetLabel(set)
 	}
 	a.connRow(c, msgFillFromEnv(), func() {
-		ui.PopoverMenuButton(c.Key("fill-env"), envLabel, func(m *ui.Menu) {
-			for _, e := range a.tableEnvs() {
-				if m.Item(e.DisplayName()).Checked(e.ID == s.fillEnv).Chosen() {
-					s.fillEnv = e.ID
-					if set, ok := a.paramSetByID(s.fillSet); ok && !set.Applies(e.ID) {
-						s.fillSet = ""
-					}
+		var envs []menuEntry
+		for _, e := range a.tableEnvs() {
+			envs = append(envs, menuEntry{key: e.ID, label: e.DisplayName(), checked: e.ID == s.fillEnv, do: func() {
+				s.fillEnv = e.ID
+				if set, ok := a.paramSetByID(s.fillSet); ok && !set.Applies(e.ID) {
+					s.fillSet = ""
+				}
+			}})
+		}
+		a.dropdown(c, "fill-env", envLabel, envs)
+		if len(a.lib.ParamSets) > 0 {
+			var sets []menuEntry
+			for _, set := range a.lib.ParamSets {
+				if s.fillEnv == "" || set.Applies(s.fillEnv) {
+					sets = append(sets, menuEntry{key: set.ID, label: paramSetLabel(set),
+						checked: set.ID == s.fillSet, do: func() { s.fillSet = set.ID }})
 				}
 			}
-		})
-		if len(a.lib.ParamSets) > 0 {
-			ui.PopoverMenuButton(c.Key("fill-set"), setLabel, func(m *ui.Menu) {
-				for _, set := range a.lib.ParamSets {
-					if s.fillEnv != "" && !set.Applies(s.fillEnv) {
-						continue
-					}
-					if m.Item(paramSetLabel(set)).Checked(set.ID == s.fillSet).Chosen() {
-						s.fillSet = set.ID
-					}
-				}
-			})
+			a.dropdown(c, "fill-set", setLabel, sets)
 		}
 		ready := s.fillEnv != "" && (len(a.lib.ParamSets) == 0 || s.fillSet != "")
 		if ui.Button(c.Key("fill-do"), "填入").Disabled(!ready).Clicked() {

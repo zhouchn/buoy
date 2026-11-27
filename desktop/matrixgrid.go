@@ -348,15 +348,15 @@ func (a *app) headMenu(c *ui.Context, e config.Environment, head ui.Element) {
 		return
 	}
 	entries := []menuEntry{
-		{"open", msgOpenInWorkbench(), false, func() { a.openInWorkbenchFromHead(e.ID) }},
-		{"check", msgCheckColumn(), false, func() { a.startHealthCheck([]string{e.ID}, time.Now()) }},
+		{key: "open", label: msgOpenInWorkbench(), do: func() { a.openInWorkbenchFromHead(e.ID) }},
+		{key: "check", label: msgCheckColumn(), do: func() { a.startHealthCheck([]string{e.ID}, time.Now()) }},
 	}
 	if a.envsWritable() {
 		entries = append(entries,
-			menuEntry{"copy", msgCopyEnv(), false, func() { a.requestCopyEnv(e) }})
+			menuEntry{key: "copy", label: msgCopyEnv(), do: func() { a.requestCopyEnv(e) }})
 		if !a.running { // 跑着的那一轮打的就是这些列（askDeleteEnv 也拦着）
-			entries = append(entries, menuEntry{"delete", msgDeleteEnvButton(), true, func() { a.askDeleteEnv(e.ID) }})
+			entries = append(entries, menuEntry{key: "delete", label: msgDeleteEnvButton(), danger: true, do: func() { a.askDeleteEnv(e.ID) }})
 		}
 	}
-	a.rowMenuPopover(c, m, e.ID, "head-menu-"+e.ID+"-", msgHeadMenuTitle(), entries, head)
+	a.menuPopover(c, m, e.ID, head, menuSpec{title: msgHeadMenuTitle(), keyPrefix: "head-menu-" + e.ID + "-", entries: entries, rowEnd: true})
 }

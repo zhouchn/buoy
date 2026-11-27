@@ -356,18 +356,14 @@ func (a *app) planPicker(c *ui.Context) {
 			ui.Text(c, current.Label()).SingleLine()
 			return
 		}
-		ui.PopoverMenuButton(c.Key("plan-picker"), current.Label(), func(m *ui.Menu) {
-			for _, p := range a.lib.PlanList() {
-				id := p.ID
-				if m.Item(p.Label()).Checked(id == current.ID).Chosen() {
-					a.selectPlan(id)
-				}
-			}
-			m.Separator()
-			if m.Item(msgSavePickAsPlan()).Disabled(!a.canSavePick()).Chosen() {
-				a.savePickAsPlan()
-			}
-		})
+		var entries []menuEntry
+		for _, p := range a.lib.PlanList() {
+			entries = append(entries, menuEntry{key: p.ID, label: p.Label(),
+				checked: p.ID == current.ID, do: func() { a.selectPlan(p.ID) }})
+		}
+		entries = append(entries, menuEntry{key: "save-pick", label: msgSavePickAsPlan(), sepAbove: true,
+			disabled: !a.canSavePick(), do: a.savePickAsPlan})
+		a.dropdown(c, "plan-picker", current.Label(), entries)
 	})
 }
 
@@ -396,30 +392,24 @@ func (a *app) currentPlan() plan.Plan {
 // param sets are defined (the common case before parameterization is
 // adopted), nothing renders — the button would open an empty menu.
 //
-// Implementation choice: PopoverMenuButton with Checked items. The
-// alternatives were CheckboxGroup (takes too much vertical space for a
-// toolbar) and a custom multi-select combo (more code for no extra value).
-// PopoverMenuButton gives a compact dropdown whose items show check marks
-// for the selected sets, matching the "多选 + 默认全选" requirement with
-// the least code.
+// 一个下拉框（dropdown），选中的参数集带勾，点一项就切换它：满足「多选 +
+// 默认全选」，又不像一排复选框那样占工具栏的高度。
 func (a *app) paramSetPicker(c *ui.Context) {
 	if a.lib == nil || len(a.lib.ParamSets) == 0 {
 		return
 	}
 	t := c.Theme()
 	ui.Text(c, msgParamSetLabel()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-	ui.PopoverMenuButton(c.Key("paramset-picker"), a.paramSetSummary(), func(m *ui.Menu) {
-		for _, ps := range a.lib.ParamSets {
-			selected := a.isParamSetSelected(ps.ID)
-			// 用 paramSetLabel 不用 Name：没起名字的参数集在菜单里会是空白一项。
-			if m.Item(paramSetLabel(ps)).Checked(selected).Chosen() {
-				a.toggleParamSet(ps.ID)
-			}
-		}
-		if a.paramSetsWritable() && m.Item(msgNewParamSet()).Chosen() {
-			a.newLensSet()
-		}
-	})
+	var entries []menuEntry
+	for _, ps := range a.lib.ParamSets {
+		// 用 paramSetLabel 不用 Name：没起名字的参数集在菜单里会是空白一项。
+		entries = append(entries, menuEntry{key: ps.ID, label: paramSetLabel(ps),
+			checked: a.isParamSetSelected(ps.ID), do: func() { a.toggleParamSet(ps.ID) }})
+	}
+	if a.paramSetsWritable() {
+		entries = append(entries, menuEntry{key: "new", label: msgNewParamSet(), sepAbove: true, do: a.newLensSet})
+	}
+	a.dropdown(c, "paramset-picker", a.paramSetSummary(), entries)
 }
 
 // paramSetSummary is what the param-set button says: which sets the next run

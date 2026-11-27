@@ -481,13 +481,7 @@ func chosenBg(t *ui.Theme) ui.Color { return t.Text.Alpha(0.10) }
 
 // qosPicker is a compact QoS 0 / 1 / 2 menu.
 func (a *app) qosPicker(c *ui.Context, key string, qos *int) {
-	ui.PopoverMenuButton(c.Key(key), fmt.Sprintf("QoS %d", *qos), func(menu *ui.Menu) {
-		for q := 0; q <= 2; q++ {
-			if menu.Item(fmt.Sprintf("QoS %d", q)).Checked(*qos == q).Chosen() {
-				*qos = q
-			}
-		}
-	})
+	a.dropdown(c, key, fmt.Sprintf("QoS %d", *qos), qosEntries(qos))
 }
 
 // streamView is the messages, oldest first, sent and received together: the
@@ -709,13 +703,22 @@ func (a *app) qosChip(c *ui.Context, key string, qos *int) {
 		ui.Textf(c, "QoS %d", *qos).FontSize(a.t().Text.Meta).SingleLine()
 		ui.Icon(c, chevronIcon).Size(10, 10)
 	})
-	b.PopoverMenuButton(func(menu *ui.Menu) {
-		for q := 0; q <= 2; q++ {
-			if menu.Item(fmt.Sprintf("QoS %d", q)).Checked(*qos == q).Chosen() {
-				*qos = q
-			}
-		}
-	})
+	m := &a.dropdownState
+	b.Role(ui.RoleMenuButton).Expanded(m.owner == key)
+	if b.Clicked() {
+		m.toggle(key)
+	}
+	a.menuPopover(c, m, key, b, menuSpec{title: "QoS", keyPrefix: key + "-item-", entries: qosEntries(qos)})
+}
+
+// qosEntries are the items of a QoS menu, choosing into *qos.
+func qosEntries(qos *int) []menuEntry {
+	entries := make([]menuEntry, 3)
+	for q := range entries {
+		label := fmt.Sprintf("QoS %d", q)
+		entries[q] = menuEntry{key: label, label: label, checked: *qos == q, do: func() { *qos = q }}
+	}
+	return entries
 }
 
 // flagChip is an on/off flag as a chip of the composer: a check box to
@@ -873,20 +876,20 @@ func (a *app) connMenu(c *ui.Context, id string, anchor ui.Element) {
 	switch {
 	case s == nil:
 	case s.phase == connConnected || s.phase == connConnecting:
-		entries = append(entries, menuEntry{"drop", "断开", false, func() { a.dropSession(s) }})
+		entries = append(entries, menuEntry{key: "drop", label: "断开", do: func() { a.dropSession(s) }})
 	default:
 		// 连上过的叫「重新连接」，和顶栏那个按钮同名。
 		label := "连接"
 		if s.hasSession() {
 			label = "重新连接"
 		}
-		entries = append(entries, menuEntry{"connect", label, false, func() { a.connectStart(s, time.Now()) }})
+		entries = append(entries, menuEntry{key: "connect", label: label, do: func() { a.connectStart(s, time.Now()) }})
 	}
 	entries = append(entries,
-		menuEntry{"copy", "复制", false, func() { a.copyConn(id) }},
-		menuEntry{"rename", "重命名", false, func() { a.startSideRename(id) }},
-		menuEntry{"delete", "删除", true, func() { a.deleteConn(id) }})
-	a.rowMenuPopover(c, &m.menu, id, "conn-menu-", "连接操作", entries, anchor)
+		menuEntry{key: "copy", label: "复制", do: func() { a.copyConn(id) }},
+		menuEntry{key: "rename", label: "重命名", do: func() { a.startSideRename(id) }},
+		menuEntry{key: "delete", label: "删除", danger: true, do: func() { a.deleteConn(id) }})
+	a.menuPopover(c, &m.menu, id, anchor, menuSpec{title: "连接操作", keyPrefix: "conn-menu-", entries: entries, rowEnd: true})
 }
 
 // sideRenameRow is a sidebar row turned into an input: Enter or a click

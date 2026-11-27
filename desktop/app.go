@@ -53,6 +53,9 @@ type app struct {
 	reproNote reproNoteState
 	// headMenuState is the matrix column head whose menu is open.
 	headMenuState rowMenu
+	// dropdownState is the dropdown whose menu shows, by key (dropdown.go):
+	// 同一时刻只开得了一个。
+	dropdownState rowMenu
 	// drawerEnv is the environment whose drawer is open on the matrix, ""
 	// when none is (drawer.go).
 	drawerEnv string
