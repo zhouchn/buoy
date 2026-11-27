@@ -142,7 +142,7 @@ func (a *app) listGroup(c *ui.Context, title, newLabel string, fn func()) bool {
 				Label(newLabel).Tooltip(newLabel).Shrink(0)
 			// 悬停反馈同侧栏开关：正文色压一层薄的，不用带强调色的 Selection。
 			if b.Hovered() {
-				b.Background(t.Text.Alpha(0.08))
+				b.Background(a.t().Fill.Hover)
 			}
 			b.Children(func() {
 				ui.Icon(c, plusIcon).Size(groupAddIcon, groupAddIcon).TextColor(t.TextMuted)
@@ -231,7 +231,7 @@ func (a *app) sidebarToggle(c *ui.Context) {
 	// 一个只是被指着的图标上读成「已选中」。正文色的薄层在侧栏和工具栏两种
 	// 底色上都看得出来，且两种主题下都对。
 	if b.Hovered() {
-		b.Background(t.Text.Alpha(0.08))
+		b.Background(a.t().Fill.Hover)
 	}
 	b.Children(func() {
 		ui.Icon(c, sidebarIcon).Size(toggleIcon, toggleIcon).TextColor(t.TextMuted)

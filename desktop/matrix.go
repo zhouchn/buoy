@@ -272,8 +272,7 @@ func statusColor(sc theme.StatusColors, s engine.Status) ui.Color {
 // ScrollHorizontal），行头一列留在原地，所以滚到第十二个环境时仍然知道看的
 // 是哪一行。宁可滚动也不压缩：压扁到 40 像素的列谁也读不出「哪几格挂了」。
 const (
-	cellCornerRadius float32 = 6
-	cellHeight       float32 = 26
+	cellHeight float32 = 26
 	// 色块是底色不是文字：0.18 在原先那套高饱和配色上够用，换到这套偏灰的
 	// 暖色上就淡得看不出来了。两件事要一起调。
 	cellBackgroundTint float32 = 0.24
@@ -373,7 +372,7 @@ func (a *app) matrixCell(c *ui.Context, r matrixRow, targetID, targetLabel strin
 		FillWidth().
 		Height(cellHeight).
 		Background(color.Alpha(cellBackgroundTint)).
-		Radius(cellCornerRadius).
+		Radius(a.t().Radius.Inner).
 		Label(label).
 		Tooltip(label).
 		Children(func() {

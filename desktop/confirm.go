@@ -50,7 +50,7 @@ func (a *app) deleteAskDialog(c *ui.Context) {
 		cancel = back.OverlayShortcut(0, ui.KeyEscape)
 		back.Children(func() {
 			panel := ui.Column(c).Width(t.Space(75)).Shrink(1).Padding(t.Space(5)).Gap(t.Space(3)).
-				Radius(t.Space(2.5)).Background(t.Background).Role(ui.RoleAlertDialog).
+				Radius(a.t().Radius.Dialog).Background(t.Background).Role(ui.RoleAlertDialog).
 				Label(d.title).Description(d.detail).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.3))
 			panel.Children(func() {
 				ui.Text(c, d.title).Bold().FontSize(t.FontSize + 1)

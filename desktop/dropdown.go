@@ -20,7 +20,8 @@ func (a *app) dropdown(c *ui.Context, key, label string, entries []menuEntry) ui
 	t := c.Theme()
 	m := &a.dropdownState
 	open := m.owner == key
-	b := ui.Button(c.Key(key), "").Label(label).PaddingX(dropdownPadX).Gap(dropdownGap).
+	tok := a.t()
+	b := ui.Button(c.Key(key), "").Label(label).PaddingX(tok.Control.Dropdown.X).Gap(tok.Control.DropdownGap).
 		Role(ui.RoleMenuButton).Expanded(open)
 	b.Children(func() {
 		ui.Text(c, label).SingleLine()
@@ -32,11 +33,3 @@ func (a *app) dropdown(c *ui.Context, key, label string, entries []menuEntry) ui
 	a.menuPopover(c, m, key, b, menuSpec{title: label, keyPrefix: key + "-item-", entries: entries})
 	return b
 }
-
-// A dropdown's button is narrower than a plain one at its sides (库的按钮
-// 左右 3.5 个 Spacing，在 5 下是 17.5): 它写的是一个值，不是一个动作，
-// 跟它下面的菜单项一样贴着字。上下不动，和同一行的按钮一样高。
-const (
-	dropdownPadX float32 = 10
-	dropdownGap  float32 = 6
-)

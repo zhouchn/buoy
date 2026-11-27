@@ -319,10 +319,6 @@ type planPick struct{ cases, envs map[string]bool }
 
 func (p planPick) empty() bool { return len(p.cases) == 0 && len(p.envs) == 0 }
 
-// pickTint is how strongly a picked row or column head is filled with the
-// accent color.
-const pickTint float32 = 0.12
-
 // togglePickCase adds case id to the pick, or takes it out. While a run is
 // in flight nothing is picked: it could not be saved anyway.
 func (a *app) togglePickCase(id string) { a.togglePick(&a.pick.cases, id) }

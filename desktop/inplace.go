@@ -159,7 +159,7 @@ func (a *app) editableTitle(c *ui.Context, key, title, renameLabel, inputLabel s
 		Label(renameLabel).Tooltip("点击重命名")
 	hover := b.Hovered()
 	if hover {
-		b.Background(t.Text.Alpha(0.06))
+		b.Background(a.t().Fill.Hover)
 	}
 	b.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

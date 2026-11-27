@@ -101,8 +101,9 @@ func TestDropdownMarkColumnOnlyWhenChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if got := textIndent("test"); got > menuPadX+2 {
-		t.Errorf("没有一项带勾，字却离行首 %v（该是 menuPadX=%v 左右）", got, menuPadX)
+	ms := a.t().Menu
+	if got := textIndent("test"); got > ms.Item.X+2 {
+		t.Errorf("没有一项带勾，字却离行首 %v（该是 Menu.Item.X=%v 左右）", got, ms.Item.X)
 	}
 	if err := tt.Click("pre"); err != nil {
 		t.Fatal(err)
@@ -115,7 +116,7 @@ func TestDropdownMarkColumnOnlyWhenChecked(t *testing.T) {
 	}
 	tt.Frame()
 	// 没勾的「test」也要让出勾那一栏，和带勾的「pre」的字对齐。
-	if got := textIndent("test"); got < menuPadX+menuMark+menuMarkGap-1 {
+	if got := textIndent("test"); got < ms.Item.X+ms.Mark+ms.MarkGap-1 {
 		t.Errorf("有一项带勾时，没勾的那行没留出勾那一栏：字离行首 %v", got)
 	}
 }

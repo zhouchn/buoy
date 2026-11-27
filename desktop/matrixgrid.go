@@ -148,7 +148,7 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 					ui.Text(c, r.Label).SingleLine()
 				})
 				if a.pick.cases[r.CaseID] {
-					head.Background(t.Accent.Alpha(pickTint))
+					head.Background(a.t().Fill.Accent)
 				}
 				switch {
 				case !head.Clicked():
@@ -178,7 +178,7 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 							ui.Text(c, name).Shrink(1).MinWidth(0).SingleLine().FontSize(meta).TextColor(t.TextMuted)
 							// 安静的小按钮：它挨着一行小字的区域名，一个带边框的整号按钮
 							// 会比列头卡片还抢眼。
-							plus := ui.ButtonBase(c.Key("new-env-in-" + region)).PaddingX(6).Radius(t.Radius).
+							plus := ui.ButtonBase(c.Key("new-env-in-" + region)).PaddingX(a.t().Control.Quiet.X).Radius(t.Radius).
 								Label(msgNewEnvIn(name)).Tooltip(msgNewEnvIn(name))
 							plus.Children(func() {
 								col := t.TextMuted
@@ -241,7 +241,7 @@ func (a *app) envHeaderCard(c *ui.Context, e config.Environment) {
 	selected := a.drawerEnv == e.ID
 	box := ui.ButtonBase(c.Key("env-head-"+e.ID)).Width(matrixColumnWidth).Height(matrixCardRowHeight).Shrink(0).
 		Justify(ui.Start).AlignItems(ui.Center).
-		PaddingX(6).PaddingY(4).Radius(6).Border(1, t.Border).
+		PaddingX(a.t().Control.Quiet.X).PaddingY(a.t().Control.Quiet.Y).Radius(a.t().Radius.Inner).Border(1, t.Border).
 		Label(msgEnvHeaderLabel(e.DisplayName(), unlocked)).Tooltip(tip)
 	box.Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
@@ -261,7 +261,7 @@ func (a *app) envHeaderCard(c *ui.Context, e config.Environment) {
 	}
 	// ⌘ 选中的列多一层底色：和「抽屉开着的那一列」（只有描边）分得开。
 	if a.pick.envs[e.ID] {
-		box.Background(t.Accent.Alpha(pickTint))
+		box.Background(a.t().Fill.Accent)
 	}
 	a.headMenu(c, e, box)
 	switch {
@@ -320,7 +320,7 @@ func (a *app) connLayerCell(c *ui.Context, e config.Environment) {
 	label := msgConnCellLabel(e.DisplayName(), word, detail)
 	// ButtonBase：点开看那次巡检的详情（spec §5.3），Tab 够得着。
 	b := ui.ButtonBase(c.Key("conn-cell-" + e.ID)).Width(matrixColumnWidth).Shrink(0).Height(cellHeight).
-		Radius(cellCornerRadius).Background(color.Alpha(cellBackgroundTint)).Label(label).Tooltip(label)
+		Radius(a.t().Radius.Inner).Background(color.Alpha(cellBackgroundTint)).Label(label).Tooltip(label)
 	if a.selectedConn == e.ID {
 		b.Border(1, t.Accent)
 	}

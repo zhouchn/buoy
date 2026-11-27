@@ -80,7 +80,7 @@ func (a *app) moreButton(c *ui.Context, m *rowMenu, id, key, label string) ui.El
 		Radius(t.Radius).Shrink(0).Center().Label(label).
 		Role(ui.RoleMenuButton).Expanded(open)
 	if more.Hovered() || open {
-		more.Background(t.Text.Alpha(0.08))
+		more.Background(a.t().Fill.Hover)
 	}
 	more.Children(func() { ui.Icon(c, moreIcon).Size(14, 14).TextColor(t.TextMuted) })
 	if more.Clicked() {
@@ -112,6 +112,7 @@ func (a *app) menuPopover(c *ui.Context, m *rowMenu, id string, anchor ui.Elemen
 
 	// 有一项带勾，每一行都留出勾那一栏，字才对得齐；一项都没勾（还没选过）
 	// 就不留——空着一栏读起来是莫名其妙的缩进。
+	ms := a.t().Menu
 	marks := slices.ContainsFunc(entries, func(e menuEntry) bool { return e.checked })
 
 	var pick func()
@@ -122,10 +123,10 @@ func (a *app) menuPopover(c *ui.Context, m *rowMenu, id string, anchor ui.Elemen
 			hovered := -1
 			for i, e := range entries {
 				if (e.danger || e.sepAbove) && i > 0 {
-					ui.Column(c).Height(1).MarginY(menuSepY).MarginX(menuPadX).Background(t.Border).Shrink(0)
+					ui.Column(c).Height(1).MarginY(ms.SepY).MarginX(ms.Item.X).Background(t.Border).Shrink(0)
 				}
 				row := ui.ButtonBase(c.Key(spec.keyPrefix + e.key)).FillWidth().Justify(ui.Start).
-					Gap(menuMarkGap).PaddingX(menuPadX).PaddingY(menuPadY).Radius(t.Radius).
+					Gap(ms.MarkGap).PaddingX(ms.Item.X).PaddingY(ms.Item.Y).Radius(t.Radius).
 					Label(e.label).Role(ui.RoleMenuItem).Disabled(e.disabled)
 				if marks {
 					row.Role(ui.RoleMenuItemCheckBox).Checked(e.checked)
@@ -143,9 +144,9 @@ func (a *app) menuPopover(c *ui.Context, m *rowMenu, id string, anchor ui.Elemen
 				}
 				row.Children(func() {
 					if marks {
-						mark := ui.Column(c).Size(menuMark, menuMark).Shrink(0)
+						mark := ui.Column(c).Size(ms.Mark, ms.Mark).Shrink(0)
 						if e.checked {
-							mark.Children(func() { ui.Icon(c, checkIcon).Size(menuMark, menuMark).TextColor(color) })
+							mark.Children(func() { ui.Icon(c, checkIcon).Size(ms.Mark, ms.Mark).TextColor(color) })
 						}
 					}
 					ui.Text(c, e.label).TextColor(color).SingleLine()
@@ -167,11 +168,11 @@ func (a *app) menuPopover(c *ui.Context, m *rowMenu, id string, anchor ui.Elemen
 			}
 			if m.hi >= 0 {
 				hiRow = rows[m.hi]
-				hiRow.Background(t.Text.Alpha(0.08))
+				hiRow.Background(a.t().Fill.Hover)
 			}
 		})
 	})
-	panel.Padding(menuPanelPad)
+	panel.Padding(ms.Pad)
 	// 焦点进菜单：侧栏自己就用上下键换选中的行，焦点留在侧栏（「⋯」就在
 	// 侧栏里）时方向键先被它拿走，菜单收不到。
 	panel.Focusable().FocusRing(false)
@@ -234,17 +235,6 @@ func (a *app) menuPopover(c *ui.Context, m *rowMenu, id string, anchor ui.Elemen
 const (
 	menuWidth float32 = 160
 	menuEdge  float32 = 10
-)
-
-// The measurements of a menu, the same for every one. 不跟 Theme.Spacing 走：
-// 窗口按 5 排是为了控件之间透气，一列挨着的短选项照着放大就成了一大块。
-const (
-	menuPanelPad float32 = 4  // 面板四周
-	menuPadX     float32 = 8  // 每项左右
-	menuPadY     float32 = 5  // 每项上下
-	menuSepY     float32 = 4  // 分隔线上下
-	menuMark     float32 = 12 // ✓ 那一栏
-	menuMarkGap  float32 = 6  // ✓ 和字之间
 )
 
 // checkIcon is the ✓ of a checked menu item.

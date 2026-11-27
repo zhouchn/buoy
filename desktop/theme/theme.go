@@ -129,6 +129,11 @@ type Tokens struct {
 	// Text is the type scale; Status the verdict colors.
 	Text   TypeScale
 	Status StatusColors
+	// Fill, Radius, Control and Menu are how controls look (controls.go).
+	Fill    Fills
+	Radius  Radii
+	Control Controls
+	Menu    Menu
 }
 
 // Space returns n units of the spacing, as ui.Theme.Space does.
@@ -250,7 +255,7 @@ func For(dark bool, prefs ui.Preferences) *Tokens {
 		if dark {
 			t = ui.DarkTheme()
 		}
-		return &Tokens{UI: t, Panel: t.Surface, Chrome: t.Surface, Text: scaleOf(t.FontSize), Status: statusOf(t, t.Surface)}
+		return (&Tokens{UI: t, Panel: t.Surface, Chrome: t.Surface, Text: scaleOf(t.FontSize), Status: statusOf(t, t.Surface)}).furnish()
 	}
 	t := resolve(s, dark, scale, prefs.HighContrast)
 	cache[key] = t
@@ -322,7 +327,7 @@ func resolve(s Scheme, dark bool, scale float32, contrast bool) *Tokens {
 	if scale > 0 && scale != 1 {
 		t.FontSize *= scale
 	}
-	return &Tokens{UI: t, Panel: panel, Chrome: chrome, Text: scaleOf(t.FontSize), Status: statusOf(t, panel)}
+	return (&Tokens{UI: t, Panel: panel, Chrome: chrome, Text: scaleOf(t.FontSize), Status: statusOf(t, panel)}).furnish()
 }
 
 // scaleOf derives the four sizes from the body size, so that a scheme sets

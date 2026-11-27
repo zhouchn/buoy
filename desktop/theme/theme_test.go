@@ -249,3 +249,34 @@ func TestDarkerLayersDoNotGetMoreSaturated(t *testing.T) {
 		}
 	}
 }
+
+// 控件的样子跟着配色走：暗色下的悬停底色是暗色正文色压的薄层，不是亮色那
+// 一份；圆角档位从 Radius 派生，换一套圆角的配色时一起变。
+func TestControlTokensFollowTheScheme(t *testing.T) {
+	light, dark := For(false, ui.Preferences{}), For(true, ui.Preferences{})
+	if light.Fill.Hover == dark.Fill.Hover {
+		t.Error("亮色和暗色的悬停底色一样：没按各自的正文色算")
+	}
+	if light.Fill.Hover != light.UI.Text.Alpha(hoverAlpha) || light.Fill.Accent != light.UI.Accent.Alpha(accentAlpha) {
+		t.Error("Fill 没按 UI 的正文色 / 强调色算")
+	}
+	r := light.UI.Radius
+	if light.Radius.Inner >= r || light.Radius.Panel <= r {
+		t.Errorf("圆角档位乱了：Inner %v、控件 %v、Panel %v，要由小到大", light.Radius.Inner, r, light.Radius.Panel)
+	}
+	round := resolve(Scheme{Name: "r", Metrics: Metrics{Radius: 2, Spacing: 4}}, false, 1, false)
+	if round.Radius.Inner != 0 || round.Radius.Panel != 4 {
+		t.Errorf("Radius 2 时 Inner=%v Panel=%v，要 0 和 4（Inner 不能是负的）", round.Radius.Inner, round.Radius.Panel)
+	}
+}
+
+// 没注册任何配色时退回库的主题，控件的尺寸也得在：零值的内边距会让按钮
+// 贴着字、菜单挤成一团。
+func TestFallbackTokensAreFurnished(t *testing.T) {
+	var tok Tokens
+	tok.UI = ui.LightTheme()
+	tok.furnish()
+	if tok.Menu.Item.X == 0 || tok.Control.Chip.X == 0 || tok.Fill.Hover.A == 0 || tok.Radius.Panel == 0 {
+		t.Errorf("furnish 留下了零值: %+v", tok)
+	}
+}

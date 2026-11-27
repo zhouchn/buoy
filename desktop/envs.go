@@ -820,10 +820,10 @@ func (a *app) envParamsRows(c *ui.Context, envID string, writable bool) {
 				d.params = append(d.params[:drop:drop], d.params[drop+1:]...)
 			}
 			if writable {
-				b := ui.ButtonBase(c.Key("env-padd-" + envID)).PaddingX(6).PaddingY(4).Radius(t.Radius).
+				b := ui.ButtonBase(c.Key("env-padd-" + envID)).PaddingX(a.t().Control.Quiet.X).PaddingY(a.t().Control.Quiet.Y).Radius(t.Radius).
 					Label(msgAddEnvParam()).AlignSelf(ui.Start) // 靠左，不被拉成居中的一条
 				if b.Hovered() {
-					b.Background(t.Text.Alpha(0.06))
+					b.Background(a.t().Fill.Hover)
 				}
 				b.Children(func() { ui.Text(c, msgAddEnvParam()).TextColor(t.TextMuted) })
 				if b.Clicked() {

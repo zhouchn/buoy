@@ -132,16 +132,17 @@ func (a *app) card(c *ui.Context, e ui.Element) ui.Element {
 func (a *app) segmented(c *ui.Context, selected *int, labels ...string) ui.Element {
 	t := c.Theme()
 	parts := ui.SegmentedBase(c, selected, len(labels))
-	track := parts.Track.Padding(2).Gap(2).Radius(t.Radius).Background(t.Text.Alpha(0.06))
+	tok := a.t()
+	track := parts.Track.Padding(2).Gap(2).Radius(t.Radius).Background(tok.Fill.Well)
 	track.Children(func() {
 		for i, label := range labels {
-			seg := parts.Segment(i).PaddingX(12).PaddingY(4).Radius(max(t.Radius-2, 0))
+			seg := parts.Segment(i).PaddingX(tok.Control.Segment.X).PaddingY(tok.Control.Segment.Y).Radius(tok.Radius.Inner)
 			on := i == *selected
 			switch {
 			case on:
 				seg.Background(t.Surface).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.14))
 			case seg.Hovered():
-				seg.Background(t.Text.Alpha(0.05))
+				seg.Background(tok.Fill.Hover)
 			}
 			seg.Children(func() {
 				txt := ui.Text(c, label).SingleLine()

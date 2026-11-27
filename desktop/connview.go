@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/session"
+	"github.com/morn/buoy/desktop/theme"
 )
 
 // --- 视图 -----------------------------------------------------------------
@@ -425,7 +426,7 @@ func (a *app) subsPane(c *ui.Context, up bool) {
 			s := s
 			row := ui.Row(c.Key(fmt.Sprintf("mk-sub-%d", i))).Gap(6).Padding(8).Radius(t.Radius).AlignItems(ui.Center)
 			if m.subFilter == s.Topic {
-				row.Background(chosenBg(t))
+				row.Background(a.t().Fill.Chosen)
 			} else {
 				row.Background(a.t().Panel)
 			}
@@ -475,10 +476,6 @@ func (a *app) subsPane(c *ui.Context, up bool) {
 	})
 }
 
-// chosenBg is the face of a chosen row: the text color, thin, as the
-// sidebar's chosen item. Selection 带着强调色，大块铺在一行上读起来像报错。
-func chosenBg(t *ui.Theme) ui.Color { return t.Text.Alpha(0.10) }
-
 // qosPicker is a compact QoS 0 / 1 / 2 menu.
 func (a *app) qosPicker(c *ui.Context, key string, qos *int) {
 	a.dropdown(c, key, fmt.Sprintf("QoS %d", *qos), qosEntries(qos))
@@ -506,7 +503,7 @@ func (a *app) streamView(c *ui.Context) {
 		msg := shown[row]
 		r := ui.Row(c).Gap(8).PaddingX(8).PaddingY(6).Radius(t.Radius).AlignItems(ui.Center)
 		if m.msgSel == msg.Seq {
-			r.Background(chosenBg(t))
+			r.Background(a.t().Fill.Chosen)
 		}
 		r.Children(func() {
 			ui.Text(c, msg.At.Format("15:04:05.000")).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine().Shrink(0)
@@ -643,7 +640,7 @@ func (a *app) publishBox(c *ui.Context) {
 			a.publish(time.Now())
 		}
 	}
-	box := ui.Column(c.Key("mk-composer")).Background(a.t().Panel).Radius(t.Radius+2).Border(1, t.Border)
+	box := ui.Column(c.Key("mk-composer")).Background(a.t().Panel).Radius(a.t().Radius.Panel).Border(1, t.Border)
 	if box.FocusWithin() {
 		box.BorderColor(t.Accent)
 	}
@@ -682,13 +679,14 @@ func (a *app) publishBox(c *ui.Context) {
 
 // chip is the quiet face of a control on the composer's bottom edge: no
 // border, a tint while the pointer is on it, the accent while on.
-func chip(t *ui.Theme, b ui.Element, on bool) ui.Element {
-	b = b.PaddingX(8).PaddingY(4).Radius(t.Radius).Gap(4)
+func chip(tok *theme.Tokens, b ui.Element, on bool) ui.Element {
+	t := tok.UI
+	b = b.PaddingX(tok.Control.Chip.X).PaddingY(tok.Control.Chip.Y).Radius(t.Radius).Gap(4)
 	switch {
 	case on:
-		b.Background(t.Accent.Alpha(0.14)).TextColor(t.Accent)
+		b.Background(tok.Fill.Accent).TextColor(t.Accent)
 	case b.Hovered():
-		b.Background(t.Text.Alpha(0.08)).TextColor(t.Text)
+		b.Background(tok.Fill.Hover).TextColor(t.Text)
 	default:
 		b.TextColor(t.TextMuted)
 	}
@@ -697,8 +695,7 @@ func chip(t *ui.Theme, b ui.Element, on bool) ui.Element {
 
 // qosChip is the QoS menu as a chip of the composer.
 func (a *app) qosChip(c *ui.Context, key string, qos *int) {
-	t := c.Theme()
-	b := chip(t, ui.ButtonBase(c.Key(key)), false).Label(fmt.Sprintf("QoS %d", *qos))
+	b := chip(a.t(), ui.ButtonBase(c.Key(key)), false).Label(fmt.Sprintf("QoS %d", *qos))
 	b.Children(func() {
 		ui.Textf(c, "QoS %d", *qos).FontSize(a.t().Text.Meta).SingleLine()
 		ui.Icon(c, chevronIcon).Size(10, 10)
@@ -724,8 +721,7 @@ func qosEntries(qos *int) []menuEntry {
 // flagChip is an on/off flag as a chip of the composer: a check box to
 // assistive technology, a tinted chip to the eye.
 func (a *app) flagChip(c *ui.Context, key string, on *bool, label string) {
-	t := c.Theme()
-	b := chip(t, ui.CheckboxBase(c.Key(key), on), *on).Label(label)
+	b := chip(a.t(), ui.CheckboxBase(c.Key(key), on), *on).Label(label)
 	b.Children(func() { ui.Text(c, label).FontSize(a.t().Text.Meta).SingleLine() })
 }
 

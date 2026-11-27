@@ -531,10 +531,10 @@ func (a *app) tableHeader(c *ui.Context, set paramset.Set, editable bool, envs [
 func (a *app) envHeaderButton(c *ui.Context, e config.Environment) {
 	t := c.Theme()
 	b := ui.ButtonBase(c.Key("env-col-" + e.ID)).Grow(1).MinWidth(0).Justify(ui.Start).
-		PaddingX(6).PaddingY(cellBox.padY).Radius(t.Radius).Label(envHeaderLabel(e)).
+		PaddingX(a.t().Control.Quiet.X).PaddingY(cellBox.padY).Radius(t.Radius).Label(envHeaderLabel(e)).
 		Tooltip(msgOpenEnv())
 	if b.Hovered() {
-		b.Background(t.Text.Alpha(0.05))
+		b.Background(a.t().Fill.Hover)
 	}
 	b.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).MinWidth(0).Children(func() {
@@ -1027,7 +1027,7 @@ func (a *app) cellButton(c *ui.Context, key, label string, w float32) ui.Element
 	b := ui.ButtonBase(c.Key(key)).Width(w).Justify(ui.Start).
 		PaddingX(cellBox.padX).PaddingY(cellBox.padY).Radius(t.Radius).Label(label)
 	if b.Hovered() {
-		b.Background(t.Text.Alpha(0.06))
+		b.Background(a.t().Fill.Hover)
 	}
 	return b
 }
@@ -1041,7 +1041,7 @@ func (a *app) removeParamButton(c *ui.Context, set paramset.Set, k string, ids [
 	b := ui.ButtonBase(c.Key("ps-remove-" + k)).Width(paramMenuWidth).Shrink(0).Center().
 		Radius(t.Radius).Label(msgRemoveParam(k)).Tooltip(msgRemoveParam(k))
 	if b.Hovered() {
-		b.Background(t.Text.Alpha(0.06))
+		b.Background(a.t().Fill.Hover)
 	}
 	b.Children(func() {
 		ui.Text(c, "×").FontSize(a.t().Text.Body).TextColor(t.TextMuted)
@@ -1069,13 +1069,13 @@ func (a *app) modeSwitch(c *ui.Context, key, k string, shared, keep bool, change
 	}
 	ui.Row(c).Width(paramModeWidth).Shrink(0).Justify(ui.End).Children(func() {
 		// 比一格矮，悬停时这一行不长高，下面的行也就不跳。
-		b := ui.ButtonBase(c.Key(key)).Height(paramModeHeight).PaddingX(6).Center().
+		b := ui.ButtonBase(c.Key(key)).Height(paramModeHeight).PaddingX(a.t().Control.Quiet.X).Center().
 			Radius(t.Radius).Label(label).Tooltip(hint)
 		if keep {
 			b.KeepFocus()
 		}
 		if b.Hovered() {
-			b.Background(t.Text.Alpha(0.06))
+			b.Background(a.t().Fill.Hover)
 		}
 		b.Children(func() {
 			ui.Text(c, label).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine()
