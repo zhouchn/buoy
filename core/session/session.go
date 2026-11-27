@@ -157,17 +157,69 @@ func (s *Session) run() {
 	}()
 	s.subs = append([]Sub(nil), s.o.Subs...)
 
-	s.emit(Event{Kind: EvConnecting})
-	c, err := mqttx.Dial(s.ctx, s.o.Options)
-	if err != nil {
-		if s.ctx.Err() == nil {
-			s.emit(Event{Kind: EvConnectFailed, Err: err})
+	// attempt 是第几次重连；0 是第一次连接。第一次就没连上不重连：参数多半
+	// 是错的，反复撞没有意义。
+	attempt := 0
+	for {
+		s.emit(Event{Kind: EvConnecting, Attempt: attempt})
+		c, err := mqttx.Dial(s.ctx, s.o.Options)
+		if err != nil {
+			if s.ctx.Err() != nil {
+				return
+			}
+			if attempt == 0 {
+				s.emit(Event{Kind: EvConnectFailed, Err: err})
+				return
+			}
+			wait := s.backoff(attempt + 1)
+			s.emit(Event{Kind: EvConnectFailed, Err: err, RetryAt: time.Now().Add(wait)})
+			if !s.sleep(wait) {
+				return
+			}
+			attempt++
+			continue
 		}
-		return
-	}
-	s.emit(Event{Kind: EvConnected})
-	if lost := s.serve(c); lost != nil {
+		s.emit(Event{Kind: EvConnected})
+		lost := s.serve(c)
+		if lost == nil {
+			return // 用户断开或 Pool 关闭
+		}
 		s.emit(Event{Kind: EvDropped, Err: lost})
+		if !s.o.AutoReconnect {
+			return
+		}
+		attempt = 1
+		if !s.sleep(s.backoff(attempt)) {
+			return
+		}
+	}
+}
+
+// DefaultBackoff 是第 attempt 次重连前等多久：1s、2s、4s、8s、16s，之后
+// 每 30s 一次，不设次数上限。
+func DefaultBackoff(attempt int) time.Duration {
+	if attempt >= 6 {
+		return 30 * time.Second
+	}
+	return time.Second << (attempt - 1)
+}
+
+func (s *Session) backoff(attempt int) time.Duration {
+	if s.o.Backoff != nil {
+		return s.o.Backoff(attempt)
+	}
+	return DefaultBackoff(attempt)
+}
+
+// sleep waits d unless the session ends first (then false).
+func (s *Session) sleep(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-s.ctx.Done():
+		return false
 	}
 }
 

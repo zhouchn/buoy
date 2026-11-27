@@ -1,0 +1,189 @@
+package session
+
+import (
+	"context"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/morn/buoy/core/mqttx"
+	"github.com/morn/buoy/core/mqttx/testbroker"
+)
+
+func fast(int) time.Duration { return 10 * time.Millisecond }
+
+func TestDefaultBackoff(t *testing.T) {
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
+	for i, w := range want {
+		if got := DefaultBackoff(i + 1); got != w {
+			t.Errorf("DefaultBackoff(%d) = %v，想要 %v", i+1, got, w)
+		}
+	}
+}
+
+func TestReconnectsAndResubscribes(t *testing.T) {
+	for _, proto := range protocols {
+		k := &testbroker.Kicker{}
+		host, port, _ := testbroker.StartOn(t, testbroker.TCP, testbroker.Kickable(k))
+		p := newPool(t)
+		o := optsFor(proto, host, port)
+		o.AutoReconnect, o.Backoff = true, fast
+		s := p.Start(o)
+		next(t, p, EvConnected)
+		s.Subscribe("r/#", 0)
+		next(t, p, EvSubAck)
+		if !k.Kick(o.ClientID) {
+			t.Fatalf("%s: 踢不到", proto)
+		}
+		if ev := next(t, p, EvDropped); ev.Err == nil {
+			t.Errorf("%s: Dropped 没有原因", proto)
+		}
+		if ev := next(t, p, EvConnecting); ev.Attempt != 1 {
+			t.Errorf("%s: 重连 Attempt = %d，想要 1", proto, ev.Attempt)
+		}
+		next(t, p, EvConnected)
+		if ev := next(t, p, EvSubAck); ev.Topic != "r/#" || ev.Err != nil {
+			t.Fatalf("%s: 补订 = %+v", proto, ev)
+		}
+		if err := client(t, proto, host, port).Publish(context.Background(), mqttx.PublishMsg{Topic: "r/1", Payload: []byte("x")}); err != nil {
+			t.Fatal(err)
+		}
+		next(t, p, EvReceived)
+	}
+}
+
+func TestNoReconnectWhenOff(t *testing.T) {
+	k := &testbroker.Kicker{}
+	host, port, _ := testbroker.StartOn(t, testbroker.TCP, testbroker.Kickable(k))
+	p := newPool(t)
+	o := optsFor("5", host, port)
+	o.Backoff = fast
+	p.Start(o)
+	next(t, p, EvConnected)
+	k.Kick(o.ClientID)
+	next(t, p, EvDropped)
+	for {
+		ev := <-p.Events()
+		if ev.Kind == EvConnecting {
+			t.Fatal("AutoReconnect 关着却重连了")
+		}
+		if ev.Kind == EvExited {
+			return
+		}
+	}
+}
+
+// proxy forwards one port to the broker and can stop listening, so a
+// reconnect finds nobody home.
+type proxy struct {
+	l     net.Listener
+	conns chan net.Conn
+}
+
+func startProxy(t *testing.T, target string) (*proxy, int) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	px := &proxy{l: l, conns: make(chan net.Conn, 16)}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			b, err := net.Dial("tcp", target)
+			if err != nil {
+				c.Close()
+				continue
+			}
+			px.conns <- c
+			px.conns <- b
+			go func() { defer c.Close(); defer b.Close(); copyConn(b, c) }()
+			go func() { defer c.Close(); defer b.Close(); copyConn(c, b) }()
+		}
+	}()
+	t.Cleanup(func() { px.down() })
+	return px, l.Addr().(*net.TCPAddr).Port
+}
+
+func copyConn(dst, src net.Conn) {
+	buf := make([]byte, 4096)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// down stops listening and cuts every connection made through it.
+func (px *proxy) down() {
+	px.l.Close()
+	for {
+		select {
+		case c := <-px.conns:
+			c.Close()
+		default:
+			return
+		}
+	}
+}
+
+func TestDisconnectStopsRetrying(t *testing.T) {
+	host, port := testbroker.Start(t)
+	px, pport := startProxy(t, net.JoinHostPort(host, strconv.Itoa(port)))
+	p := newPool(t)
+	o := optsFor("5", "127.0.0.1", pport)
+	o.AutoReconnect = true
+	o.Backoff = func(int) time.Duration { return 200 * time.Millisecond }
+	s := p.Start(o)
+	next(t, p, EvConnected)
+	px.down()
+	next(t, p, EvDropped)
+	if ev := next(t, p, EvConnectFailed); ev.RetryAt.IsZero() {
+		t.Errorf("重连失败应带下次重试时间: %+v", ev)
+	}
+	s.Disconnect()
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case ev := <-p.Events():
+			if ev.Kind == EvConnecting {
+				t.Fatal("断开后还在重连")
+			}
+			if ev.Kind == EvExited {
+				return
+			}
+		case <-deadline:
+			t.Fatal("断开后 1s 内没退出")
+		}
+	}
+}
+
+func TestDropFailsInFlightPublish(t *testing.T) {
+	release := make(chan struct{})
+	k := &testbroker.Kicker{}
+	host, port, _ := testbroker.StartOn(t, testbroker.TCP, testbroker.Kickable(k), testbroker.HoldPublishes(release))
+	t.Cleanup(func() { close(release) })
+	p := newPool(t)
+	o := optsFor("5", host, port)
+	o.AutoReconnect, o.Backoff = true, fast
+	s := p.Start(o)
+	next(t, p, EvConnected)
+	s.Publish(3, mqttx.PublishMsg{Topic: "hold", Payload: []byte("x"), QoS: 1})
+	time.Sleep(100 * time.Millisecond)
+	k.Kick(o.ClientID)
+	ev := next(t, p, EvPubAck)
+	if ev.Seq != 3 || ev.Err == nil || strings.Contains(ev.Err.Error(), "已断开") {
+		t.Errorf("掉线时在途发布应以掉线原因失败: %+v", ev)
+	}
+}
+
