@@ -29,7 +29,7 @@ func startEchoForRun(t *testing.T, host string, port int, reqTopic, resTopic, pr
 	}
 	t.Cleanup(func() { c.Close() })
 
-	if err := c.Subscribe(ctx, reqTopic, 0); err != nil {
+	if _, err := c.Subscribe(ctx, reqTopic, 0); err != nil {
 		t.Fatalf("echo responder: subscribe failed: %v", err)
 	}
 
@@ -65,7 +65,7 @@ func barrierEcho(t *testing.T, host string, port int, reqTopic, resTopic, protoc
 	}
 	t.Cleanup(func() { c.Close() })
 
-	if err := c.Subscribe(ctx, reqTopic, 0); err != nil {
+	if _, err := c.Subscribe(ctx, reqTopic, 0); err != nil {
 		t.Fatalf("barrier echo: subscribe failed: %v", err)
 	}
 

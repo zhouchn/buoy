@@ -129,7 +129,7 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 	return &clientV5{client: c, conn: conn, inc: inc, host: o.Host, port: o.Port}, nil
 }
 
-func (c *clientV5) Subscribe(ctx context.Context, topic string, qos byte) error {
+func (c *clientV5) Subscribe(ctx context.Context, topic string, qos byte) (byte, error) {
 	sa, err := c.client.Subscribe(ctx, &paho.Subscribe{
 		Subscriptions: []paho.SubscribeOptions{
 			{Topic: topic, QoS: qos},
@@ -139,7 +139,7 @@ func (c *clientV5) Subscribe(ctx context.Context, topic string, qos byte) error 
 	// 先无条件检查 Suback reason codes，不依赖 err 是否为 nil。
 	// 这样即使未来 paho 库改成「拒绝时 err=nil」也不会漏掉拒绝。
 	if sa != nil && len(sa.Reasons) > 0 && sa.Reasons[0] >= 0x80 {
-		return &SubscribeError{
+		return 0, &SubscribeError{
 			Host:   c.host,
 			Port:   c.port,
 			Topic:  topic,
@@ -147,7 +147,17 @@ func (c *clientV5) Subscribe(ctx context.Context, topic string, qos byte) error 
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w", msgSubscribeFailed(c.host, c.port, topic), err)
+		return 0, fmt.Errorf("%s: %w", msgSubscribeFailed(c.host, c.port, topic), err)
+	}
+	if sa == nil || len(sa.Reasons) == 0 {
+		return qos, nil
+	}
+	return sa.Reasons[0], nil // < 0x80 即授予的 QoS
+}
+
+func (c *clientV5) Unsubscribe(ctx context.Context, topic string) error {
+	if _, err := c.client.Unsubscribe(ctx, &paho.Unsubscribe{Topics: []string{topic}}); err != nil {
+		return fmt.Errorf("%s: %w", msgUnsubscribeFailed(c.host, c.port, topic), err)
 	}
 	return nil
 }
@@ -175,6 +185,8 @@ func (c *clientV5) Publish(ctx context.Context, m PublishMsg) error {
 func (c *clientV5) Incoming() <-chan *message.Message {
 	return c.inc.C()
 }
+
+func (c *clientV5) Dropped() uint64 { return c.inc.dropped.Load() }
 
 func (c *clientV5) Close() error {
 	c.once.Do(func() {

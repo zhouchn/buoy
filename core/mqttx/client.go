@@ -6,8 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/morn/buoy/core/config"
@@ -89,8 +89,8 @@ func msgSubscribeFailed(host string, port int, topic string) string {
 func msgPublishFailed(host string, port int, topic string) string {
 	return fmt.Sprintf("%s:%d 发布到 %s 失败", host, port, topic)
 }
-func msgIncomingFull() string {
-	return "消息通道已满，丢弃了最旧的消息"
+func msgUnsubscribeFailed(host string, port int, topic string) string {
+	return fmt.Sprintf("%s:%d 退订 %s 失败", host, port, topic)
 }
 func msgV311NoProperties(host string, port int, topic string) string {
 	return fmt.Sprintf("%s:%d 发布到 %s 失败: 消息包含 ResponseTopic 或 CorrelationData，"+
@@ -158,13 +158,18 @@ type PublishMsg struct {
 
 // Client 是 MQTT 客户端的统一接口。
 type Client interface {
-	Subscribe(ctx context.Context, topic string, qos byte) error
+	// Subscribe 订阅 topic，返回 broker 授予的 QoS（可能低于所求）。被拒时
+	// 返回 *SubscribeError。
+	Subscribe(ctx context.Context, topic string, qos byte) (granted byte, err error)
+	Unsubscribe(ctx context.Context, topic string) error
 	Publish(ctx context.Context, m PublishMsg) error
 
 	// Incoming 返回接收消息的只读通道。
 	// 该通道不会被 Close 关闭；调用方应通过 ctx 或自身逻辑终止读取，
 	// 不要用 for m := range c.Incoming()，否则会永久阻塞。
 	Incoming() <-chan *message.Message
+	// Dropped 是 Incoming 通道满而丢掉的最旧消息数，单调递增。
+	Dropped() uint64
 
 	Close() error
 }
@@ -209,8 +214,9 @@ const incomingCap = 256
 // 当前每个 client 只有一个生产者 goroutine，但 mutex 使其在未来
 // 增加生产者时也不会出错。
 type incomingChan struct {
-	mu sync.Mutex
-	ch chan *message.Message
+	mu      sync.Mutex
+	ch      chan *message.Message
+	dropped atomic.Uint64
 }
 
 func newIncoming() *incomingChan {
@@ -230,13 +236,14 @@ func (ic *incomingChan) push(msg *message.Message) {
 	// 通道满，丢弃最旧
 	select {
 	case <-ic.ch:
+		ic.dropped.Add(1)
 	default:
 	}
 	select {
 	case ic.ch <- msg:
 	default:
+		ic.dropped.Add(1)
 	}
-	log.Print(msgIncomingFull())
 }
 
 // C 返回只读通道。

@@ -91,7 +91,7 @@ func echoResponder(t *testing.T, host string, port int) {
 	}
 	t.Cleanup(func() { c.Close() })
 
-	if err := c.Subscribe(ctx, "beacon/req", 0); err != nil {
+	if _, err := c.Subscribe(ctx, "beacon/req", 0); err != nil {
 		t.Fatalf("echo responder subscribe: %v", err)
 	}
 

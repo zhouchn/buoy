@@ -331,7 +331,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 
 	// --- Pre-subscribe all rendered topics ---
 	for _, topic := range subTopics {
-		if err := client.Subscribe(ctx, topic, 0); err != nil {
+		if _, err := client.Subscribe(ctx, topic, 0); err != nil {
 			conn.Subscribed = false
 			conn.Status = Error
 			conn.Elapsed = time.Since(connStart)

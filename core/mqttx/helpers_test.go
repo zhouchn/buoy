@@ -35,7 +35,7 @@ func roundTrip(t *testing.T, protocol, transport string) {
 		t.Fatalf("%s/%s: Dial: %v", protocol, transport, err)
 	}
 	defer c.Close()
-	if err := c.Subscribe(ctx, "rt/x", 1); err != nil {
+	if _, err := c.Subscribe(ctx, "rt/x", 1); err != nil {
 		t.Fatalf("%s/%s: Subscribe: %v", protocol, transport, err)
 	}
 	if err := c.Publish(ctx, mqttx.PublishMsg{Topic: "rt/x", Payload: []byte("hi"), QoS: 1}); err != nil {
@@ -122,7 +122,7 @@ func incomingQoSRetain(t *testing.T, protocol string) {
 		t.Fatalf("%s: Publish: %v", protocol, err)
 	}
 	sub := dial("sub")
-	if err := sub.Subscribe(ctx, "t/r", 1); err != nil {
+	if _, err := sub.Subscribe(ctx, "t/r", 1); err != nil {
 		t.Fatalf("%s: Subscribe: %v", protocol, err)
 	}
 	select {

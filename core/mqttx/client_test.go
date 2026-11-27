@@ -39,7 +39,7 @@ func TestPublishSubscribeV5(t *testing.T) {
 	defer c.Close()
 
 	const topic = "test/v5/pubsub"
-	if err := c.Subscribe(ctx, topic, 1); err != nil {
+	if _, err := c.Subscribe(ctx, topic, 1); err != nil {
 		t.Fatalf("Subscribe 失败: %v", err)
 	}
 
@@ -75,7 +75,7 @@ func TestPublishSubscribeV311(t *testing.T) {
 	defer c.Close()
 
 	const topic = "test/v311/pubsub"
-	if err := c.Subscribe(ctx, topic, 1); err != nil {
+	if _, err := c.Subscribe(ctx, topic, 1); err != nil {
 		t.Fatalf("Subscribe 失败: %v", err)
 	}
 
@@ -111,7 +111,7 @@ func TestCorrelationDataRoundTripsV5(t *testing.T) {
 	defer c.Close()
 
 	const topic = "test/v5/corr"
-	if err := c.Subscribe(ctx, topic, 1); err != nil {
+	if _, err := c.Subscribe(ctx, topic, 1); err != nil {
 		t.Fatalf("Subscribe 失败: %v", err)
 	}
 
@@ -145,7 +145,7 @@ func TestWildcardSubscribe(t *testing.T) {
 	}
 	defer c.Close()
 
-	if err := c.Subscribe(ctx, "a/+/c", 1); err != nil {
+	if _, err := c.Subscribe(ctx, "a/+/c", 1); err != nil {
 		t.Fatalf("Subscribe 失败: %v", err)
 	}
 
@@ -209,7 +209,7 @@ func TestSubscribeDeniedIsSubscribeError(t *testing.T) {
 			}
 			defer c.Close()
 
-			err = c.Subscribe(ctx, deniedTopic, 1)
+			_, err = c.Subscribe(ctx, deniedTopic, 1)
 			if err == nil {
 				t.Fatal("订阅被拒 topic 应返回错误，但 Subscribe 返回了 nil")
 			}

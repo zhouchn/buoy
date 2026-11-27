@@ -120,7 +120,7 @@ func startEcho(t *testing.T, host string, port int, reqTopic, resTopic string) {
 	}
 	t.Cleanup(func() { c.Close() })
 
-	if err := c.Subscribe(ctx, reqTopic, 0); err != nil {
+	if _, err := c.Subscribe(ctx, reqTopic, 0); err != nil {
 		t.Fatalf("echo responder: subscribe failed: %v", err)
 	}
 

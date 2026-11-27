@@ -28,10 +28,12 @@ func newFakeClient() *fakeClient {
 	return &fakeClient{incoming: make(chan *message.Message, 256)}
 }
 
-func (f *fakeClient) Subscribe(_ context.Context, _ string, _ byte) error { return nil }
-func (f *fakeClient) Publish(_ context.Context, _ mqttx.PublishMsg) error { return nil }
-func (f *fakeClient) Incoming() <-chan *message.Message                   { return f.incoming }
-func (f *fakeClient) Close() error                                        { return nil }
+func (f *fakeClient) Subscribe(_ context.Context, _ string, q byte) (byte, error) { return q, nil }
+func (f *fakeClient) Unsubscribe(_ context.Context, _ string) error               { return nil }
+func (f *fakeClient) Dropped() uint64                                             { return 0 }
+func (f *fakeClient) Publish(_ context.Context, _ mqttx.PublishMsg) error         { return nil }
+func (f *fakeClient) Incoming() <-chan *message.Message                           { return f.incoming }
+func (f *fakeClient) Close() error                                                { return nil }
 
 // send pushes a message into the fake incoming channel.
 func (f *fakeClient) send(m *message.Message) { f.incoming <- m }

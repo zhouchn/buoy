@@ -46,7 +46,7 @@ func startSampleResponder(t *testing.T, host string, port int) {
 	}
 	t.Cleanup(func() { c.Close() })
 
-	if err := c.Subscribe(ctx, "cmd/+/+", 0); err != nil {
+	if _, err := c.Subscribe(ctx, "cmd/+/+", 0); err != nil {
 		t.Fatalf("样例应答端订阅失败: %v", err)
 	}
 

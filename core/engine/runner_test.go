@@ -38,7 +38,7 @@ func startEchoResponder(t *testing.T, host string, port int, reqTopic, resTopic,
 	}
 	t.Cleanup(func() { c.Close() })
 
-	if err := c.Subscribe(ctx, reqTopic, 0); err != nil {
+	if _, err := c.Subscribe(ctx, reqTopic, 0); err != nil {
 		t.Fatalf("echo responder: subscribe failed: %v", err)
 	}
 
@@ -75,7 +75,7 @@ func startCorrelationResponder(t *testing.T, host string, port int, reqTopic, pr
 	}
 	t.Cleanup(func() { c.Close() })
 
-	if err := c.Subscribe(ctx, reqTopic, 0); err != nil {
+	if _, err := c.Subscribe(ctx, reqTopic, 0); err != nil {
 		t.Fatalf("correlation responder: subscribe failed: %v", err)
 	}
 
@@ -213,7 +213,7 @@ func TestVariableFlowsBetweenSteps(t *testing.T) {
 		t.Fatalf("echo dial: %v", err)
 	}
 	t.Cleanup(func() { ec.Close() })
-	if err := ec.Subscribe(ctx, reqTopic, 0); err != nil {
+	if _, err := ec.Subscribe(ctx, reqTopic, 0); err != nil {
 		t.Fatalf("echo subscribe: %v", err)
 	}
 	go func() {
@@ -824,7 +824,7 @@ func TestSkippedUndecodablePropagated(t *testing.T) {
 		t.Fatalf("dial: %v", err)
 	}
 	t.Cleanup(func() { ec.Close() })
-	if err := ec.Subscribe(ctx, reqTopic, 0); err != nil {
+	if _, err := ec.Subscribe(ctx, reqTopic, 0); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
 	go func() {
@@ -966,7 +966,7 @@ func startTwoTopicResponder(t *testing.T, host string, port int, reqPrefix, res1
 	}
 	t.Cleanup(func() { c.Close() })
 
-	if err := c.Subscribe(ctx, reqPrefix+"/+", 0); err != nil {
+	if _, err := c.Subscribe(ctx, reqPrefix+"/+", 0); err != nil {
 		t.Fatalf("two-topic responder: subscribe failed: %v", err)
 	}
 

@@ -89,7 +89,7 @@ func TestV5InboundTopicAliasesResolved(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sub.Close()
-	if err := sub.Subscribe(ctx, "alias/t", 0); err != nil {
+	if _, err := sub.Subscribe(ctx, "alias/t", 0); err != nil {
 		t.Fatal(err)
 	}
 	pub, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: config.ConnectParams{Host: host, Port: port, Protocol: "5",

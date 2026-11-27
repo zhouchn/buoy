@@ -99,25 +99,34 @@ func dialV311(ctx context.Context, o Options) (Client, error) {
 	return &clientV311{client: c, inc: inc, host: o.Host, port: o.Port}, nil
 }
 
-func (c *clientV311) Subscribe(ctx context.Context, topic string, qos byte) error {
+func (c *clientV311) Subscribe(ctx context.Context, topic string, qos byte) (byte, error) {
 	token := c.client.Subscribe(topic, qos, nil)
 
 	if err := waitToken(ctx, token); err != nil {
-		return fmt.Errorf("%s: %w", msgSubscribeFailed(c.host, c.port, topic), err)
+		return 0, fmt.Errorf("%s: %w", msgSubscribeFailed(c.host, c.port, topic), err)
 	}
 
 	// 检查 SUBACK 返回的 QoS：0x80 表示订阅被拒
 	if st, ok := token.(*pahov3.SubscribeToken); ok {
 		if r := st.Result(); r != nil {
 			if granted, exists := r[topic]; exists && granted == 0x80 {
-				return &SubscribeError{
+				return 0, &SubscribeError{
 					Host:   c.host,
 					Port:   c.port,
 					Topic:  topic,
 					Reason: "broker 拒绝订阅",
 				}
+			} else if exists {
+				return granted, nil
 			}
 		}
+	}
+	return qos, nil
+}
+
+func (c *clientV311) Unsubscribe(ctx context.Context, topic string) error {
+	if err := waitToken(ctx, c.client.Unsubscribe(topic)); err != nil {
+		return fmt.Errorf("%s: %w", msgUnsubscribeFailed(c.host, c.port, topic), err)
 	}
 	return nil
 }
@@ -139,6 +148,8 @@ func (c *clientV311) Publish(ctx context.Context, m PublishMsg) error {
 func (c *clientV311) Incoming() <-chan *message.Message {
 	return c.inc.C()
 }
+
+func (c *clientV311) Dropped() uint64 { return c.inc.dropped.Load() }
 
 func (c *clientV311) Close() error {
 	c.once.Do(func() {
