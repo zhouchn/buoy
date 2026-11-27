@@ -152,8 +152,9 @@ func (a *app) editableTitle(c *ui.Context, key, title, renameLabel, inputLabel s
 	t := c.Theme()
 	box := editBox{padX: titlePadX, padY: titlePadY, size: a.t().Text.Title, bold: true}
 	if editing {
+		w := a.titleInputWidth(c, box, title, *draft)
 		res = a.inPlaceInput(c, key+"-input", title, draft, box, st, func(in ui.Element) {
-			in.Width(360).Margin(0, 0, 0, -titlePadX).Label(inputLabel)
+			in.Width(w).Margin(0, 0, 0, -titlePadX).Label(inputLabel)
 		})
 		return res, false
 	}
@@ -161,9 +162,9 @@ func (a *app) editableTitle(c *ui.Context, key, title, renameLabel, inputLabel s
 		Tooltip("点击重命名")
 	hover := b.Hovered()
 	b.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(titlePenGap).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, title).FontSize(box.size).Bold().SingleLine()
-			pen := ui.Icon(c, pencilIcon).Size(14, 14).TextColor(t.TextMuted)
+			pen := ui.Icon(c, pencilIcon).Size(titlePen, titlePen).TextColor(t.TextMuted)
 			if !hover {
 				// 不悬停时铅笔透明而不是不画：画不画会让标题宽度一跳一跳。
 				pen.Opacity(0)
@@ -172,3 +173,28 @@ func (a *app) editableTitle(c *ui.Context, key, title, renameLabel, inputLabel s
 	})
 	return editGoing, b.Clicked()
 }
+
+// titleInputWidth is how wide a title's input is: as wide as the title's
+// button it stands in for (text, the pencil's room, the padding), so that
+// starting to edit moves nothing, then as wide as the draft as it grows —
+// at least titleInputMin, at most titleInputMax.
+//
+// 原来定死 360：三个字的名字也拖着一条长框，右边大半截空着。按草稿量：
+// 删光时按原来的名字量（框里淡字显示的就是它）。
+func (a *app) titleInputWidth(c *ui.Context, box editBox, title, draft string) float32 {
+	text := draft
+	if text == "" {
+		text = title
+	}
+	w, _ := c.MeasureText(0, ui.Span{Text: text, Font: c.Theme().Font, Size: box.size, Weight: 700})
+	return min(max(w+titlePenGap+titlePen+2*box.padX, titleInputMin), titleInputMax)
+}
+
+// The title's pencil is titlePen wide, titlePenGap after the text; its
+// input is titleInputMin to titleInputMax wide (titleInputWidth).
+const (
+	titlePen      float32 = 14
+	titlePenGap   float32 = 8
+	titleInputMin float32 = 80
+	titleInputMax float32 = 360
+)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -207,5 +208,35 @@ func TestInPlaceBoxesClearTheFieldCorner(t *testing.T) {
 		if in := b.padX - inputBorder; in <= tok.Radius.Field {
 			t.Errorf("%s：框里左右只留 %v，不比圆角 %v 大", name, in, tok.Radius.Field)
 		}
+	}
+}
+
+// 标题的改名框和标题一样宽，打字跟着变长，到 titleInputMax 为止：原来定死
+// 360，三个字的名字也拖着一条长框。
+func TestTitleInputFitsItsText(t *testing.T) {
+	a, tt := connectApp(t, "预发 欧洲")
+	shown, ok := tt.Find("重命名连接")
+	if !ok {
+		t.Fatal("找不到标题")
+	}
+	a.startRename()
+	tt.Frame()
+	tt.Frame()
+	in, _ := tt.Find("连接名")
+	if d := in.W - shown.W; d < -1 || d > 1 {
+		t.Errorf("一进改名，框宽 %.1f，标题宽 %.1f：该一样宽，不跳", in.W, shown.W)
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Type("加长一些的名字")
+	tt.Frame()
+	longer, _ := tt.Find("连接名")
+	if longer.W <= in.W {
+		t.Errorf("打了字框没变长：%.1f → %.1f", in.W, longer.W)
+	}
+	tt.Type(strings.Repeat("很长", 40))
+	tt.Frame()
+	capped, _ := tt.Find("连接名")
+	if capped.W != titleInputMax {
+		t.Errorf("名字很长时框宽 %.1f，want 封顶 %v", capped.W, titleInputMax)
 	}
 }
