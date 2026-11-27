@@ -89,6 +89,9 @@ func dialV311(ctx context.Context, o Options) (Client, error) {
 	select {
 	case <-done:
 		if err := token.Error(); err != nil {
+			if r := refusalV311(o.Host, o.Port, err); r != nil {
+				return nil, r
+			}
 			return nil, fmt.Errorf("%s: %w", msgConnectFailed(o.Host, o.Port), err)
 		}
 	case <-ctx.Done():

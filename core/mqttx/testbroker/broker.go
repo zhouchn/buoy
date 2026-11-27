@@ -61,7 +61,34 @@ type brokerOpts struct {
 	hooks             []mqtt.Hook
 	requireClientCert bool
 	kicker            *Kicker
+	gate              *Gate
 }
+
+// Gate turns a broker started with Gated from letting everyone in to
+// turning every new connection away as not authorised — 像 broker 那边改了
+// 密码：连着的照旧，断了再连就进不来。
+type Gate struct{ closed atomic.Bool }
+
+// Close turns new connections away from now on.
+func (g *Gate) Close() { g.closed.Store(true) }
+
+// Gated lets g turn the broker's new connections away. It takes the place
+// of the allow-all hook.
+func Gated(g *Gate) Opt { return func(o *brokerOpts) { o.gate = g } }
+
+type gateHook struct {
+	mqtt.HookBase
+	g *Gate
+}
+
+func (h *gateHook) ID() string { return "gate" }
+func (h *gateHook) Provides(b byte) bool {
+	return b == mqtt.OnConnectAuthenticate || b == mqtt.OnACLCheck
+}
+func (h *gateHook) OnConnectAuthenticate(*mqtt.Client, packets.Packet) bool {
+	return !h.g.closed.Load()
+}
+func (h *gateHook) OnACLCheck(*mqtt.Client, string, bool) bool { return true }
 
 // Kicker drops clients of a broker started with Kickable, as a network
 // failure would: the socket is closed without a DISCONNECT, so the broker
@@ -172,7 +199,12 @@ func start(t *testing.T, kind Listener, o brokerOpts) (string, int, *Certs) {
 		o.kicker.server = server
 		o.kicker.mu.Unlock()
 	}
-	if o.allowAll {
+	if o.allowAll && o.gate != nil {
+		if err := server.AddHook(&gateHook{g: o.gate}, nil); err != nil {
+			l.Close()
+			t.Fatalf("testbroker: 添加认证钩子失败: %v", err)
+		}
+	} else if o.allowAll {
 		if err := server.AddHook(new(auth.AllowHook), nil); err != nil {
 			l.Close()
 			t.Fatalf("testbroker: 添加认证钩子失败: %v", err)

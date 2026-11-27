@@ -68,11 +68,11 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 		// Done。paho 自己的 Done 只作兜底（见下）。
 		OnClientError: func(err error) { lc.end(errors.New(msgConnectionLost(o.Host, o.Port, err))) },
 		OnServerDisconnect: func(d *paho.Disconnect) {
-			reason := msgDisconnectReason(d.ReasonCode)
-			if d.Properties != nil && d.Properties.ReasonString != "" {
-				reason += "（" + d.Properties.ReasonString + "）"
+			r := &Refusal{Host: o.Host, Port: o.Port, Code: d.ReasonCode}
+			if d.Properties != nil {
+				r.Reason = d.Properties.ReasonString
 			}
-			lc.end(errors.New(msgServerDisconnect(o.Host, o.Port, reason)))
+			lc.end(r)
 		},
 		OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 			func(pr paho.PublishReceived) (bool, error) {
@@ -129,14 +129,20 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 		cp.PasswordFlag = true
 	}
 
+	// broker 拒绝时 paho 同时给出 CONNACK 和一个只带 ReasonString 的错误：
+	// 先看 CONNACK，原因码才在那里。
 	ca, err := c.Connect(ctx, cp)
+	if ca != nil && ca.ReasonCode >= 0x80 {
+		conn.Close()
+		r := &Refusal{Host: o.Host, Port: o.Port, Code: ca.ReasonCode, Connack: true}
+		if ca.Properties != nil {
+			r.Reason = ca.Properties.ReasonString
+		}
+		return nil, r
+	}
 	if err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("%s: %w", msgConnectFailed(o.Host, o.Port), err)
-	}
-	if ca.ReasonCode != 0 {
-		conn.Close()
-		return nil, fmt.Errorf("%s", msgConnectReasonCode(o.Host, o.Port, ca.ReasonCode))
 	}
 
 	// paho 的 Done 关了却一直没有回调报原因（不该发生）：稍等后按「连接断开」

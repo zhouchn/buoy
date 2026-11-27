@@ -27,9 +27,6 @@ func msgDialFailed(host string, port int) string {
 func msgConnectFailed(host string, port int) string {
 	return fmt.Sprintf("MQTT 握手 %s:%d 失败", host, port)
 }
-func msgConnectReasonCode(host string, port int, code byte) string {
-	return fmt.Sprintf("MQTT 握手 %s:%d 失败: %s", host, port, msgConnackReason(code))
-}
 
 // msgConnackReason 把 CONNACK reason code 翻译成中文。
 func msgConnackReason(code byte) string {
@@ -37,7 +34,7 @@ func msgConnackReason(code byte) string {
 	case 0x01:
 		return "协议版本不支持"
 	case 0x02:
-		return "客户端标识符无效"
+		return "客户端标识符被拒绝"
 	case 0x03:
 		return "服务不可用"
 	case 0x04:
@@ -50,8 +47,10 @@ func msgConnackReason(code byte) string {
 		return "报文格式错误"
 	case 0x82:
 		return "协议错误"
+	case 0x83:
+		return "实现特定错误"
 	case 0x84:
-		return "认证方式不支持"
+		return "协议版本不支持"
 	case 0x85:
 		return "客户端标识符无效"
 	case 0x86:
@@ -73,7 +72,15 @@ func msgConnackReason(code byte) string {
 	case 0x97:
 		return "配额超限"
 	case 0x99:
-		return "服务器正在迁移"
+		return "载荷格式无效"
+	case 0x9A:
+		return "不支持保留消息"
+	case 0x9B:
+		return "不支持该 QoS"
+	case 0x9C:
+		return "请改用其他服务器"
+	case 0x9D:
+		return "服务器已迁移"
 	case 0x9F:
 		return "超出连接速率限制"
 	default:

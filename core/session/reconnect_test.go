@@ -216,3 +216,32 @@ func TestPublishWhileReconnectingFailsAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// 断线后重连时 broker 明确拒绝（这里是登录被拒，像那边改了密码）：报一次
+// 连接失败、不带下次重试的时间，就此停下，不再每 30 秒撞一次。
+func TestNoReconnectAfterRefusal(t *testing.T) {
+	for _, proto := range protocols {
+		k, g := &testbroker.Kicker{}, &testbroker.Gate{}
+		host, port, _ := testbroker.StartOn(t, testbroker.TCP, testbroker.Kickable(k), testbroker.Gated(g))
+		p := newPool(t)
+		o := optsFor(proto, host, port)
+		o.AutoReconnect, o.Backoff = true, fast
+		p.Start(o)
+		next(t, p, EvConnected)
+		g.Close()
+		k.Kick(o.ClientID)
+		next(t, p, EvDropped)
+		ev := next(t, p, EvConnectFailed)
+		if !ev.RetryAt.IsZero() || !mqttx.Permanent(ev.Err) {
+			t.Fatalf("%s: 被拒后 RetryAt=%v err=%v，想要不再重试、错误是 Permanent", proto, ev.RetryAt, ev.Err)
+		}
+		for ev := range p.Events() {
+			if ev.Kind == EvConnecting {
+				t.Fatalf("%s: 被拒以后还在重连", proto)
+			}
+			if ev.Kind == EvExited {
+				break
+			}
+		}
+	}
+}

@@ -158,7 +158,9 @@ func (s *Session) run() {
 	s.subs = append([]Sub(nil), s.o.Subs...)
 
 	// attempt 是第几次重连；0 是第一次连接。第一次就没连上不重连：参数多半
-	// 是错的，反复撞没有意义。
+	// 是错的，反复撞没有意义。重连时 broker 明确拒绝（mqttx.Permanent：密码
+	// 改了、权限收了、会话被别人接管……）也停：参数不改，连多少次都一样，
+	// 还可能把这台机器撞进 broker 的黑名单。网络类的失败照旧一直重试。
 	attempt := 0
 	for {
 		s.emit(Event{Kind: EvConnecting, Attempt: attempt})
@@ -167,7 +169,7 @@ func (s *Session) run() {
 			if s.ctx.Err() != nil {
 				return
 			}
-			if attempt == 0 {
+			if attempt == 0 || mqttx.Permanent(err) {
 				s.emit(Event{Kind: EvConnectFailed, Err: err})
 				return
 			}
@@ -185,7 +187,7 @@ func (s *Session) run() {
 			return // 用户断开或 Pool 关闭
 		}
 		s.emit(Event{Kind: EvDropped, Err: lost})
-		if !s.o.AutoReconnect {
+		if !s.o.AutoReconnect || mqttx.Permanent(lost) {
 			return
 		}
 		// 断线那一刻点的发布还排在队里：现在就告诉它没发出去，不留到重连后
@@ -199,7 +201,8 @@ func (s *Session) run() {
 }
 
 // DefaultBackoff 是第 attempt 次重连前等多久：1s、2s、4s、8s、16s，之后
-// 每 30s 一次，不设次数上限。
+// 每 30s 一次，不设次数上限——断网半小时，网回来了连接也该自己回来。broker
+// 明确拒绝时不在这里限，而是根本不再重连（见 run）。
 func DefaultBackoff(attempt int) time.Duration {
 	if attempt >= 6 {
 		return 30 * time.Second

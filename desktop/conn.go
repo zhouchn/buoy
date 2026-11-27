@@ -766,7 +766,8 @@ func (s *connSession) apply(ev session.Event) {
 		}
 	case session.EvDropped:
 		s.failReason = ev.Err.Error()
-		if s.liveForm.AutoReconnect {
+		// broker 明确拒绝的断开（会话被接管、权限收回……）会话不会再连。
+		if s.liveForm.AutoReconnect && !mqttx.Permanent(ev.Err) {
 			s.phase = connConnecting
 		} else {
 			s.phase = connDropped
