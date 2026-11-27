@@ -99,9 +99,6 @@ var mockReports = []mockReport{
 // --- 假状态 ---------------------------------------------------------------
 
 type mockState struct {
-	// 连接（见 mock_connect.go）
-	conn mockConnState
-
 	// 用例
 	caseSel   string // 选中的用例 ID
 	caseSplit float32
@@ -111,9 +108,6 @@ type mockState struct {
 // ensure 惰性补齐零值 mockState 里的 map。视图不得依赖构造函数：测试与
 // 任何一处 app{} 直接构造都应当能渲染，写入 nil map 会 panic。
 func (m *mockState) ensure() {
-	if m.conn.sessions == nil {
-		m.conn = newMockConnState()
-	}
 	if m.caseYAML == nil {
 		m.caseYAML = make(map[string]string, len(mockCases))
 		for _, mc := range mockCases {
@@ -128,7 +122,6 @@ func newMockState() mockState {
 		y[mc.ID] = mc.YAML
 	}
 	return mockState{
-		conn:      newMockConnState(),
 		caseSplit: 420,
 		caseYAML:  y,
 		// 侧栏列表进来就选中第一项：列表和详情同屏，空着一块「选一条」

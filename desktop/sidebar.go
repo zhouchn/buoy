@@ -90,7 +90,7 @@ func (a *app) sectionList(c *ui.Context) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		switch a.section {
 		case "connect":
-			a.mockConnList(c)
+			a.connList(c)
 		case "cases":
 			a.mockCaseList(c)
 		case "reports":

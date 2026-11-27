@@ -403,7 +403,7 @@ func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGro
 						}
 					})
 					a.connRow(c, "QoS", func() {
-						a.mockQoSPicker(c, key+"-will-qos", &d.willQoS)
+						a.qosPicker(c, key+"-will-qos", &d.willQoS)
 						ui.Checkbox(k("will-retain"), &d.willRetain, "retain").Disabled(disabled)
 					})
 					if v5 {

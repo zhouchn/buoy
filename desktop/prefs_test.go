@@ -13,6 +13,7 @@ import (
 func TestSidebarWidthIsDraggableAndClamped(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1100, 600)
 
 	drag := func(from, to float32) {
@@ -41,6 +42,7 @@ func TestSidebarWidthIsDraggableAndClamped(t *testing.T) {
 func TestHidingTheSidebarKeepsItsWidth(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports", sidebarWidth: 280}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1100, 600)
 
 	a.toggleSidebar()

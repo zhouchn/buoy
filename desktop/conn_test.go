@@ -14,17 +14,18 @@ func connectApp(t *testing.T, name string) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{section: "connect"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	if name != "" {
-		a.mockChooseConn(name)
+		a.chooseConn(name)
 	} else {
-		a.mockNewConn()
+		a.newConn()
 	}
 	return a, ui.NewTester(a.view, 1100, 700)
 }
 
 // connectNow runs the fake connect to its end without waiting for it.
 func connectNow(a *app, tt *ui.Tester) {
-	a.mockConnectStart(a.mock.conn.cur(), time.Now().Add(-time.Second))
+	a.connectStart(a.conn.cur(), time.Now().Add(-time.Second))
 	tt.Frame()
 }
 
@@ -44,7 +45,7 @@ func TestConnectIdleShowsOnlyTheForm(t *testing.T) {
 // 点了连接，看得见在连，也能取消。
 func TestConnectingShowsProgressAndCancel(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	a.mockConnectStart(a.mock.conn.cur(), time.Now())
+	a.connectStart(a.conn.cur(), time.Now())
 	tt.Frame()
 	if !tt.HasText("连接中…") || !tt.HasText("取消") {
 		t.Fatalf("连接中没有提示; texts %q", tt.Texts())
@@ -53,8 +54,8 @@ func TestConnectingShowsProgressAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.mock.conn.cur().phase != connIdle {
-		t.Errorf("取消之后 phase = %v", a.mock.conn.cur().phase)
+	if a.conn.cur().phase != connIdle {
+		t.Errorf("取消之后 phase = %v", a.conn.cur().phase)
 	}
 }
 
@@ -62,8 +63,8 @@ func TestConnectingShowsProgressAndCancel(t *testing.T) {
 func TestFailedConnectSaysWhy(t *testing.T) {
 	a, tt := connectApp(t, "已下线的 broker")
 	connectNow(a, tt)
-	if a.mock.conn.cur().phase != connFailed {
-		t.Fatalf("phase = %v, want failed", a.mock.conn.cur().phase)
+	if a.conn.cur().phase != connFailed {
+		t.Fatalf("phase = %v, want failed", a.conn.cur().phase)
 	}
 	if !tt.HasText("连接失败") || !tt.HasText("old.mqtt.invalid") {
 		t.Errorf("没有失败原因; texts %q", tt.Texts())
@@ -77,8 +78,8 @@ func TestFailedConnectSaysWhy(t *testing.T) {
 func TestConnectedShowsTheWorkspace(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	if a.mock.conn.cur().phase != connConnected {
-		t.Fatalf("phase = %v", a.mock.conn.cur().phase)
+	if a.conn.cur().phase != connConnected {
+		t.Fatalf("phase = %v", a.conn.cur().phase)
 	}
 	for _, want := range []string{"已连接", "断开", "订阅", "消息", "发布", "发送"} {
 		if !tt.HasText(want) {
@@ -98,9 +99,9 @@ func TestConnectedShowsTheWorkspace(t *testing.T) {
 func TestDroppedKeepsTheMessages(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mock.conn.cur().pubTopic = "x/y"
-	a.mockPublish(time.Now())
-	n := len(a.mock.conn.cur().msgs)
+	a.conn.cur().pubTopic = "x/y"
+	a.publish(time.Now())
+	n := len(a.conn.cur().msgs)
 
 	if err := tt.Click("断开"); err != nil {
 		t.Fatal(err)
@@ -117,8 +118,8 @@ func TestDroppedKeepsTheMessages(t *testing.T) {
 	}
 
 	connectNow(a, tt)
-	if len(a.mock.conn.cur().msgs) != n {
-		t.Errorf("重新连接同一条丢了消息: %d → %d", n, len(a.mock.conn.cur().msgs))
+	if len(a.conn.cur().msgs) != n {
+		t.Errorf("重新连接同一条丢了消息: %d → %d", n, len(a.conn.cur().msgs))
 	}
 }
 
@@ -126,13 +127,13 @@ func TestDroppedKeepsTheMessages(t *testing.T) {
 func TestConnectingAnotherStartsOver(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mock.conn.cur().pubTopic = "only/on/eu"
-	a.mockPublish(time.Now())
+	a.conn.cur().pubTopic = "only/on/eu"
+	a.publish(time.Now())
 
-	a.mock.conn.sel = "本地 broker"
-	a.mockChooseConn("本地 broker")
+	a.conn.sel = "本地 broker"
+	a.chooseConn("本地 broker")
 	connectNow(a, tt)
-	for _, msg := range a.mock.conn.cur().msgs {
+	for _, msg := range a.conn.cur().msgs {
 		if msg.Topic == "only/on/eu" {
 			t.Fatal("上一条连接的消息出现在这一条的流里")
 		}
@@ -142,17 +143,17 @@ func TestConnectingAnotherStartsOver(t *testing.T) {
 // 选中一条订阅，流里只剩它收到的，以及引出它们的发布。
 func TestSubscriptionFilterKeepsTheSends(t *testing.T) {
 	a, _ := connectApp(t, "预发 欧洲")
-	a.mock.conn.cur().msgs = append([]mockMessage(nil), mockMessages...)
-	a.mock.conn.cur().subFilter = "devices/+/ota/ack"
-	for _, i := range a.mock.conn.cur().shownMessages() {
-		msg := a.mock.conn.cur().msgs[i]
-		if msg.Dir == "收" && !mockTopicMatch("devices/+/ota/ack", msg.Topic) {
+	a.conn.cur().msgs = append([]fakeMessage(nil), fakeMessages...)
+	a.conn.cur().subFilter = "devices/+/ota/ack"
+	for _, i := range a.conn.cur().shownMessages() {
+		msg := a.conn.cur().msgs[i]
+		if msg.Dir == "收" && !topicMatch("devices/+/ota/ack", msg.Topic) {
 			t.Errorf("过滤之后还有别的订阅收到的 %q", msg.Topic)
 		}
 	}
 	sends := 0
-	for _, i := range a.mock.conn.cur().shownMessages() {
-		if a.mock.conn.cur().msgs[i].Dir == "发" {
+	for _, i := range a.conn.cur().shownMessages() {
+		if a.conn.cur().msgs[i].Dir == "发" {
 			sends++
 		}
 	}
@@ -165,17 +166,17 @@ func TestSubscriptionFilterKeepsTheSends(t *testing.T) {
 func TestPublishToOwnSubscriptionEchoes(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	before := len(a.mock.conn.cur().msgs)
-	a.mock.conn.cur().pubTopic = "devices/SN1/config"
-	a.mockPublish(time.Now())
-	got := a.mock.conn.cur().msgs[before:]
+	before := len(a.conn.cur().msgs)
+	a.conn.cur().pubTopic = "devices/SN1/config"
+	a.publish(time.Now())
+	got := a.conn.cur().msgs[before:]
 	if len(got) != 2 || got[0].Dir != "发" || got[1].Dir != "收" {
 		t.Errorf("发到订阅着的主题，流里是 %+v", got)
 	}
-	a.mock.conn.cur().pubTopic = "nobody/listens"
-	before = len(a.mock.conn.cur().msgs)
-	a.mockPublish(time.Now())
-	if len(a.mock.conn.cur().msgs)-before != 1 {
+	a.conn.cur().pubTopic = "nobody/listens"
+	before = len(a.conn.cur().msgs)
+	a.publish(time.Now())
+	if len(a.conn.cur().msgs)-before != 1 {
 		t.Error("发到没人订阅的主题也收到了回送")
 	}
 }
@@ -185,7 +186,7 @@ func TestPublishToOwnSubscriptionEchoes(t *testing.T) {
 func TestSaveAsCasePairsASendWithItsReply(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	m := a.mock.conn.cur()
+	m := a.conn.cur()
 	m.msgSel = 0 // 发 devices/SN123/battery，下一条收 devices/SN123/config
 	tt.Frame()
 	if err := tt.Click("存成用例"); err != nil {
@@ -201,7 +202,7 @@ func TestSaveAsCasePairsASendWithItsReply(t *testing.T) {
 
 	m.saving = false
 	m.pubTopic = "nobody/listens"
-	a.mockPublish(time.Now())
+	a.publish(time.Now())
 	m.msgSel = len(m.msgs) - 1
 	if m.replyTo(m.msgSel) != -1 {
 		t.Fatal("前置条件不成立：这条之后不该有回包")
@@ -221,8 +222,8 @@ func TestMockTopicMatch(t *testing.T) {
 		{"#", "x", true},
 	}
 	for _, tc := range cases {
-		if got := mockTopicMatch(tc.filter, tc.topic); got != tc.want {
-			t.Errorf("mockTopicMatch(%q, %q) = %v", tc.filter, tc.topic, got)
+		if got := topicMatch(tc.filter, tc.topic); got != tc.want {
+			t.Errorf("topicMatch(%q, %q) = %v", tc.filter, tc.topic, got)
 		}
 	}
 }
@@ -243,7 +244,7 @@ func TestConnectAdvancedIsFoldedByDefault(t *testing.T) {
 // 字段按版本换：3.1.1 叫 Clean Session、没有 v5 独有项；5 叫 Clean Start。
 func TestConnectFieldsFollowTheVersion(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	m := a.mock.conn.cur()
+	m := a.conn.cur()
 	m.groups.session, m.groups.will = true, true
 
 	m.form.protocol = mqttV311
@@ -272,7 +273,7 @@ func TestConnectFieldsFollowTheTransport(t *testing.T) {
 	if tt.HasText("TLS") || tt.HasText("路径") {
 		t.Errorf("明文 mqtt 出现了 TLS 或路径; texts %q", tt.Texts())
 	}
-	a.mock.conn.cur().form.transport = transWSS
+	a.conn.cur().form.transport = transWSS
 	tt.Frame()
 	if !tt.HasText("TLS") || !tt.HasText("路径") {
 		t.Errorf("wss 缺 TLS 或路径; texts %q", tt.Texts())
@@ -281,7 +282,7 @@ func TestConnectFieldsFollowTheTransport(t *testing.T) {
 
 // 切传输时端口跟着换到惯用端口；自己填过的端口不动。
 func TestRetargetKeepsAPortTheUserTyped(t *testing.T) {
-	cn := newMockConn("", "h", transMQTT, "", "")
+	cn := newConnParams("", "h", transMQTT, "", "")
 	cn.transport = transMQTTS
 	cn.retarget(transMQTT)
 	if cn.port != "8883" {
@@ -305,44 +306,44 @@ func TestRetargetKeepsAPortTheUserTyped(t *testing.T) {
 // 由工具包的 Password() 负责。
 func TestPasswordEyeRevealsIt(t *testing.T) {
 	a, tt := connectApp(t, "本地 broker") // 没存密码：眼睛看的是新输的
-	if a.mock.conn.cur().showPass || !tt.HasText("显示密码") {
+	if a.conn.cur().showPass || !tt.HasText("显示密码") {
 		t.Fatalf("密码默认不是圆点; texts %q", tt.Texts())
 	}
 	if err := tt.Click("显示密码"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.mock.conn.cur().showPass || !tt.HasText("隐藏密码") {
+	if !a.conn.cur().showPass || !tt.HasText("隐藏密码") {
 		t.Errorf("点了眼睛没切成明文; texts %q", tt.Texts())
 	}
 	if err := tt.Click("隐藏密码"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.mock.conn.cur().showPass {
+	if a.conn.cur().showPass {
 		t.Error("再点一次没藏回去")
 	}
 	// 换一条连接，明文不能带过去。
-	a.mock.conn.cur().showPass = true
-	a.mockChooseConn("已下线的 broker")
-	if a.mock.conn.cur().showPass {
+	a.conn.cur().showPass = true
+	a.chooseConn("已下线的 broker")
+	if a.conn.cur().showPass {
 		t.Error("换了连接，密码还是明文")
 	}
 }
 
 // 保存再选回来，高级参数一个不丢。密码跟着这条连接留在内存里（切回来还
-// 在），但不进保存的连接：mockConn 没有密码字段，存的就是它。
+// 在），但不进保存的连接：connParams 没有密码字段，存的就是它。
 func TestSavedConnectionKeepsEveryParameter(t *testing.T) {
 	a, _ := connectApp(t, "预发 欧洲")
-	m := a.mock.conn.cur()
+	m := a.conn.cur()
 	m.form.keepAlive = "15"
 	m.form.willTopic = "devices/x/lwt"
 	m.form.expiry = "3600"
 	m.pass = "pw"
-	a.mockSaveConn()
+	a.saveConn()
 
-	a.mockChooseConn("本地 broker")
-	a.mockChooseConn("预发 欧洲")
+	a.chooseConn("本地 broker")
+	a.chooseConn("预发 欧洲")
 	if m.form.keepAlive != "15" || m.form.willTopic != "devices/x/lwt" || m.form.expiry != "3600" {
 		t.Errorf("存了又选回来丢了参数: %+v", m.form)
 	}
@@ -356,7 +357,7 @@ func TestSavedConnectionKeepsEveryParameter(t *testing.T) {
 func TestDroppedCanEditTheConnection(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockDisconnect()
+	a.disconnect()
 	tt.Frame()
 	if err := tt.Click("编辑连接"); err != nil {
 		t.Fatalf("断开后没有「编辑连接」; texts %q", tt.Texts())
@@ -387,7 +388,7 @@ func TestConnectedHasNoEdit(t *testing.T) {
 func TestReconnectStaysOnTheStream(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockDisconnect()
+	a.disconnect()
 	tt.Frame()
 	if err := tt.Click("重新连接"); err != nil {
 		t.Fatal(err)
@@ -404,8 +405,8 @@ func TestReconnectStaysOnTheStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.mock.conn.cur().phase != connDropped || !tt.HasText("重新连接") {
-		t.Errorf("取消重连之后 phase=%v; texts %q", a.mock.conn.cur().phase, tt.Texts())
+	if a.conn.cur().phase != connDropped || !tt.HasText("重新连接") {
+		t.Errorf("取消重连之后 phase=%v; texts %q", a.conn.cur().phase, tt.Texts())
 	}
 }
 
@@ -413,12 +414,12 @@ func TestReconnectStaysOnTheStream(t *testing.T) {
 func TestFailedReconnectKeepsTheStream(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockDisconnect()
-	a.mock.conn.cur().form.host = "eu-stg.mqtt.invalid" // 让它连不上，地址变了先不管
-	a.mock.conn.cur().liveForm.host = "eu-stg.mqtt.invalid"
+	a.disconnect()
+	a.conn.cur().form.host = "eu-stg.mqtt.invalid" // 让它连不上，地址变了先不管
+	a.conn.cur().liveForm.host = "eu-stg.mqtt.invalid"
 	connectNow(a, tt)
-	if a.mock.conn.cur().phase != connFailed {
-		t.Fatalf("phase = %v", a.mock.conn.cur().phase)
+	if a.conn.cur().phase != connFailed {
+		t.Fatalf("phase = %v", a.conn.cur().phase)
 	}
 	if tt.HasText("Client ID") || !tt.HasText("devices/SN123/battery") || !tt.HasText("连接失败") {
 		t.Errorf("重连失败把消息流换成了表单或没说原因; texts %q", tt.Texts())
@@ -433,11 +434,11 @@ func TestFailedReconnectKeepsTheStream(t *testing.T) {
 func TestEditingTheAddressStartsTheStreamOver(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	m := a.mock.conn.cur()
+	m := a.conn.cur()
 	m.pubTopic = "kept/after/edit"
-	a.mockPublish(time.Now())
+	a.publish(time.Now())
 
-	a.mockDisconnect()
+	a.disconnect()
 	m.editing = true
 	m.form.keepAlive = "15"
 	tt.Frame()
@@ -449,7 +450,7 @@ func TestEditingTheAddressStartsTheStreamOver(t *testing.T) {
 		t.Fatal("只改了 Keep Alive，消息流被清空了")
 	}
 
-	a.mockDisconnect()
+	a.disconnect()
 	m.editing = true
 	m.form.port = "18883"
 	tt.Frame()
@@ -467,8 +468,8 @@ func TestEditingTheAddressStartsTheStreamOver(t *testing.T) {
 func TestHeaderShowsTheLiveAddress(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockDisconnect()
-	a.mock.conn.cur().form.host = "half.typed"
+	a.disconnect()
+	a.conn.cur().form.host = "half.typed"
 	tt.Frame()
 	if !tt.HasText("mqtts://eu-stg.mqtt.example.com:8883 · MQTT 5 · dev") {
 		t.Errorf("顶栏的地址不是连着的那份; texts %q", tt.Texts())
@@ -476,15 +477,15 @@ func TestHeaderShowsTheLiveAddress(t *testing.T) {
 	if !tt.HasText("地址改成了 mqtts://half.typed:8883，重新连接后消息流从头开始") {
 		t.Errorf("没提醒重新连接会用改过的地址; texts %q", tt.Texts())
 	}
-	a.mock.conn.cur().form.host = "eu-stg.mqtt.example.com"
-	a.mock.conn.cur().form.keepAlive = "15"
+	a.conn.cur().form.host = "eu-stg.mqtt.example.com"
+	a.conn.cur().form.keepAlive = "15"
 	tt.Frame()
 	if !tt.HasText("参数改过了，重新连接时生效") {
 		t.Errorf("改了非地址参数没提醒; texts %q", tt.Texts())
 	}
 }
 
-func hasTopic(msgs []mockMessage, topic string) bool {
+func hasTopic(msgs []fakeMessage, topic string) bool {
 	for _, msg := range msgs {
 		if msg.Topic == topic {
 			return true
@@ -508,7 +509,7 @@ func TestConnectHasNoMockBanner(t *testing.T) {
 // 点标题改名：Enter 提交，侧栏、选中、正连着的那条一起改名。
 func TestRenameByClickingTheTitle(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	m := a.mock.conn.cur()
+	m := a.conn.cur()
 	if err := tt.Click("重命名连接"); err != nil {
 		t.Fatalf("标题不能点; texts %q", tt.Texts())
 	}
@@ -523,8 +524,8 @@ func TestRenameByClickingTheTitle(t *testing.T) {
 	tt.Type("欧洲 staging")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if m.renaming || a.mock.conn.title(m.id) != "欧洲 staging" || m.form.Name != "欧洲 staging" {
-		t.Fatalf("Enter 没提交: renaming=%v title=%q name=%q", m.renaming, a.mock.conn.title(m.id), m.form.Name)
+	if m.renaming || a.conn.title(m.id) != "欧洲 staging" || m.form.Name != "欧洲 staging" {
+		t.Fatalf("Enter 没提交: renaming=%v title=%q name=%q", m.renaming, a.conn.title(m.id), m.form.Name)
 	}
 	if !tt.HasText("欧洲 staging") || tt.HasText("预发 欧洲") {
 		t.Errorf("侧栏或标题没跟着改; texts %q", tt.Texts())
@@ -535,27 +536,27 @@ func TestRenameByClickingTheTitle(t *testing.T) {
 func TestRenamingTheLiveConnectionKeepsItsSession(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockDisconnect()
-	m := a.mock.conn.cur()
+	a.disconnect()
+	m := a.conn.cur()
 	m.editing = true
-	a.mockStartRename()
+	a.startRename()
 	m.nameDraft = "欧洲"
-	a.mockCommitRename()
-	if a.mock.conn.title(m.id) != "欧洲" || !m.hasSession() || a.mock.conn.cur() != m {
-		t.Errorf("改名把会话丢了: title=%q hasSession=%v", a.mock.conn.title(m.id), m.hasSession())
+	a.commitRename()
+	if a.conn.title(m.id) != "欧洲" || !m.hasSession() || a.conn.cur() != m {
+		t.Errorf("改名把会话丢了: title=%q hasSession=%v", a.conn.title(m.id), m.hasSession())
 	}
 }
 
 // 重名不提交：框里写着原因，还停在改名里。
 func TestRenameRejectsADuplicate(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	m := a.mock.conn.cur()
-	a.mockStartRename()
+	m := a.conn.cur()
+	a.startRename()
 	m.nameDraft = "本地 broker"
-	a.mockCommitRename()
+	a.commitRename()
 	tt.Frame()
-	if !m.renaming || a.mock.conn.title(m.id) != "预发 欧洲" {
-		t.Fatalf("重名也提交了: renaming=%v title=%q", m.renaming, a.mock.conn.title(m.id))
+	if !m.renaming || a.conn.title(m.id) != "预发 欧洲" {
+		t.Fatalf("重名也提交了: renaming=%v title=%q", m.renaming, a.conn.title(m.id))
 	}
 	if !tt.HasText("已有同名连接「本地 broker」") {
 		t.Errorf("没说为什么不行; texts %q", tt.Texts())
@@ -565,27 +566,27 @@ func TestRenameRejectsADuplicate(t *testing.T) {
 // 新连接先起名再保存：存下来的就是这个名字。和已有的重名时不存，转去改名。
 func TestNewConnectionTakesItsNameOnSave(t *testing.T) {
 	a, tt := connectApp(t, "")
-	m := a.mock.conn.cur()
+	m := a.conn.cur()
 	if !tt.HasText("新连接") {
 		t.Fatalf("新连接的标题不对; texts %q", tt.Texts())
 	}
 	m.form.host = "broker.local" // 存下来的连接要有地址
-	a.mockStartRename()
+	a.startRename()
 	m.nameDraft = "本地 broker"
-	a.mockCommitRename()
+	a.commitRename()
 	if m.renaming || m.form.Name != "本地 broker" {
 		t.Fatal("没保存的连接改名不该查重：它还不在列表里")
 	}
-	a.mockSaveConn()
+	a.saveConn()
 	tt.Frame()
-	if !m.renaming || !tt.HasText("已有同名连接「本地 broker」") || len(a.mock.conn.saved) != len(mockConns) {
-		t.Fatalf("重名也存了: saved=%d; texts %q", len(a.mock.conn.saved), tt.Texts())
+	if !m.renaming || !tt.HasText("已有同名连接「本地 broker」") || len(a.conn.saved) != len(fakeConns) {
+		t.Fatalf("重名也存了: saved=%d; texts %q", len(a.conn.saved), tt.Texts())
 	}
 	m.nameDraft = "我的 broker"
-	a.mockCommitRename()
-	a.mockSaveConn()
-	if !a.mock.conn.isSaved(m.id) || a.mock.conn.title(m.id) != "我的 broker" || len(a.mock.conn.saved) != len(mockConns)+1 {
-		t.Errorf("存下来的名字不对: title=%q saved=%d", a.mock.conn.title(m.id), len(a.mock.conn.saved))
+	a.commitRename()
+	a.saveConn()
+	if !a.conn.isSaved(m.id) || a.conn.title(m.id) != "我的 broker" || len(a.conn.saved) != len(fakeConns)+1 {
+		t.Errorf("存下来的名字不对: title=%q saved=%d", a.conn.title(m.id), len(a.conn.saved))
 	}
 }
 
@@ -618,9 +619,9 @@ func TestRenameInputIsNotClippedOnTheLeft(t *testing.T) {
 // 会话不断、消息不清，侧栏多出这一项，按钮消失。
 func TestSaveFromTheSession(t *testing.T) {
 	a, tt := connectApp(t, "")
-	a.mock.conn.cur().form.host = "mqtt.example.com"
+	a.conn.cur().form.host = "mqtt.example.com"
 	connectNow(a, tt)
-	m := a.mock.conn.cur()
+	m := a.conn.cur()
 	n := len(m.msgs)
 	if err := tt.Click("保存连接"); err != nil {
 		t.Fatalf("顶栏没有「保存连接」; texts %q", tt.Texts())
@@ -634,8 +635,8 @@ func TestSaveFromTheSession(t *testing.T) {
 	tt.Type("我的 broker")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if m.naming || !a.mock.conn.isSaved(m.id) || a.mock.conn.title(m.id) != "我的 broker" {
-		t.Fatalf("没存上: naming=%v title=%q", m.naming, a.mock.conn.title(m.id))
+	if m.naming || !a.conn.isSaved(m.id) || a.conn.title(m.id) != "我的 broker" {
+		t.Fatalf("没存上: naming=%v title=%q", m.naming, a.conn.title(m.id))
 	}
 	if m.phase != connConnected || len(m.msgs) != n || !m.showsSession() {
 		t.Errorf("存的时候会话断了或消息没了: phase=%v msgs %d→%d", m.phase, n, len(m.msgs))
@@ -652,12 +653,12 @@ func TestSaveFromTheSession(t *testing.T) {
 func TestSaveFromTheSessionRejectsADuplicate(t *testing.T) {
 	a, tt := connectApp(t, "")
 	connectNow(a, tt)
-	m := a.mock.conn.cur()
-	a.mockStartNaming()
+	m := a.conn.cur()
+	a.startNaming()
 	m.namingDraft = "本地 broker"
-	a.mockCommitNaming()
+	a.commitNaming()
 	tt.Frame()
-	if !m.naming || len(a.mock.conn.saved) != len(mockConns) {
+	if !m.naming || len(a.conn.saved) != len(fakeConns) {
 		t.Fatal("重名也存了")
 	}
 	if !tt.HasText("已有同名连接「本地 broker」") {
@@ -676,13 +677,13 @@ func TestSaveFromTheSessionRejectsADuplicate(t *testing.T) {
 func TestSaveFromTheSessionSavesTheLiveParameters(t *testing.T) {
 	a, tt := connectApp(t, "")
 	connectNow(a, tt)
-	m := a.mock.conn.cur()
-	a.mockDisconnect()
+	m := a.conn.cur()
+	a.disconnect()
 	m.form.keepAlive = "5" // 编辑过又返回消息流，还没重连
-	a.mockStartNaming()
+	a.startNaming()
 	m.namingDraft = "x"
-	a.mockCommitNaming()
-	if got := a.mock.conn.saved[len(a.mock.conn.saved)-1]; got.keepAlive != m.liveForm.keepAlive {
+	a.commitNaming()
+	if got := a.conn.saved[len(a.conn.saved)-1]; got.keepAlive != m.liveForm.keepAlive {
 		t.Errorf("存下来的 Keep Alive = %v，want 连着的 %v", got.keepAlive, m.liveForm.keepAlive)
 	}
 }
@@ -710,14 +711,14 @@ func TestSaveButtonsByConnection(t *testing.T) {
 func TestTwoConnectionsLiveAtOnce(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	eu := a.mock.conn.cur()
+	eu := a.conn.cur()
 	eu.pubTopic = "only/on/eu"
-	a.mockPublish(time.Now())
+	a.publish(time.Now())
 	n := len(eu.msgs)
 
-	a.mockChooseConn("本地 broker")
+	a.chooseConn("本地 broker")
 	connectNow(a, tt)
-	local := a.mock.conn.cur()
+	local := a.conn.cur()
 	if eu.phase != connConnected || local.phase != connConnected {
 		t.Fatalf("没有同时在线: eu=%v local=%v", eu.phase, local.phase)
 	}
@@ -728,7 +729,7 @@ func TestTwoConnectionsLiveAtOnce(t *testing.T) {
 		t.Error("另一条连接的消息串到了这一条")
 	}
 	// 切回去看到的就是它自己的会话。
-	a.mockChooseConn("预发 欧洲")
+	a.chooseConn("预发 欧洲")
 	tt.Frame()
 	if !tt.HasText("only/on/eu") || !tt.HasText("断开") {
 		t.Errorf("切回来不是它的会话; texts %q", tt.Texts())
@@ -739,7 +740,7 @@ func TestTwoConnectionsLiveAtOnce(t *testing.T) {
 func TestUnsavedLiveConnectionStaysReachable(t *testing.T) {
 	a, tt := connectApp(t, "")
 	connectNow(a, tt)
-	draft := a.mock.conn.sel
+	draft := a.conn.sel
 	if err := tt.Click("预发 欧洲"); err != nil {
 		t.Fatal(err)
 	}
@@ -751,8 +752,8 @@ func TestUnsavedLiveConnectionStaysReachable(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.mock.conn.sel != draft || !tt.HasText("断开") {
-		t.Errorf("没回到那条连接的会话: sel=%q; texts %q", a.mock.conn.sel, tt.Texts())
+	if a.conn.sel != draft || !tt.HasText("断开") {
+		t.Errorf("没回到那条连接的会话: sel=%q; texts %q", a.conn.sel, tt.Texts())
 	}
 }
 
@@ -760,26 +761,26 @@ func TestUnsavedLiveConnectionStaysReachable(t *testing.T) {
 // 动过的留着。
 func TestNewConnection(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	before := len(a.mock.conn.ids())
+	before := len(a.conn.ids())
 	if err := tt.Click("新建连接"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	m := a.mock.conn
+	m := a.conn
 	if len(m.ids()) != before+1 || m.isSaved(m.sel) || m.cur().form.host != "" {
 		t.Fatalf("没开出一条空白的新连接: ids=%v sel=%q", m.ids(), m.sel)
 	}
 	blank := m.sel
-	a.mockChooseConn("本地 broker")
-	if a.mock.conn.session(blank) != nil {
+	a.chooseConn("本地 broker")
+	if a.conn.session(blank) != nil {
 		t.Error("没动过的新连接切走后还留着")
 	}
 
-	a.mockNewConn()
-	typed := a.mock.conn.sel
-	a.mock.conn.cur().form.host = "dev.local"
-	a.mockChooseConn("本地 broker")
-	if a.mock.conn.session(typed) == nil {
+	a.newConn()
+	typed := a.conn.sel
+	a.conn.cur().form.host = "dev.local"
+	a.chooseConn("本地 broker")
+	if a.conn.session(typed) == nil {
 		t.Error("填过东西的新连接切走就没了")
 	}
 }
@@ -788,9 +789,9 @@ func TestNewConnection(t *testing.T) {
 func TestSidebarShowsEachConnectionsState(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockChooseConn("已下线的 broker")
+	a.chooseConn("已下线的 broker")
 	connectNow(a, tt) // 连不上
-	a.mockChooseConn("本地 broker")
+	a.chooseConn("本地 broker")
 	tt.Frame()
 	for _, want := range []string{"已连接", "连接失败"} {
 		if _, ok := tt.Find(want); !ok {
@@ -824,9 +825,9 @@ func TestSidebarNamesAreNotCutByTheState(t *testing.T) {
 func TestDeleteConnection(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockDeleteConn("预发 欧洲")
+	a.deleteConn("预发 欧洲")
 	tt.Frame()
-	if !a.mock.conn.isSaved("预发 欧洲") {
+	if !a.conn.isSaved("预发 欧洲") {
 		t.Fatal("没问就把保存的连接删了")
 	}
 	if !tt.HasText("删除连接「预发 欧洲」？") || !tt.HasText("删了不能恢复；它正连着，会先断开") {
@@ -836,15 +837,15 @@ func TestDeleteConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.mock.conn.isSaved("预发 欧洲") || a.mock.conn.session("预发 欧洲") != nil {
+	if a.conn.isSaved("预发 欧洲") || a.conn.session("预发 欧洲") != nil {
 		t.Error("确认了还没删")
 	}
 
-	a.mockNewConn()
-	a.mock.conn.cur().form.host = "x"
-	draft := a.mock.conn.sel
-	a.mockDeleteConn(draft)
-	if a.mock.conn.session(draft) != nil || a.delAsk.open {
+	a.newConn()
+	a.conn.cur().form.host = "x"
+	draft := a.conn.sel
+	a.deleteConn(draft)
+	if a.conn.session(draft) != nil || a.delAsk.open {
 		t.Error("没保存的连接删的时候不该问")
 	}
 }
@@ -853,25 +854,25 @@ func TestDeleteConnection(t *testing.T) {
 func TestConnectionsOnOneBrokerHearEachOther(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	device := a.mock.conn.cur()
+	device := a.conn.cur()
 
 	// 第二条连同一个 broker，扮后端。
-	a.mockNewConn()
-	backend := a.mock.conn.cur()
+	a.newConn()
+	backend := a.conn.cur()
 	backend.form = device.form
 	backend.form.Name, backend.form.ID = "", backend.id
 	connectNow(a, tt)
-	backend.subs = []mockSub{{Topic: "devices/+/up", QoS: 1}}
+	backend.subs = []fakeSub{{Topic: "devices/+/up", QoS: 1}}
 
 	// 第三条连别的 broker，同样的订阅。
-	a.mockChooseConn("本地 broker")
+	a.chooseConn("本地 broker")
 	connectNow(a, tt)
-	other := a.mock.conn.cur()
-	other.subs = []mockSub{{Topic: "devices/+/up", QoS: 1}}
+	other := a.conn.cur()
+	other.subs = []fakeSub{{Topic: "devices/+/up", QoS: 1}}
 
-	a.mockChooseConn("预发 欧洲")
+	a.chooseConn("预发 欧洲")
 	device.pubTopic = "devices/SN1/up"
-	a.mockPublish(time.Now())
+	a.publish(time.Now())
 	if !hasTopic(backend.msgs, "devices/SN1/up") {
 		t.Error("同一个 broker 上订阅着的连接没收到")
 	}
@@ -886,12 +887,12 @@ func TestConnectionsOnOneBrokerHearEachOther(t *testing.T) {
 // 切走时改名框收起：回来不该还开着，更不该在失焦时偷偷提交。
 func TestLeavingCancelsRename(t *testing.T) {
 	a, _ := connectApp(t, "预发 欧洲")
-	eu := a.mock.conn.cur()
-	a.mockStartRename()
+	eu := a.conn.cur()
+	a.startRename()
 	eu.nameDraft = "半截"
-	a.mockChooseConn("本地 broker")
-	if eu.renaming || a.mock.conn.title("预发 欧洲") != "预发 欧洲" {
-		t.Errorf("切走后改名框还开着或改了名: renaming=%v title=%q", eu.renaming, a.mock.conn.title("预发 欧洲"))
+	a.chooseConn("本地 broker")
+	if eu.renaming || a.conn.title("预发 欧洲") != "预发 欧洲" {
+		t.Errorf("切走后改名框还开着或改了名: renaming=%v title=%q", eu.renaming, a.conn.title("预发 欧洲"))
 	}
 }
 
@@ -914,16 +915,16 @@ func sideDoubleClick(t *testing.T, tt *ui.Tester, name string) {
 func TestDoubleClickRenamesInTheSidebar(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	sideDoubleClick(t, tt, "本地 broker")
-	if a.mock.conn.sideRename != "本地 broker" {
-		t.Fatalf("双击没进入改名: sideRename=%q", a.mock.conn.sideRename)
+	if a.conn.sideRename != "本地 broker" {
+		t.Fatalf("双击没进入改名: sideRename=%q", a.conn.sideRename)
 	}
 	tt.Frame()
 	tt.TypeKey(ui.Cmd, ui.KeyA, "")
 	tt.Type("本机")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.mock.conn.sideRename != "" || a.mock.conn.title("本地 broker") != "本机" {
-		t.Fatalf("Enter 没改名: sideRename=%q title=%q", a.mock.conn.sideRename, a.mock.conn.title("本地 broker"))
+	if a.conn.sideRename != "" || a.conn.title("本地 broker") != "本机" {
+		t.Fatalf("Enter 没改名: sideRename=%q title=%q", a.conn.sideRename, a.conn.title("本地 broker"))
 	}
 	if !tt.HasText("本机") || tt.HasText("本地 broker") {
 		t.Errorf("侧栏没跟着改; texts %q", tt.Texts())
@@ -938,15 +939,15 @@ func TestSidebarRenameEscAndDuplicate(t *testing.T) {
 	tt.Type("xx")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.mock.conn.sideRename != "" || a.mock.conn.title("本地 broker") != "本地 broker" {
-		t.Fatalf("Esc 没放弃: sideRename=%q title=%q", a.mock.conn.sideRename, a.mock.conn.title("本地 broker"))
+	if a.conn.sideRename != "" || a.conn.title("本地 broker") != "本地 broker" {
+		t.Fatalf("Esc 没放弃: sideRename=%q title=%q", a.conn.sideRename, a.conn.title("本地 broker"))
 	}
 
-	a.mockStartSideRename("本地 broker")
-	a.mock.conn.sideDraft = "预发 欧洲"
-	a.mockCommitSideRename()
+	a.startSideRename("本地 broker")
+	a.conn.sideDraft = "预发 欧洲"
+	a.commitSideRename()
 	tt.Frame()
-	if a.mock.conn.sideRename != "本地 broker" || !tt.HasText("已有同名连接「预发 欧洲」") {
+	if a.conn.sideRename != "本地 broker" || !tt.HasText("已有同名连接「预发 欧洲」") {
 		t.Errorf("重名也改了或没说原因; texts %q", tt.Texts())
 	}
 }
@@ -958,7 +959,7 @@ func TestConnectionMenu(t *testing.T) {
 	connectNow(a, tt)
 	// 看着一条没连的：内容区就没有顶栏的「断开」，画出来的「断开」只会是
 	// 菜单里的那个。
-	a.mockChooseConn("本地 broker")
+	a.chooseConn("本地 broker")
 	tt.Frame()
 	// 菜单画在窗口里（PopoverMenu），不是系统菜单：查的是画出来的字。
 	if err := tt.RightClick("预发 欧洲"); err != nil {
@@ -975,7 +976,7 @@ func TestConnectionMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.mock.conn.session("预发 欧洲").phase != connDropped {
+	if a.conn.session("预发 欧洲").phase != connDropped {
 		t.Error("菜单的断开没断开")
 	}
 
@@ -991,11 +992,11 @@ func TestConnectionMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if ph := a.mock.conn.session("预发 欧洲").phase; ph != connConnecting {
+	if ph := a.conn.session("预发 欧洲").phase; ph != connConnecting {
 		t.Errorf("菜单的重新连接没在连: phase %v", ph)
 	}
-	if a.mock.conn.sel != "本地 broker" {
-		t.Errorf("从菜单连别的连接，把看着的换成了 %q", a.mock.conn.sel)
+	if a.conn.sel != "本地 broker" {
+		t.Errorf("从菜单连别的连接，把看着的换成了 %q", a.conn.sel)
 	}
 
 	// 没连过的：连接、复制、重命名、删除。
@@ -1010,8 +1011,8 @@ func TestConnectionMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.mock.conn.sideRename != "已下线的 broker" {
-		t.Errorf("菜单的重命名没打开改名: %q", a.mock.conn.sideRename)
+	if a.conn.sideRename != "已下线的 broker" {
+		t.Errorf("菜单的重命名没打开改名: %q", a.conn.sideRename)
 	}
 }
 
@@ -1038,7 +1039,7 @@ func menuLabels(tt *ui.Tester) []string {
 // 和新建的一样不留。
 func TestCopyConnection(t *testing.T) {
 	a, tt := connectApp(t, "本地 broker")
-	m := &a.mock.conn
+	m := &a.conn
 	src := *m.session("预发 欧洲")
 	if err := tt.RightClick("预发 欧洲"); err != nil {
 		t.Fatal(err)
@@ -1073,12 +1074,12 @@ func TestCopyConnection(t *testing.T) {
 
 	// 再复制一次：名字不和上一个副本撞。
 	cp.form.host = "changed" // 动过，切走也留着
-	a.mockCopyConn("预发 欧洲")
+	a.copyConn("预发 欧洲")
 	if n := m.cur().form.Name; n != "预发 欧洲 副本 2" {
 		t.Errorf("第二个副本名 %q", n)
 	}
 	second := m.sel
-	a.mockChooseConn("本地 broker")
+	a.chooseConn("本地 broker")
 	if m.session(second) != nil {
 		t.Error("没动过的副本切走后还留着")
 	}
@@ -1141,7 +1142,7 @@ func TestMoreButtonShowsOnHover(t *testing.T) {
 func TestComposerSendsOnCmdEnter(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	n := len(s.msgs)
 	if err := tt.Click("消息内容"); err != nil {
 		t.Fatal(err)
@@ -1167,7 +1168,7 @@ func TestComposerSendsOnCmdEnter(t *testing.T) {
 func TestMoreMenuStaysInTheSidebarAndCanBeChosen(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockChooseConn("本地 broker") // 内容区没有顶栏的「断开」
+	a.chooseConn("本地 broker") // 内容区没有顶栏的「断开」
 	tt.Frame()
 	row, _ := tt.Find("预发 欧洲")
 	tt.Move(row.X+row.W/2, row.Y+row.H/2)
@@ -1201,7 +1202,7 @@ func TestMoreMenuStaysInTheSidebarAndCanBeChosen(t *testing.T) {
 	}
 	tt.ClickAt(tx, ty)
 	tt.Frame()
-	if a.mock.conn.session("预发 欧洲").phase != connDropped {
+	if a.conn.session("预发 欧洲").phase != connDropped {
 		t.Error("点菜单里的断开没断开")
 	}
 	if _, ok := tt.Find("连接操作"); ok {
@@ -1246,7 +1247,7 @@ func TestMoreMenuFitsAnySidebarWidth(t *testing.T) {
 func TestMoreMenuKeys(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockChooseConn("本地 broker")
+	a.chooseConn("本地 broker")
 	tt.Frame()
 	row, _ := tt.Find("预发 欧洲")
 	tt.Move(row.X+row.W/2, row.Y+row.H/2)
@@ -1256,7 +1257,7 @@ func TestMoreMenuKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	m := &a.mock.conn
+	m := &a.conn
 	if m.menu.hi != -1 {
 		t.Fatalf("刚打开就高亮了第 %d 项", m.menu.hi)
 	}
@@ -1310,16 +1311,17 @@ func TestMoreMenuKeys(t *testing.T) {
 func TestConnectOpensOnTheFirstSavedConnection(t *testing.T) {
 	a := &app{section: "connect"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1100, 700)
-	m := &a.mock.conn
-	if m.sel != mockConns[0].Name {
-		t.Errorf("进来选中的是 %q，应为第一条保存的 %q", m.sel, mockConns[0].Name)
+	m := &a.conn
+	if m.sel != fakeConns[0].Name {
+		t.Errorf("进来选中的是 %q，应为第一条保存的 %q", m.sel, fakeConns[0].Name)
 	}
 	if tt.HasText("新连接") || tt.HasText("未保存") {
 		t.Errorf("一进来侧栏就有一条未保存的新连接: %q", tt.Texts())
 	}
-	if len(m.ids()) != len(mockConns) {
-		t.Errorf("侧栏 %d 条连接，应只有保存的 %d 条", len(m.ids()), len(mockConns))
+	if len(m.ids()) != len(fakeConns) {
+		t.Errorf("侧栏 %d 条连接，应只有保存的 %d 条", len(m.ids()), len(fakeConns))
 	}
 
 	// 一条保存的都没有：开一张空白表单，页面不空着。
@@ -1336,7 +1338,7 @@ func TestConnectOpensOnTheFirstSavedConnection(t *testing.T) {
 // 里不输就离开，还是原来那个；输了就替换它，保存后又成一排点。
 func TestSavedPasswordShowsAFixedMask(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	m := &a.mock.conn
+	m := &a.conn
 	s := m.cur()
 	if !s.passKept || s.pass != "" {
 		t.Fatalf("保存了密码的连接没用上它: kept=%v pass=%q", s.passKept, s.pass)
@@ -1395,7 +1397,7 @@ func TestSavedPasswordShowsAFixedMask(t *testing.T) {
 	if !m.formChanged() {
 		t.Error("换了密码却不能保存")
 	}
-	a.mockSaveConn()
+	a.saveConn()
 	tt.Frame()
 	if m.secrets["预发 欧洲"] != "new-pw" || !s.passKept || s.pass != "" {
 		t.Errorf("保存后: secret=%q kept=%v pass=%q", m.secrets["预发 欧洲"], s.passKept, s.pass)
@@ -1408,7 +1410,7 @@ func TestSavedPasswordShowsAFixedMask(t *testing.T) {
 func TestMoreMenuHighlightFollowsThePointerAtOnce(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(a, tt)
-	a.mockChooseConn("本地 broker") // 「断开」只在菜单里：第一项找得到
+	a.chooseConn("本地 broker") // 「断开」只在菜单里：第一项找得到
 	tt.Frame()
 	row, _ := tt.Find("预发 欧洲")
 	tt.Move(row.X+row.W/2, row.Y+row.H/2)
@@ -1471,7 +1473,7 @@ func findIn(tt *ui.Tester, s string, r ui.Rect) (ui.Rect, bool) {
 // 连接页的数字框（端口、Keep Alive 这类）只收数字，和环境页一样。
 func TestConnNumberFieldsTakeDigitsOnly(t *testing.T) {
 	a, tt := connectApp(t, "")
-	f := &a.mock.conn.cur().form
+	f := &a.conn.cur().form
 	typeAfter := func(caption, text string) {
 		t.Helper()
 		r, ok := tt.Find(caption)
@@ -1489,7 +1491,7 @@ func TestConnNumberFieldsTakeDigitsOnly(t *testing.T) {
 	if f.port != "1883" {
 		t.Errorf("端口应只留下数字 1883，得到 %q", f.port)
 	}
-	a.mock.conn.cur().groups.session = true // 展开「会话」那一组
+	a.conn.cur().groups.session = true // 展开「会话」那一组
 	tt.Frame()
 	tt.Advance(time.Second) // 等展开的动画走完
 	tt.Frame()

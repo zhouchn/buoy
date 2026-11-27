@@ -20,22 +20,23 @@ func connLibApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{lib: testLibrary(t), section: "connect"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1100, 900)
 	return a, tt
 }
 
 // saveNew fills a new connection's address and saves it under name.
-func saveNew(t *testing.T, a *app, tt *ui.Tester, name string, mod func(*mockConn)) *connSession {
+func saveNew(t *testing.T, a *app, tt *ui.Tester, name string, mod func(*connParams)) *connSession {
 	t.Helper()
-	a.mockNewConn()
-	s := a.mock.conn.cur()
+	a.newConn()
+	s := a.conn.cur()
 	s.form.Name, s.form.host, s.form.port = name, "localhost", "8083"
 	s.form.transport = transWS
 	if mod != nil {
 		mod(&s.form)
 	}
 	tt.Frame()
-	a.mockSaveConn()
+	a.saveConn()
 	tt.Frame()
 	if s.formErr != "" {
 		t.Fatalf("保存失败: %s", s.formErr)
@@ -45,7 +46,7 @@ func saveNew(t *testing.T, a *app, tt *ui.Tester, name string, mod func(*mockCon
 
 func TestSavedConnectionPersists(t *testing.T) {
 	a, tt := connLibApp(t)
-	if n := len(a.mock.conn.saved); n != 0 {
+	if n := len(a.conn.saved); n != 0 {
 		t.Fatalf("有数据目录时不该再有演示连接，得到 %d 条", n)
 	}
 	saveNew(t, a, tt, "本机 ws", nil)
@@ -56,6 +57,7 @@ func TestSavedConnectionPersists(t *testing.T) {
 
 	b := &app{lib: a.lib, section: "connect"}
 	b.mock = newMockState()
+	b.conn = newConnState()
 	tb := ui.NewTester(b.view, 1100, 900)
 	if !tb.HasText("本机 ws") {
 		t.Errorf("重开后侧栏应有它; texts %q", tb.Texts())
@@ -65,14 +67,14 @@ func TestSavedConnectionPersists(t *testing.T) {
 func TestConnectionPasswordUsesConnKey(t *testing.T) {
 	a, tt := connLibApp(t)
 	withKeychain(a)
-	s := saveNew(t, a, tt, "带密码", func(cn *mockConn) { cn.username = "u" })
+	s := saveNew(t, a, tt, "带密码", func(cn *connParams) { cn.username = "u" })
 	s.pass = "pw1"
-	a.mockSaveConn()
+	a.saveConn()
 	key := paramset.ConnPasswordKey(s.id)
 	if got := storedPassword(t, a, key); got != "pw1" {
 		t.Fatalf("%s = %q", key, got)
 	}
-	a.mock.conn.remove(s.id)
+	a.conn.remove(s.id)
 	if got := storedPassword(t, a, key); got != "" {
 		t.Errorf("删了连接，密码还在: %q", got)
 	}
@@ -84,9 +86,9 @@ func TestConnectionPasswordUsesConnKey(t *testing.T) {
 func TestProtectedConnectionPasswordKeychainOnly(t *testing.T) {
 	a, tt := connLibApp(t)
 	kc := withKeychain(a)
-	s := saveNew(t, a, tt, "生产", func(cn *mockConn) { cn.username, cn.Protected = "u", true })
+	s := saveNew(t, a, tt, "生产", func(cn *connParams) { cn.username, cn.Protected = "u", true })
 	s.pass = "prod-pw"
-	a.mockSaveConn()
+	a.saveConn()
 	key := paramset.ConnPasswordKey(s.id)
 	if _, ok := kc[key]; !ok || fileHas(t, a, "prod-pw") {
 		t.Errorf("受保护连接的密码应只在钥匙串: keychain %v, 文件里有 = %v", kc, fileHas(t, a, "prod-pw"))
@@ -95,11 +97,11 @@ func TestProtectedConnectionPasswordKeychainOnly(t *testing.T) {
 
 func TestProtectedConnectionPublishNeedsUnlock(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	a.mock.conn.cur().form.Protected = true
+	a.conn.cur().form.Protected = true
 	connectNow(a, tt)
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	before := len(s.msgs)
-	a.mockPublish(time.Now())
+	a.publish(time.Now())
 	if len(s.msgs) != before {
 		t.Fatal("没解锁就发出去了")
 	}
@@ -108,7 +110,7 @@ func TestProtectedConnectionPublishNeedsUnlock(t *testing.T) {
 		t.Errorf("受保护连接应有「%s」; texts %q", msgUnlockThisRun(), tt.Texts())
 	}
 	s.unlocked = true
-	a.mockPublish(time.Now())
+	a.publish(time.Now())
 	if len(s.msgs) == before {
 		t.Error("解锁后应能发")
 	}
@@ -116,14 +118,14 @@ func TestProtectedConnectionPublishNeedsUnlock(t *testing.T) {
 
 func TestConnectionFromDeletedEnvShowsNoSource(t *testing.T) {
 	a, tt := connLibApp(t)
-	saveNew(t, a, tt, "来自已删环境", func(cn *mockConn) { cn.FromEnv = "gone" })
-	saveNew(t, a, tt, "来自 alpha", func(cn *mockConn) { cn.FromEnv = "alpha" })
+	saveNew(t, a, tt, "来自已删环境", func(cn *connParams) { cn.FromEnv = "gone" })
+	saveNew(t, a, tt, "来自 alpha", func(cn *connParams) { cn.FromEnv = "alpha" })
 	tt.Frame()
 	alpha, _ := a.lib.Cfg.Environment("alpha")
 	if !tt.HasText(msgFromEnvLabel(alpha.DisplayName())) {
 		t.Errorf("应显示来源环境; texts %q", tt.Texts())
 	}
-	a.mockChooseConn(a.mock.conn.saved[0].ID)
+	a.chooseConn(a.conn.saved[0].ID)
 	tt.Frame()
 	for _, s := range tt.Texts() {
 		if s == msgFromEnvLabel("gone") {
@@ -134,7 +136,7 @@ func TestConnectionFromDeletedEnvShowsNoSource(t *testing.T) {
 
 func TestConnectionFormHasNoEnhancedAuth(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	a.mock.conn.cur().groups.props = true
+	a.conn.cur().groups.props = true
 	tt.Frame()
 	for _, gone := range []string{"认证方法", "认证数据"} {
 		if tt.HasText(gone) {
@@ -147,23 +149,24 @@ func TestConnectionFormHasNoEnhancedAuth(t *testing.T) {
 func TestSavedConnectionGetsItsOwnID(t *testing.T) {
 	a, tt := connLibApp(t)
 	withKeychain(a)
-	s := saveNew(t, a, tt, "第一条", func(cn *mockConn) { cn.username = "u" })
+	s := saveNew(t, a, tt, "第一条", func(cn *connParams) { cn.username = "u" })
 	s.pass = "pw1"
-	a.mockSaveConn()
-	first := a.mock.conn.saved[0].ID
+	a.saveConn()
+	first := a.conn.saved[0].ID
 	if !strings.HasPrefix(first, "c-") {
 		t.Fatalf("保存的连接 ID = %q，应由 config.NewConnectionID 给", first)
 	}
 
 	b := &app{lib: a.lib, section: "connect", api: a.api}
 	b.mock = newMockState()
+	b.conn = newConnState()
 	tb := ui.NewTester(b.view, 1100, 900)
-	b.mockNewConn()
-	if b.mock.conn.cur().id == first || b.mock.conn.isSaved(b.mock.conn.cur().id) {
+	b.newConn()
+	if b.conn.cur().id == first || b.conn.isSaved(b.conn.cur().id) {
 		t.Fatalf("新草稿撞上了保存的连接 %q", first)
 	}
 	saveNew(t, b, tb, "第二条", nil)
-	if n := len(b.mock.conn.saved); n != 2 {
+	if n := len(b.conn.saved); n != 2 {
 		t.Fatalf("应有两条保存的连接，得到 %d", n)
 	}
 	if got := storedPassword(t, b, paramset.ConnPasswordKey(first)); got != "pw1" {
@@ -175,7 +178,7 @@ func TestSavedConnectionGetsItsOwnID(t *testing.T) {
 func TestRenameSavedConnectionPersists(t *testing.T) {
 	a, tt := connLibApp(t)
 	s := saveNew(t, a, tt, "旧名", nil)
-	if err := a.mock.conn.rename(s.id, "新名"); err != "" {
+	if err := a.conn.rename(s.id, "新名"); err != "" {
 		t.Fatal(err)
 	}
 	conns, _ := config.LoadConnections(a.lib.Dir)
@@ -187,12 +190,12 @@ func TestRenameSavedConnectionPersists(t *testing.T) {
 // 连接页从 5 切到 3.1.1 保存：内存与文件一致，并说明清掉了几项（review #3）。
 func TestConnectionSaveClearsV5AndSaysSo(t *testing.T) {
 	a, tt := connLibApp(t)
-	s := saveNew(t, a, tt, "v5", func(cn *mockConn) { cn.expiry = "60" })
+	s := saveNew(t, a, tt, "v5", func(cn *connParams) { cn.expiry = "60" })
 	s.form.protocol = mqttV311
-	a.mockSaveConn()
+	a.saveConn()
 	tt.Frame()
-	if s.form.expiry != "" || a.mock.conn.saved[0].expiry != "" {
-		t.Errorf("清掉的值还留在内存: form %q saved %q", s.form.expiry, a.mock.conn.saved[0].expiry)
+	if s.form.expiry != "" || a.conn.saved[0].expiry != "" {
+		t.Errorf("清掉的值还留在内存: form %q saved %q", s.form.expiry, a.conn.saved[0].expiry)
 	}
 	if !tt.HasText(msgClearedV5(1)) {
 		t.Errorf("应说明清掉了 1 项; texts %q", tt.Texts())
@@ -207,23 +210,23 @@ func TestConnectionSaveClearsV5AndSaysSo(t *testing.T) {
 func TestRemoveKeepsConnectionWhenFileCannotBeWritten(t *testing.T) {
 	a, tt := connLibApp(t)
 	withKeychain(a)
-	s := saveNew(t, a, tt, "留着", func(cn *mockConn) { cn.username = "u" })
+	s := saveNew(t, a, tt, "留着", func(cn *connParams) { cn.username = "u" })
 	s.pass = "pw"
-	a.mockSaveConn()
+	a.saveConn()
 	id := s.id
 	if err := os.Chmod(a.lib.Dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(a.lib.Dir, 0o755) })
-	a.mock.conn.remove(id)
-	if !a.mock.conn.isSaved(id) {
+	a.conn.remove(id)
+	if !a.conn.isSaved(id) {
 		t.Error("文件没写成，连接却从列表里没了")
 	}
 	if storedPassword(t, a, paramset.ConnPasswordKey(id)) != "pw" {
 		t.Error("文件没写成，密码却删了")
 	}
-	if a.mock.conn.loadErr != "" || a.mock.conn.saveErr == "" {
-		t.Errorf("应报保存失败而不是读取失败: loadErr %q saveErr %q", a.mock.conn.loadErr, a.mock.conn.saveErr)
+	if a.conn.loadErr != "" || a.conn.saveErr == "" {
+		t.Errorf("应报保存失败而不是读取失败: loadErr %q saveErr %q", a.conn.loadErr, a.conn.saveErr)
 	}
 }
 
@@ -235,16 +238,17 @@ func TestUnreadableConnectionsFileBlocksSaving(t *testing.T) {
 	}
 	a := &app{lib: lib, section: "connect"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1100, 900)
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	s.form.host, s.form.port = "h", "1883"
-	a.mockSaveConn()
+	a.saveConn()
 	tt.Frame()
-	if len(a.mock.conn.saved) != 0 || s.formErr == "" {
-		t.Errorf("读不出来时不该存: saved %d err %q", len(a.mock.conn.saved), s.formErr)
+	if len(a.conn.saved) != 0 || s.formErr == "" {
+		t.Errorf("读不出来时不该存: saved %d err %q", len(a.conn.saved), s.formErr)
 	}
-	a.mock.conn.remove(s.id)
-	if a.mock.conn.loadErr == "" {
+	a.conn.remove(s.id)
+	if a.conn.loadErr == "" {
 		t.Error("删一条草稿把「读不出来」的提示也删了")
 	}
 }
@@ -270,8 +274,8 @@ func TestConnectionPageDoesNotReadPasswordsEveryFrame(t *testing.T) {
 	a, tt := connLibApp(t)
 	saveNew(t, a, tt, "无密码", nil)
 	cp := &countingPasswords{pw: map[string]string{}}
-	a.mock.conn.store.pw = func() connPasswords { return cp }
-	a.mock.conn.forgetSecrets()
+	a.conn.store.pw = func() connPasswords { return cp }
+	a.conn.forgetSecrets()
 	for i := 0; i < 5; i++ {
 		tt.Frame()
 	}
@@ -288,9 +292,9 @@ func TestConnStoreRetriesAfterReload(t *testing.T) {
 	if err := os.WriteFile(path, []byte("connections: [\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.mock.conn.loadedDir = "" // 让下一帧按坏文件读
+	a.conn.loadedDir = "" // 让下一帧按坏文件读
 	tt.Frame()
-	if a.mock.conn.loadErr == "" {
+	if a.conn.loadErr == "" {
 		t.Fatal("坏文件应有 loadErr")
 	}
 	ok := "connections:\n  - id: c1\n    name: 修好了\n    connect:\n      host: h\n      port: 1883\n      protocol: \"5\"\n"
@@ -300,8 +304,8 @@ func TestConnStoreRetriesAfterReload(t *testing.T) {
 	t.Setenv("BUOY_DATA_DIR", a.lib.Dir)
 	a.reload()
 	tt.Frame()
-	if a.mock.conn.loadErr != "" || len(a.mock.conn.saved) != 1 {
-		t.Errorf("重新载入后应读到连接: err %q saved %d", a.mock.conn.loadErr, len(a.mock.conn.saved))
+	if a.conn.loadErr != "" || len(a.conn.saved) != 1 {
+		t.Errorf("重新载入后应读到连接: err %q saved %d", a.conn.loadErr, len(a.conn.saved))
 	}
 }
 
@@ -310,15 +314,15 @@ func TestConnStoreRetriesAfterReload(t *testing.T) {
 func TestSwitchDirKeepsDrafts(t *testing.T) {
 	a, tt := connLibApp(t)
 	saveNew(t, a, tt, "A 的连接", nil)
-	a.mockNewConn()
-	draft := a.mock.conn.cur()
+	a.newConn()
+	draft := a.conn.cur()
 	draft.form.host = "half-typed.local"
 	id := draft.id
 	tt.Frame()
 
 	a.lib = testLibrary(t) // 另一个目录
 	tt.Frame()
-	m := &a.mock.conn
+	m := &a.conn
 	if s := m.session(id); s == nil || s.form.host != "half-typed.local" {
 		t.Fatalf("草稿丢了: %+v", s)
 	}

@@ -132,9 +132,9 @@ func TestConnDraftConcreteChecksTemplates(t *testing.T) {
 // 存连接时模板错在表单这一层就拦下，描红 Client ID。
 func TestSaveConnMarksTemplateField(t *testing.T) {
 	a, _ := connectApp(t, "预发 欧洲")
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	s.form.clientID = "{{params.sn}}"
-	a.mockSaveConn()
+	a.saveConn()
 	if s.formErrField != "clientId" {
 		t.Errorf("formErrField = %q，要 clientId（err %q）", s.formErrField, s.formErr)
 	}

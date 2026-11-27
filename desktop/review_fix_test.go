@@ -21,13 +21,13 @@ func TestReloadRetryKeepsDrafts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BUOY_DATA_DIR", a.lib.Dir)
-	a.mock.conn.loadedDir = "" // 让下一帧按坏文件读
+	a.conn.loadedDir = "" // 让下一帧按坏文件读
 	tt.Frame()
-	if a.mock.conn.loadErr == "" {
+	if a.conn.loadErr == "" {
 		t.Fatal("坏文件应有 loadErr")
 	}
-	a.mockNewConn()
-	draft := a.mock.conn.cur()
+	a.newConn()
+	draft := a.conn.cur()
 	draft.form.host = "half-typed.local"
 	id := draft.id
 	ok := "connections:\n  - id: c1\n    name: 修好了\n    connect:\n      host: h\n      port: 1883\n      protocol: \"5\"\n"
@@ -36,10 +36,10 @@ func TestReloadRetryKeepsDrafts(t *testing.T) {
 	}
 	a.reload()
 	tt.Frame()
-	if len(a.mock.conn.saved) != 1 {
-		t.Fatalf("应读到修好的连接: %d (%q)", len(a.mock.conn.saved), a.mock.conn.loadErr)
+	if len(a.conn.saved) != 1 {
+		t.Fatalf("应读到修好的连接: %d (%q)", len(a.conn.saved), a.conn.loadErr)
 	}
-	if s := a.mock.conn.sessions[id]; s == nil || s.form.host != "half-typed.local" {
+	if s := a.conn.sessions[id]; s == nil || s.form.host != "half-typed.local" {
 		t.Errorf("草稿丢了: %+v", s)
 	}
 }
@@ -91,11 +91,11 @@ func TestOutlineNeedsAField(t *testing.T) {
 // review M1：错在收起的组里（TLS、会话、遗嘱）时，把那一组打开，描红才看得见。
 func TestSaveConnOpensGroupOfErrorField(t *testing.T) {
 	a, _ := connectApp(t, "预发 欧洲")
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	s.form.transport = transMQTTS
 	s.form.caFile = "{{params.ca}}"
 	s.groups = connGroups{}
-	a.mockSaveConn()
+	a.saveConn()
 	if s.formErrField != "tlsOptions.caFile" || !s.groups.tls {
 		t.Errorf("errField %q，TLS 组开着 %v", s.formErrField, s.groups.tls)
 	}
@@ -121,7 +121,7 @@ func TestReproduceKeepsNoPasswordNote(t *testing.T) {
 		t.Fatal(blocked)
 	}
 	e, _ := cfg.Environment("alpha")
-	note := a.mock.conn.cur().note
+	note := a.conn.cur().note
 	if !strings.Contains(note, msgNoPasswordForEnv(e.DisplayName())) || !strings.Contains(note, msgCorrelationByHand()) {
 		t.Errorf("两句提示都要在: %q", note)
 	}

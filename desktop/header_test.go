@@ -17,6 +17,7 @@ func TestPageTitleSitsInTheTitleBarRow(t *testing.T) {
 	for _, it := range sidebarItems {
 		a := &app{section: it.id, lib: matrixLibrary(t), sidebarHidden: true}
 		a.mock = newMockState()
+		a.conn = newConnState()
 		tt := ui.NewTester(a.view, 1100, 360)
 		tt.SetTitleBar(bar)
 		tt.Frame()
@@ -52,6 +53,7 @@ func TestToolbarRowIsLevelWithTheWindowControls(t *testing.T) {
 	bar := ui.TitleBar{Height: 40, Left: 84}
 	a := &app{section: "reports", lib: matrixLibrary(t)}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1100, 500)
 	tt.SetTitleBar(bar)
 	tt.Frame()

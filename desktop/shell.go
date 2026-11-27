@@ -47,6 +47,7 @@ func (a *app) view(c *ui.Context) {
 	// 连接页的保存的连接跟着数据目录走：打开了数据目录就从它的
 	// connections.yaml 读，侧栏和内容区读到的是同一份。
 	a.mock.ensure()
+	a.conn.ensure()
 	a.attachConnStore()
 
 	// AlignItems(Stretch)：没有它，侧栏按自身内容高度收缩并被竖直居中，
@@ -191,8 +192,8 @@ func (a *app) reload() {
 	a.stopHealthChecks()
 	// connections.yaml 上次读不出来：重新载入就是人修好了文件来看的，再读一次
 	// （attachConnStore 只在目录变了时读）。
-	if a.mock.conn.loadErr != "" {
-		a.mock.conn.reread = true
+	if a.conn.loadErr != "" {
+		a.conn.reread = true
 	}
 	*a = app{
 		lib:      lib,
@@ -203,6 +204,7 @@ func (a *app) reload() {
 		services: a.services,
 		// mock 是窗口级的草稿（连接台的输入框等），不属于载入的数据。
 		mock: a.mock,
+		conn: a.conn,
 		// tok 是本帧的视觉决定，窗口级的；reload 可能在帧中途被调用，
 		// 丢掉它会让这一帧剩下的部分退回默认字阶。
 		tok: a.tok,
@@ -294,8 +296,8 @@ func (a *app) toolbar(c *ui.Context) {
 func (a *app) pageTitle() string {
 	switch a.section {
 	case "connect":
-		a.mock.ensure()
-		return a.mock.conn.title(a.mock.conn.cur().id)
+		a.conn.ensure()
+		return a.conn.title(a.conn.cur().id)
 	case "cases":
 		a.mock.ensure()
 		if mc, ok := mockFindCase(a.mock.caseSel); ok {
@@ -309,15 +311,15 @@ func (a *app) pageTitle() string {
 // pageHeading draws pageTitle in the toolbar. 它会被挤：窗口窄、报告页右边
 // 又有一排运行控件时，标题先省略，按钮不让。
 //
-// 连接页的标题点了能改名（mockConnTitle），只在表单那一屏：连上以后那一屏
+// 连接页的标题点了能改名（connTitle），只在表单那一屏：连上以后那一屏
 // 是消息流，改名不是那时要做的事，侧栏里照样能改。报告页标题旁跟着这份
 // 报告的状态（运行中、已取消……），说的是同一件事。
 func (a *app) pageHeading(c *ui.Context) {
 	if a.section == "connect" {
-		a.mock.ensure()
+		a.conn.ensure()
 	}
-	if a.section == "connect" && !a.mock.conn.cur().showsSession() {
-		a.mockConnTitle(c)
+	if a.section == "connect" && !a.conn.cur().showsSession() {
+		a.connTitle(c)
 		return
 	}
 	ui.Text(c, a.pageTitle()).FontSize(a.t().Text.Title).Bold().SingleLine().Shrink(1).MinWidth(0)
@@ -452,7 +454,7 @@ func (a *app) toggleParamSet(id string) {
 func (a *app) main(c *ui.Context) {
 	// 「连接」不读载入的数据，载入的警告与它无关，也不该挤在它上面。
 	if a.section == "connect" {
-		a.mockConnect(c)
+		a.connectPage(c)
 		return
 	}
 	// 载入警告自成一块，和下面的页标题隔开：原先一行行直接贴在标题上方，

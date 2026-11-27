@@ -98,28 +98,28 @@ func (a *app) paramSetByID(id string) (paramset.Set, bool) {
 // sessionFromEnv is the connection environment envID gives with set setID,
 // and its password, or why it cannot be made. note is something to say on
 // the session that does not stop it: a user name with no password kept.
-func (a *app) sessionFromEnv(envID, setID string) (cn mockConn, pw, note, blocked string) {
+func (a *app) sessionFromEnv(envID, setID string) (cn connParams, pw, note, blocked string) {
 	e, ok := a.lib.Cfg.Environment(envID)
 	if !ok {
-		return mockConn{}, "", "", msgEnvGone()
+		return connParams{}, "", "", msgEnvGone()
 	}
 	set, ok := a.paramSetByID(setID)
 	if !ok {
-		return mockConn{}, "", "", msgSetGone()
+		return connParams{}, "", "", msgSetGone()
 	}
 	if !set.Applies(e.ID) {
-		return mockConn{}, "", "", msgSetNotApplicable(paramSetLabel(set), e.DisplayName())
+		return connParams{}, "", "", msgSetNotApplicable(paramSetLabel(set), e.DisplayName())
 	}
 	mp := &memPasswords{src: a.passwords()}
 	const id = "draft"
 	conn, blocked, err := engine.ConnectionFromEnv(e, set, engine.SysEnv(), id, mp, a.lib.Cfg.ClientIDPrefix)
 	if err != nil {
-		return mockConn{}, "", "", err.Error() // 读密码出错；「没有密码」不算错，下面另说
+		return connParams{}, "", "", err.Error() // 读密码出错；「没有密码」不算错，下面另说
 	}
 	if blocked != "" {
-		return mockConn{}, "", "", blocked
+		return connParams{}, "", "", blocked
 	}
-	cn = mockConnOf(conn)
+	cn = connParamsOf(conn)
 	cn.ID = ""
 	pw, kept := mp.got[paramset.ConnPasswordKey(id)]
 	if conn.Connect.Username != "" && !kept {
@@ -136,7 +136,7 @@ func (a *app) openInWorkbench(envID, setID string) (blocked string) {
 		return blocked
 	}
 	a.mock.ensure()
-	m := &a.mock.conn
+	m := &a.conn
 	id := m.newDraft(cn)
 	s := m.session(id)
 	s.pass, s.initPass = pw, pw
@@ -294,7 +294,7 @@ func (a *app) reproduce(rep reportView, k cellKey) (blocked string) {
 	if blocked := a.openInWorkbench(k.EnvID, k.ParamSetID); blocked != "" {
 		return blocked
 	}
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	s.prefilled = true
 	i := len(run.Steps) - 1
 	for j, st := range run.Steps {
@@ -339,7 +339,7 @@ func (a *app) reproduce(rep reportView, k cellKey) (blocked string) {
 		s.addNote(msgTopicUnrendered(tmpl))
 		return ""
 	}
-	s.subs = []mockSub{{Topic: topic, QoS: 1}}
+	s.subs = []fakeSub{{Topic: topic, QoS: 1}}
 	return ""
 }
 

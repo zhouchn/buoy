@@ -22,6 +22,7 @@ func TestNoSectionIsClippedByTheWindowEdge(t *testing.T) {
 	for _, sec := range []string{"connect", "reports", "cases"} {
 		a := &app{section: sec, lib: testLibrary(t)}
 		a.mock = newMockState()
+		a.conn = newConnState()
 		tt := ui.NewTester(a.view, w, h)
 		img := tt.Image()
 
@@ -51,6 +52,7 @@ func TestSidebarFitsTheDefaultWindow(t *testing.T) {
 	const w, h = 960, 640
 	a := &app{section: "reports", lib: testLibrary(t)}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, w, h)
 
 	for _, it := range sidebarItems {

@@ -17,6 +17,7 @@ func TestSidebarIsFlatInWorkflowOrder(t *testing.T) {
 
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 960, 700)
 
 	var prev float32 = -1
@@ -51,6 +52,7 @@ func TestSidebarKeepsClearOfTheWindowControls(t *testing.T) {
 	const barHeight float32 = 52
 	a := &app{section: "reports", lib: testLibrary(t)}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 960, 640)
 	tt.SetTitleBar(ui.TitleBar{Height: barHeight, Left: 78})
 	tt.Frame()
@@ -69,6 +71,7 @@ func TestSidebarKeepsClearOfTheWindowControls(t *testing.T) {
 func TestFullScreenBandOnlyHoldsTheToggle(t *testing.T) {
 	a := &app{section: "reports", lib: testLibrary(t)}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 960, 640)
 
 	toggle, ok := tt.Find(msgHideSidebar())
@@ -123,6 +126,7 @@ func TestSectionListFollowsTheSection(t *testing.T) {
 		t.Run(tc.section, func(t *testing.T) {
 			a := &app{lib: testLibrary(t), section: tc.section}
 			a.mock = newMockState()
+			a.conn = newConnState()
 			tt := ui.NewTester(a.view, 1100, 700)
 
 			// 下半部分的标题在侧栏里、且在导航之下。「参数集」「计划」「报告」
@@ -189,6 +193,7 @@ func TestSectionListFollowsTheSection(t *testing.T) {
 func TestNewButtonDoesNotChangeSelection(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "cases"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	before := a.mock.caseSel
 	tt := ui.NewTester(a.view, 1100, 700)
 	if err := tt.Click("新建用例"); err != nil {
@@ -204,6 +209,7 @@ func TestNewButtonDoesNotChangeSelection(t *testing.T) {
 func TestSidebarCanBeHiddenAndShown(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1100, 700)
 
 	if err := tt.Click(msgHideSidebar()); err != nil {
@@ -244,6 +250,7 @@ func TestSidebarToggleSitsBesideTheWindowControls(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &app{lib: testLibrary(t), section: "reports", sidebarHidden: tc.hidden}
 			a.mock = newMockState()
+			a.conn = newConnState()
 			tt := ui.NewTester(a.view, 1100, 700)
 			tt.SetTitleBar(tc.bar)
 			tt.Frame()
@@ -294,12 +301,13 @@ func TestReloadKeepsSidebarHidden(t *testing.T) {
 func TestChoosingASavedConnectionFillsTheForm(t *testing.T) {
 	a := &app{section: "connect"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1100, 700)
 	if err := tt.Click("本地 broker"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if f := a.mock.conn.cur().form; f.host != "127.0.0.1" || f.port != "1883" {
+	if f := a.conn.cur().form; f.host != "127.0.0.1" || f.port != "1883" {
 		t.Errorf("表单没换: host=%q port=%q", f.host, f.port)
 	}
 }
@@ -319,6 +327,7 @@ func TestSidebarHasNoLegacyGroup(t *testing.T) {
 	for _, sec := range []string{"reports", "connect", "cases"} {
 		a := &app{lib: testLibrary(t), section: sec}
 		a.mock = newMockState()
+		a.conn = newConnState()
 		tt := ui.NewTester(a.view, 1100, 700)
 		if tt.HasText("旧页面") {
 			t.Errorf("[%s] 还有「旧页面」组: %q", sec, tt.Texts())

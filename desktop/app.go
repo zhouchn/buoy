@@ -149,6 +149,9 @@ type app struct {
 	// forward. It disappears with mock.go once
 	// every section is wired to real data.
 	mock mockState
+	// conn is the 连接 page: the connections and one session each. Like mock
+	// it outlives a reload: live connections do not belong to the loaded data.
+	conn connState
 
 	// selectedCell is the cell the user clicked in the matrix to drill down
 	// into its swimlane. nil when no cell is selected. Declared here by the

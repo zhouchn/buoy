@@ -13,7 +13,7 @@ func main() {
 	ks := creds.NewKeychainStore(creds.KeychainService)
 	api := &API{creds: creds.Chain{ks}, keychain: ks}
 
-	a := &app{section: "reports", api: api, mock: newMockState()}
+	a := &app{section: "reports", api: api, mock: newMockState(), conn: newConnState()}
 	a.reload()
 	// reload 已经把旧位置的东西搬好了；从这里起 mygo 写的文件也落进数据目录。
 	useDataDir(a.lib.Dir)

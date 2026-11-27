@@ -51,7 +51,7 @@ func TestReproduceCarriesQoSRetain(t *testing.T) {
 	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
-	if s := a.mock.conn.cur(); s.pubQoS != 2 || !s.pubRetain {
+	if s := a.conn.cur(); s.pubQoS != 2 || !s.pubRetain {
 		t.Errorf("QoS %d retain %v", s.pubQoS, s.pubRetain)
 	}
 }
@@ -66,7 +66,7 @@ func TestReproduceCorrelationNotes(t *testing.T) {
 	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	if s.note != msgCorrelationByHand() || len(s.subs) != 0 {
 		t.Errorf("note %q subs %+v", s.note, s.subs)
 	}

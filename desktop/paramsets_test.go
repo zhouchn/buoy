@@ -26,6 +26,7 @@ func paramSetApp(t *testing.T, set paramset.Set) *app {
 	// 参数集是矩阵的「参数」视图，看的是透镜（第 2 期删掉了「参数集」页）。
 	a := &app{lib: lib, section: "reports", paramSetSel: set.ID, matrixMode: modeParams}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	if set.ID != "" {
 		a.setLens(set.ID)
 	}
@@ -130,6 +131,7 @@ func TestPlanPreflightIsPerEnvironment(t *testing.T) {
 	lib.Cfg.Environments = append(lib.Cfg.Environments, config.Environment{ID: "gamma"})
 	a := &app{lib: lib, section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1200, 700)
 	want := msgPlanPreflight(2, 1, 3, 4) // 2 条用例 × (alpha, beta) 适用
 	if !tt.HasText(want) {

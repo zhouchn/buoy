@@ -12,8 +12,8 @@ import (
 func tempSession(t *testing.T) (*app, *ui.Tester, *connSession) {
 	t.Helper()
 	a, tt := bridgeApp(t)
-	a.mockNewConn()
-	s := a.mock.conn.cur()
+	a.newConn()
+	s := a.conn.cur()
 	s.form.host, s.form.port, s.form.clientID, s.form.username = "lab.local", "1883", "SN1-buoy", "u"
 	s.pass = "pw"
 	return a, tt, s

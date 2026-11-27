@@ -26,18 +26,18 @@ func TestInPlaceEditsKeepTheirBox(t *testing.T) {
 	}{
 		{
 			name: "侧栏连接名", shown: "预发 欧洲", below: "已下线的 broker",
-			start: func(a *app) { a.mockStartSideRename("预发 欧洲") },
+			start: func(a *app) { a.startSideRename("预发 欧洲") },
 			fail: func(a *app) {
-				a.mock.conn.sideDraft = "本地 broker"
-				a.mockCommitSideRename()
+				a.conn.sideDraft = "本地 broker"
+				a.commitSideRename()
 			},
 		},
 		{
 			name: "连接页标题", shown: "重命名连接", below: "协议版本", isBox: true, inset: titlePadX,
-			start: func(a *app) { a.mockStartRename() },
+			start: func(a *app) { a.startRename() },
 			fail: func(a *app) {
-				a.mock.conn.cur().nameDraft = "本地 broker"
-				a.mockCommitRename()
+				a.conn.cur().nameDraft = "本地 broker"
+				a.commitRename()
 			},
 		},
 	}
@@ -97,10 +97,10 @@ func TestInPlaceEditLeftEmptyKeepsTheName(t *testing.T) {
 		start func(a *app)
 		open  func(a *app) bool
 	}{
-		{"侧栏连接名", func(a *app) { a.mockStartSideRename("预发 欧洲") },
-			func(a *app) bool { return a.mock.conn.sideRename != "" }},
-		{"连接页标题", func(a *app) { a.mockStartRename() },
-			func(a *app) bool { return a.mock.conn.cur().renaming }},
+		{"侧栏连接名", func(a *app) { a.startSideRename("预发 欧洲") },
+			func(a *app) bool { return a.conn.sideRename != "" }},
+		{"连接页标题", func(a *app) { a.startRename() },
+			func(a *app) bool { return a.conn.cur().renaming }},
 	}
 	ways := []struct {
 		name string
@@ -141,11 +141,11 @@ func TestInPlaceEditLeftEmptyKeepsTheName(t *testing.T) {
 				if site.open(a) {
 					t.Error("还在改名")
 				}
-				if got := a.mock.conn.title("预发 欧洲"); got != "预发 欧洲" {
+				if got := a.conn.title("预发 欧洲"); got != "预发 欧洲" {
 					t.Errorf("名字变成了 %q", got)
 				}
-				if i := a.mock.conn.savedIndex("预发 欧洲"); a.mock.conn.saved[i].Name != "预发 欧洲" {
-					t.Errorf("保存的名字变成了 %q", a.mock.conn.saved[i].Name)
+				if i := a.conn.savedIndex("预发 欧洲"); a.conn.saved[i].Name != "预发 欧洲" {
+					t.Errorf("保存的名字变成了 %q", a.conn.saved[i].Name)
 				}
 			})
 		}
@@ -155,7 +155,7 @@ func TestInPlaceEditLeftEmptyKeepsTheName(t *testing.T) {
 // 删光时框里的淡字就是原来的名字（不是地址，也不是「新连接」）。
 func TestInPlaceEditShowsTheOriginalWhenEmptied(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	a.mockStartRename()
+	a.startRename()
 	tt.Frame()
 	tt.Frame()
 	tt.TypeKey(ui.Cmd, ui.KeyA, "")
@@ -187,7 +187,7 @@ func TestInPlaceEditShowsTheOriginalWhenEmptied(t *testing.T) {
 	if _, full := ink(); faint <= full {
 		t.Errorf("删光后的字不比正常的淡：%d vs %d", faint, full)
 	}
-	if a.mock.conn.cur().nameDraft != "预发 欧洲" {
+	if a.conn.cur().nameDraft != "预发 欧洲" {
 		t.Fatal("没打进去")
 	}
 }

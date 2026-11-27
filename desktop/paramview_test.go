@@ -16,6 +16,7 @@ func paramViewApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	a.lib.ParamSets = []paramset.Set{
 		{ID: "s1", Name: "固件 2.1", Params: map[string]string{"fw": "2.1"}},
 		{ID: "s2", Name: "固件 2.2", Params: map[string]string{"fw": "2.2"}},

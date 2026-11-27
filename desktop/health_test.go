@@ -82,6 +82,7 @@ func TestHealthCheckDoesNotBlockTheView(t *testing.T) {
 	}()
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	a.lib.Cfg.ConnectTimeoutMS = 2000
 	pointEnv(t, a, "alpha", "127.0.0.1", l.Addr().(*net.TCPAddr).Port)
 	tt := ui.NewTester(a.view, 1100, 700)
@@ -137,6 +138,7 @@ func TestHealthStale(t *testing.T) {
 func TestToolbarHasHealthCheckOnMatrixOnly(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	tt := ui.NewTester(a.view, 1100, 700)
 	if !tt.HasText(msgHealthCheck()) {
 		t.Errorf("矩阵页工具栏应有巡检: %q", tt.Texts())
@@ -153,6 +155,7 @@ func TestAutoHealthCheckOnOpen(t *testing.T) {
 	t.Cleanup(func() { autoHealthCheckEnabled = false })
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	for i := range a.lib.Cfg.Environments {
 		a.lib.Cfg.Environments[i].Connect = config.ConnectParams{Host: "127.0.0.1", Port: 1, Protocol: "5"}
 	}
@@ -181,6 +184,7 @@ func TestAutoHealthCheckOnlyOnEnteringMatrix(t *testing.T) {
 	t.Cleanup(func() { autoHealthCheckEnabled = false })
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	old := time.Now().Add(-6 * time.Minute)
 	a.health = map[string]envHealth{}
 	for _, e := range a.lib.Cfg.Environments {
@@ -209,6 +213,7 @@ func TestAutoHealthCheckOnlyOnEnteringMatrix(t *testing.T) {
 func TestAutoHealthCheckDisabledFlag(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
+	a.conn = newConnState()
 	ui.NewTester(a.view, 1100, 700)
 	if len(a.health) != 0 {
 		t.Errorf("测试里关掉自动巡检后不该拨号: %+v", a.health)

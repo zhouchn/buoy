@@ -36,16 +36,16 @@ func TestOpenInWorkbenchFromEnv(t *testing.T) {
 	if blocked := a.openInWorkbench("alpha", "s1"); blocked != "" {
 		t.Fatal(blocked)
 	}
-	s := a.mock.conn.cur()
-	if a.section != "connect" || s.form.clientID != "SN7-buoy" || s.form.FromEnv != "alpha" || a.mock.conn.isSaved(s.id) {
-		t.Errorf("section %q form %+v saved %v", a.section, s.form, a.mock.conn.isSaved(s.id))
+	s := a.conn.cur()
+	if a.section != "connect" || s.form.clientID != "SN7-buoy" || s.form.FromEnv != "alpha" || a.conn.isSaved(s.id) {
+		t.Errorf("section %q form %+v saved %v", a.section, s.form, a.conn.isSaved(s.id))
 	}
 }
 
 func TestOpenInWorkbenchLensNotApplicable(t *testing.T) {
 	a, tt := bridgeApp(t)
 	a.lib.ParamSets[0].Environments = map[string]map[string]string{"beta": {"sn": "SN8"}}
-	before := len(a.mock.conn.ids())
+	before := len(a.conn.ids())
 	openHeadMenu(t, tt, "alpha")
 	if err := tt.Click(msgOpenInWorkbench()); err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestOpenInWorkbenchLensNotApplicable(t *testing.T) {
 	if a.section != "reports" || a.drawerEnv != "alpha" || !tt.HasText(msgSetNotApplicable("固件 2.1", "alpha")) {
 		t.Errorf("应留在矩阵并说明: section %q drawer %q; %q", a.section, a.drawerEnv, tt.Texts())
 	}
-	if len(a.mock.conn.ids()) != before {
+	if len(a.conn.ids()) != before {
 		t.Error("不该建会话")
 	}
 }
@@ -82,8 +82,8 @@ func TestOpenInWorkbenchNoLensPicksInDrawer(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.section != "connect" || a.mock.conn.cur().form.clientID != "X1-buoy" {
-		t.Errorf("section %q clientID %q", a.section, a.mock.conn.cur().form.clientID)
+	if a.section != "connect" || a.conn.cur().form.clientID != "X1-buoy" {
+		t.Errorf("section %q clientID %q", a.section, a.conn.cur().form.clientID)
 	}
 }
 
@@ -103,7 +103,7 @@ func TestOpenProtectedEnvKeepsPasswordInMemory(t *testing.T) {
 	if blocked := a.openInWorkbench("gamma", "s1"); blocked != "" {
 		t.Fatal(blocked)
 	}
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	if !s.form.Protected || s.pass != "prod-pw" {
 		t.Errorf("protected %v pass %q", s.form.Protected, s.pass)
 	}
@@ -119,8 +119,8 @@ func TestOpenProtectedEnvKeepsPasswordInMemory(t *testing.T) {
 
 func TestFillFromEnvReplacesForm(t *testing.T) {
 	a, _ := bridgeApp(t)
-	a.mockNewConn()
-	s := a.mock.conn.cur()
+	a.newConn()
+	s := a.conn.cur()
 	id := s.id
 	if blocked := a.fillFromEnv(s, "alpha", "s1"); blocked != "" {
 		t.Fatal(blocked)
@@ -134,8 +134,8 @@ func TestFillFromEnvReplacesForm(t *testing.T) {
 func TestFillFromEnvBlockedKeepsForm(t *testing.T) {
 	a, _ := bridgeApp(t)
 	a.lib.ParamSets[0].Environments["alpha"] = map[string]string{} // 没给 sn
-	a.mockNewConn()
-	s := a.mock.conn.cur()
+	a.newConn()
+	s := a.conn.cur()
 	before := s.form
 	if blocked := a.fillFromEnv(s, "alpha", "s1"); blocked == "" || !strings.Contains(s.formErr, "sn") {
 		t.Errorf("缺参数应阻塞并说明: blocked %q err %q", blocked, s.formErr)
@@ -148,14 +148,14 @@ func TestFillFromEnvBlockedKeepsForm(t *testing.T) {
 func TestFillRowOnlyOnFreshDrafts(t *testing.T) {
 	a, tt := bridgeApp(t)
 	a.section = "connect"
-	a.mockNewConn()
+	a.newConn()
 	tt.Frame()
 	if !tt.HasText(msgFillFromEnv()) {
 		t.Errorf("新建的未连会话应有「从环境填入」: %q", tt.Texts())
 	}
 	connectNow(a, tt)
-	a.mockDisconnect()
-	a.mock.conn.cur().editing = true
+	a.disconnect()
+	a.conn.cur().editing = true
 	tt.Frame()
 	if tt.HasText(msgFillFromEnv()) {
 		t.Error("连过的会话不该有")
@@ -187,7 +187,7 @@ func TestReproducePrefillsPublishAndSubscribe(t *testing.T) {
 	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	if s.pubTopic != "d/SN7/cfg/get" || s.pubBody != `{"v":2}` || len(s.subs) != 1 || s.subs[0].Topic != "d/SN7/cfg" || s.phase != connIdle {
 		t.Errorf("pub %q %q subs %+v phase %v", s.pubTopic, s.pubBody, s.subs, s.phase)
 	}
@@ -198,7 +198,7 @@ func TestReproduceWithoutSentStep(t *testing.T) {
 	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	if s.pubTopic != "" || s.note != msgNothingSent() {
 		t.Errorf("pub %q note %q", s.pubTopic, s.note)
 	}
@@ -212,7 +212,7 @@ func TestReproduceKeepsUnrenderableTopic(t *testing.T) {
 	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	if len(s.subs) != 0 || !strings.Contains(s.note, "d/{{steps.1.response.id}}") {
 		t.Errorf("subs %+v note %q", s.subs, s.note)
 	}
@@ -248,7 +248,7 @@ func TestOpenInWorkbenchWithoutParamSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.section != "connect" || a.mock.conn.cur().form.FromEnv != "alpha" {
+	if a.section != "connect" || a.conn.cur().form.FromEnv != "alpha" {
 		t.Errorf("没有参数集应直接打开: section %q", a.section)
 	}
 }
@@ -285,7 +285,7 @@ func TestReproduceUsesCaseInputDefaults(t *testing.T) {
 	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
-	s := a.mock.conn.cur()
+	s := a.conn.cur()
 	if len(s.subs) != 1 || s.subs[0].Topic != "d/cn/cfg" {
 		t.Errorf("subs %+v note %q", s.subs, s.note)
 	}
@@ -300,12 +300,12 @@ func TestReproducedSessionSurvivesSwitchingAway(t *testing.T) {
 	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
-	id := a.mock.conn.cur().id
-	a.mockNewConn() // 切到别的会话
-	if a.mock.conn.session(id) == nil {
+	id := a.conn.cur().id
+	a.newConn() // 切到别的会话
+	if a.conn.session(id) == nil {
 		t.Fatal("复现的会话被当成空草稿丢了")
 	}
-	if s := a.mock.conn.session(id); s.pubTopic != "d/SN7/cfg/get" {
+	if s := a.conn.session(id); s.pubTopic != "d/SN7/cfg/get" {
 		t.Errorf("预填没了: %q", s.pubTopic)
 	}
 }
@@ -327,7 +327,7 @@ func TestOpenFromEnvWithoutPasswordNotes(t *testing.T) {
 	if blocked := a.openInWorkbench("alpha", "s1"); blocked != "" {
 		t.Fatal(blocked)
 	}
-	if got := a.mock.conn.cur().note; got != msgNoPasswordForEnv(e.DisplayName()) {
+	if got := a.conn.cur().note; got != msgNoPasswordForEnv(e.DisplayName()) {
 		t.Errorf("没密码时 note = %q", got)
 	}
 	if err := a.setPassword(paramset.EnvPasswordKey("alpha"), "pw", false); err != nil {
@@ -336,7 +336,7 @@ func TestOpenFromEnvWithoutPasswordNotes(t *testing.T) {
 	if blocked := a.openInWorkbench("alpha", "s1"); blocked != "" {
 		t.Fatal(blocked)
 	}
-	if got := a.mock.conn.cur().note; got != "" {
+	if got := a.conn.cur().note; got != "" {
 		t.Errorf("有密码时不该有 note: %q", got)
 	}
 }
