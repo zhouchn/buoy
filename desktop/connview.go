@@ -67,11 +67,14 @@ func (a *app) connForm(c *ui.Context) {
 				ui.Text(c, l).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 			}
 			f := &m.form
-			a.connectForm(c, "mk", &f.connDraft, &m.groups, formConcrete, busy, m.formErrField)
+			// 密码紧跟用户名，自动重连是常用开关，都在折叠的高级参数前面。
+			form := a.connectForm(c, "mk", &f.connDraft, &m.groups, formConcrete, busy, m.formErrField)
+			form.basic()
 			a.connRow(c, "密码", func() { a.passwordInput(c, busy) })
 			a.connRow(c, "自动重连", func() {
 				ui.Checkbox(c.Key("mk-reconnect"), &f.AutoReconnect, "断开后自动重连").Disabled(busy)
 			})
+			form.advanced()
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(8, 0, 0, 0).Children(func() {
 				if busy {
 					ui.Spinner(c)

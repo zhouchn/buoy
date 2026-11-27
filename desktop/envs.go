@@ -667,7 +667,9 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 	ui.Column(c).FillWidth().MaxWidth(560).Gap(8).Children(func() {
 		// 名字在顶栏的标题里改（envTitle）；id 是内部的，界面上不出现。
 		ui.Column(c).Gap(8).Children(func() {
-			a.connectForm(c, "env-"+e.ID, &d.connDraft, &ed.groups, formTemplates, !writable, ed.errField)
+			// 密码紧跟用户名；环境自己的几项也在折叠的高级参数前面。
+			form := a.connectForm(c, "env-"+e.ID, &d.connDraft, &ed.groups, formTemplates, !writable, ed.errField)
+			form.basic()
 			a.connRow(c, msgEnvPassword(), func() {
 				// 存过的密码从不读回框里：占位字说有没有，输了就是换一个。
 				hint := msgPasswordUnset()
@@ -713,6 +715,7 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 				ui.Checkbox(c.Key("env-protected-"+e.ID), &d.protected, msgProtectedHint()).Disabled(!writable)
 			})
 			a.envParamsRows(c, e.ID, writable)
+			form.advanced()
 		})
 
 		if !d.clean {

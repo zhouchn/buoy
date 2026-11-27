@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/paramset"
 )
 
 func fullConnect(t *testing.T) config.ConnectParams {
@@ -74,7 +76,9 @@ func TestConnectFormShowsTLSOnlyWhenSecure(t *testing.T) {
 		d := draftOfConnect(config.ConnectParams{Transport: tc.transport, Host: "h", Port: 1, Protocol: "5"})
 		var open connGroups
 		tt := ui.NewTester(func(c *ui.Context) {
-			a.connectForm(c, "t", &d, &open, formConcrete, false, "")
+			cf := a.connectForm(c, "t", &d, &open, formConcrete, false, "")
+			cf.basic()
+			cf.advanced()
 		}, 900, 1400)
 		if err := tt.Click("TLS"); tc.want && err != nil {
 			t.Fatalf("%s: 找不到 TLS 组: %v", tc.transport, err)
@@ -149,7 +153,9 @@ func TestSwitchingAwayFromTLSWarns(t *testing.T) {
 		TLS: &config.TLSParams{CAFile: "/ca.pem"}})
 	var open connGroups
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.connectForm(c, "t", &d, &open, formConcrete, false, "")
+		cf := a.connectForm(c, "t", &d, &open, formConcrete, false, "")
+		cf.basic()
+		cf.advanced()
 	}, 900, 1400)
 	if tt.HasText(msgTLSDroppedOnSave()) {
 		t.Fatal("还在 mqtts 上就提示了")
@@ -182,7 +188,9 @@ func TestConnectFormDefaultsSitInTheirInputs(t *testing.T) {
 	a := &app{}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).Fill().Children(func() {
-			a.connectForm(c, "f", &d, &open, formConcrete, false, "")
+			cf := a.connectForm(c, "f", &d, &open, formConcrete, false, "")
+			cf.basic()
+			cf.advanced()
 		})
 	}, 900, 3000)
 	// 框里的淡字测不到（Tester 只给画出来的字），测的是框外：说明在，单位后面
@@ -212,4 +220,33 @@ func TestMsgDefault(t *testing.T) {
 			t.Errorf("msgDefault(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// 密码紧跟用户名，常用的几项都在折叠的高级参数前面：原来密码和自动重连挂在
+// 整张表单最后，和用户名隔着「会话」「遗嘱」「属性」三个折叠组。
+func TestPasswordFollowsUsername(t *testing.T) {
+	order := func(t *testing.T, texts []string, want ...string) {
+		t.Helper()
+		at := -1
+		for _, w := range want {
+			i := slices.Index(texts, w)
+			if i < 0 {
+				t.Fatalf("没有 %q; texts %q", w, texts)
+			}
+			if i < at {
+				t.Errorf("%q 排到了前一项前面; 要的顺序 %q; texts %q", w, want, texts)
+			}
+			at = i
+		}
+	}
+	t.Run("连接页", func(t *testing.T) {
+		_, tt := connectApp(t, "预发 欧洲")
+		order(t, tt.Texts(), "用户名", "密码", "自动重连", "会话")
+	})
+	t.Run("环境抽屉", func(t *testing.T) {
+		a := envApp(t, paramset.Set{ID: "s"})
+		e := a.lib.Cfg.Environments[0]
+		tt := ui.NewTester(func(c *ui.Context) { a.envForm(c, e) }, 900, 2000)
+		order(t, tt.Texts(), msgEnvUsername(), msgEnvPassword(), msgEnvTimeout(), "会话")
+	})
 }

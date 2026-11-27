@@ -292,161 +292,193 @@ const (
 	formConcrete
 )
 
-// connectForm is the connect params form. Shown at once: transport,
-// address, path (ws), protocol, client ID, user name. Folded: TLS
-// certificates (mqtts, wss), session, will, MQTT 5 properties. The
-// password is not here: environments and connections keep it under
-// different keys, so each caller puts its own under the form. errField is
-// the field to outline red.
-func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGroups, mode connFormMode, disabled bool, errField string) {
+// connectForm starts the connect params form over d, in mode; errField is
+// the field to outline red. The caller draws its basic rows, then its own
+// (the password), then its advanced groups.
+func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGroups, mode connFormMode, disabled bool, errField string) connectForm {
+	return connectForm{a: a, c: c, key: key, d: d, open: open, mode: mode, disabled: disabled, errField: errField}
+}
+
+// connectForm is one connect form being drawn, in two parts the caller puts
+// its own rows between: basic, the rows always shown, and advanced, the
+// folded groups. 密码由调用方放在两段之间、紧跟用户名：环境和连接把密码存在
+// 不同的键下，表单不管；原来它挂在整张表单最后，和用户名隔着三个折叠组。
+type connectForm struct {
+	a        *app
+	c        *ui.Context
+	key      string
+	d        *connDraft
+	open     *connGroups
+	mode     connFormMode
+	disabled bool
+	errField string
+}
+
+// k keys an input of this form.
+func (f connectForm) k(s string) *ui.Context { return f.c.Key(f.key + "-" + s) }
+
+// outline marks in red when it is the field in error.
+func (f connectForm) outline(in ui.Element, field string) ui.Element {
+	if errOn(f.errField, field) {
+		in.Border(1, f.c.Theme().Danger)
+	}
+	return in
+}
+
+// hint is base, and in a template form what can be written there.
+func (f connectForm) hint(base string) string {
+	if f.mode == formTemplates {
+		return base + "，" + msgTemplateHint()
+	}
+	return base
+}
+
+// rows draws this form's labelled rows.
+func (f connectForm) rows() formRows {
+	return formRows{a: f.a, c: f.c, disabled: f.disabled, outline: f.outline}
+}
+
+// basic draws the rows always shown: protocol, transport, address, path
+// (ws), client ID, user name.
+func (f connectForm) basic() {
+	a, c, d, k, outline, disabled, mode := f.a, f.c, f.d, f.k, f.outline, f.disabled, f.mode
 	t := c.Theme()
-	outline := func(in ui.Element, field string) ui.Element {
-		if errOn(errField, field) {
-			in.Border(1, t.Danger)
+	ws := connTransports[d.transport] == config.TransportWS || connTransports[d.transport] == config.TransportWSS
+	a.connRow(c, msgEnvProtocol(), func() {
+		widget.Segmented(k("proto"), a.t(), &d.protocol, "MQTT 3.1.1", "MQTT 5").Label(msgEnvProtocol()).Disabled(disabled)
+	})
+	a.connRow(c, "传输", func() {
+		old := d.transport
+		widget.Segmented(k("trans"), a.t(), &d.transport, connTransports...).Label("传输").Disabled(disabled)
+		if d.transport != old && (d.port == "" || d.port == connDefaultPorts[old]) {
+			d.port = connDefaultPorts[d.transport] // 端口还是旧传输的默认值时跟着换
 		}
-		return in
+	})
+	// 切走以后那些值还留在表单里（切回来还在），保存时却会丢：当场说。
+	if note := d.droppedOnSave(); note != "" {
+		a.connRow(c, "", func() {
+			ui.Text(c, note).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap().Grow(1).MinWidth(0)
+		})
 	}
-	hint := func(base string) string {
+	a.connRow(c, msgEnvHost(), func() {
+		outline(widget.TextInput(k("host"), a.t(), &d.host).Grow(1).MinWidth(0).
+			Placeholder(msgRequired()+"，如 mqtt.example.com").Label(msgEnvHost()).Disabled(disabled), "host")
+		ui.Text(c, msgEnvPort()).TextColor(t.TextMuted)
+		outline(widget.DigitsInput(k("port"), a.t(), &d.port).Width(72).Placeholder(msgRequired()).
+			Label(msgEnvPort()).Disabled(disabled), "port")
+	})
+	if ws {
+		a.connRow(c, "路径", func() {
+			outline(widget.TextInput(k("path"), a.t(), &d.path).Grow(1).MinWidth(0).Placeholder(config.DefaultWSPath).Label("路径").Disabled(disabled), "path")
+		})
+	}
+	a.connRow(c, msgEnvClientID(), func() {
+		ph := msgDefault("自动生成")
 		if mode == formTemplates {
-			return base + "，" + msgTemplateHint()
+			ph = msgAutoClientID()
 		}
-		return base
-	}
-	k := func(s string) *ui.Context { return c.Key(key + "-" + s) }
-	rows := formRows{a: a, c: c, disabled: disabled, outline: outline}
+		outline(widget.TextInput(k("cid"), a.t(), &d.clientID).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvClientID()).Disabled(disabled), "clientId")
+	})
+	a.connRow(c, msgEnvUsername(), func() {
+		ph := msgDefault("匿名")
+		if mode == formTemplates {
+			ph = msgAnonymous()
+		}
+		outline(widget.TextInput(k("user"), a.t(), &d.username).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvUsername()).Disabled(disabled), "username")
+	})
+}
+
+// advanced draws the folded groups: TLS certificates (mqtts, wss), session,
+// will, MQTT 5 properties.
+func (f connectForm) advanced() {
+	a, c, d, k, hint, disabled, open, key, mode := f.a, f.c, f.d, f.k, f.hint, f.disabled, f.open, f.key, f.mode
+	rows := f.rows()
 	v5 := envProtocols[d.protocol] == "5"
 	secure := connTransports[d.transport] == config.TransportMQTTS || connTransports[d.transport] == config.TransportWSS
-	ws := connTransports[d.transport] == config.TransportWS || connTransports[d.transport] == config.TransportWSS
-
-	ui.Column(k("form")).Gap(8).Children(func() {
-		a.connRow(c, msgEnvProtocol(), func() {
-			widget.Segmented(k("proto"), a.t(), &d.protocol, "MQTT 3.1.1", "MQTT 5").Label(msgEnvProtocol()).Disabled(disabled)
-		})
-		a.connRow(c, "传输", func() {
-			old := d.transport
-			widget.Segmented(k("trans"), a.t(), &d.transport, connTransports...).Label("传输").Disabled(disabled)
-			if d.transport != old && (d.port == "" || d.port == connDefaultPorts[old]) {
-				d.port = connDefaultPorts[d.transport] // 端口还是旧传输的默认值时跟着换
-			}
-		})
-		// 切走以后那些值还留在表单里（切回来还在），保存时却会丢：当场说。
-		if note := d.droppedOnSave(); note != "" {
-			a.connRow(c, "", func() {
-				ui.Text(c, note).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap().Grow(1).MinWidth(0)
+	ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
+		if secure {
+			ui.Divider(c)
+			ui.Collapsible(k("adv-tls"), "TLS", &open.tls, func() {
+				a.connGroup(c, func() {
+					rows.text(k("ca"), "CA 证书", &d.caFile, msgDefault("系统信任链"), "tlsOptions.caFile")
+					rows.text(k("cert"), "客户端证书", &d.certFile, "双向认证时填", "tlsOptions.certFile")
+					rows.text(k("key"), "客户端私钥", &d.keyFile, "", "tlsOptions.keyFile")
+					// 格式说明不是默认值，不进框：三个文件都一样，写一次。
+					rows.note(msgCertPathNote())
+					a.connRow(c, "", func() {
+						ui.Checkbox(k("insecure"), &d.insecure, "跳过证书校验（只用于自签名的测试环境）").Disabled(disabled)
+					})
+				})
 			})
 		}
-		a.connRow(c, msgEnvHost(), func() {
-			outline(widget.TextInput(k("host"), a.t(), &d.host).Grow(1).MinWidth(0).
-				Placeholder(msgRequired()+"，如 mqtt.example.com").Label(msgEnvHost()).Disabled(disabled), "host")
-			ui.Text(c, msgEnvPort()).TextColor(t.TextMuted)
-			outline(widget.DigitsInput(k("port"), a.t(), &d.port).Width(72).Placeholder(msgRequired()).
-				Label(msgEnvPort()).Disabled(disabled), "port")
+
+		clean := "Clean Session"
+		if v5 {
+			clean = "Clean Start"
+		}
+		ui.Divider(c)
+		ui.Collapsible(k("adv-session"), "会话", &open.session, func() {
+			a.connGroup(c, func() {
+				rows.number(k("keepalive"), "Keep Alive", &d.keepAlive, "秒", strconv.Itoa(config.DefaultKeepAliveSec), "session.keepAliveSec")
+				a.connRow(c, clean, func() {
+					ui.Checkbox(k("clean"), &d.clean, "连接时丢弃旧会话").Disabled(disabled)
+				})
+				if v5 {
+					rows.number(k("sexp"), "Session Expiry", &d.expiry, "秒", "断开即结束", "session.expirySec")
+					rows.number(k("rmax"), "Receive Max", &d.receiveMax, "", "", "session.receiveMax")
+					rows.number(k("pmax"), "Max Packet", &d.maxPacket, "字节", "不限", "session.maxPacketSize")
+					rows.number(k("alias"), "Topic Alias Max", &d.topicAliasMax, "", "", "session.topicAliasMax")
+					a.connRow(c, "", func() {
+						ui.Checkbox(k("reqresp"), &d.reqResponse, "请求响应信息").Disabled(disabled)
+						ui.Checkbox(k("reqprob"), &d.reqProblem, "请求问题信息").Disabled(disabled)
+					})
+				}
+			})
 		})
-		if ws {
-			a.connRow(c, "路径", func() {
-				outline(widget.TextInput(k("path"), a.t(), &d.path).Grow(1).MinWidth(0).Placeholder(config.DefaultWSPath).Label("路径").Disabled(disabled), "path")
+
+		will := "遗嘱"
+		if strings.TrimSpace(d.willTopic) == "" {
+			will += " · 未设置"
+		}
+		ui.Divider(c)
+		ui.Collapsible(k("adv-will"), will, &open.will, func() {
+			a.connGroup(c, func() {
+				rows.text(k("will-topic"), "主题", &d.willTopic, hint(msgDefault("不设遗嘱")), "will.topic")
+				a.connRow(c, "内容", func() {
+					ta := widget.TextArea(k("will-body"), a.t(), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
+						Font("monospace").Disabled(disabled)
+					if mode == formTemplates {
+						ta.Placeholder(msgTemplateHint())
+					}
+				})
+				a.connRow(c, "QoS", func() {
+					a.qosPicker(c, key+"-will-qos", &d.willQoS)
+					ui.Checkbox(k("will-retain"), &d.willRetain, "retain").Disabled(disabled)
+				})
+				if v5 {
+					rows.number(k("will-delay"), "Will Delay", &d.willDelay, "秒", "", "will.delaySec")
+					rows.number(k("will-exp"), "消息过期", &d.willExpiry, "秒", "不过期", "will.expirySec")
+					rows.text(k("will-ct"), "Content-Type", &d.willContentType, "application/json", "will.contentType")
+					rows.text(k("will-rt"), "Response Topic", &d.willResponse, "", "will.responseTopic")
+					rows.text(k("will-cd"), "Correlation", &d.willCorrel, "", "will.correlationData")
+					a.connRow(c, "", func() {
+						ui.Checkbox(k("will-utf8"), &d.willUTF8, "内容是 UTF-8 文本").Disabled(disabled)
+					})
+				}
+			})
+		})
+
+		if v5 {
+			ui.Divider(c)
+			ui.Collapsible(k("adv-props"), "属性", &open.props, func() {
+				a.connGroup(c, func() {
+					a.connRow(c, "User Properties", func() {
+						widget.TextArea(k("uprops"), a.t(), &d.userProps).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
+							Font("monospace").Placeholder("每行一个 key=value").Disabled(disabled)
+					})
+				})
 			})
 		}
-		a.connRow(c, msgEnvClientID(), func() {
-			ph := msgDefault("自动生成")
-			if mode == formTemplates {
-				ph = msgAutoClientID()
-			}
-			outline(widget.TextInput(k("cid"), a.t(), &d.clientID).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvClientID()).Disabled(disabled), "clientId")
-		})
-		a.connRow(c, msgEnvUsername(), func() {
-			ph := msgDefault("匿名")
-			if mode == formTemplates {
-				ph = msgAnonymous()
-			}
-			outline(widget.TextInput(k("user"), a.t(), &d.username).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvUsername()).Disabled(disabled), "username")
-		})
-
-		ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
-			if secure {
-				ui.Divider(c)
-				ui.Collapsible(k("adv-tls"), "TLS", &open.tls, func() {
-					a.connGroup(c, func() {
-						rows.text(k("ca"), "CA 证书", &d.caFile, msgDefault("系统信任链"), "tlsOptions.caFile")
-						rows.text(k("cert"), "客户端证书", &d.certFile, "双向认证时填", "tlsOptions.certFile")
-						rows.text(k("key"), "客户端私钥", &d.keyFile, "", "tlsOptions.keyFile")
-						// 格式说明不是默认值，不进框：三个文件都一样，写一次。
-						rows.note(msgCertPathNote())
-						a.connRow(c, "", func() {
-							ui.Checkbox(k("insecure"), &d.insecure, "跳过证书校验（只用于自签名的测试环境）").Disabled(disabled)
-						})
-					})
-				})
-			}
-
-			clean := "Clean Session"
-			if v5 {
-				clean = "Clean Start"
-			}
-			ui.Divider(c)
-			ui.Collapsible(k("adv-session"), "会话", &open.session, func() {
-				a.connGroup(c, func() {
-					rows.number(k("keepalive"), "Keep Alive", &d.keepAlive, "秒", strconv.Itoa(config.DefaultKeepAliveSec), "session.keepAliveSec")
-					a.connRow(c, clean, func() {
-						ui.Checkbox(k("clean"), &d.clean, "连接时丢弃旧会话").Disabled(disabled)
-					})
-					if v5 {
-						rows.number(k("sexp"), "Session Expiry", &d.expiry, "秒", "断开即结束", "session.expirySec")
-						rows.number(k("rmax"), "Receive Max", &d.receiveMax, "", "", "session.receiveMax")
-						rows.number(k("pmax"), "Max Packet", &d.maxPacket, "字节", "不限", "session.maxPacketSize")
-						rows.number(k("alias"), "Topic Alias Max", &d.topicAliasMax, "", "", "session.topicAliasMax")
-						a.connRow(c, "", func() {
-							ui.Checkbox(k("reqresp"), &d.reqResponse, "请求响应信息").Disabled(disabled)
-							ui.Checkbox(k("reqprob"), &d.reqProblem, "请求问题信息").Disabled(disabled)
-						})
-					}
-				})
-			})
-
-			will := "遗嘱"
-			if strings.TrimSpace(d.willTopic) == "" {
-				will += " · 未设置"
-			}
-			ui.Divider(c)
-			ui.Collapsible(k("adv-will"), will, &open.will, func() {
-				a.connGroup(c, func() {
-					rows.text(k("will-topic"), "主题", &d.willTopic, hint(msgDefault("不设遗嘱")), "will.topic")
-					a.connRow(c, "内容", func() {
-						ta := widget.TextArea(k("will-body"), a.t(), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
-							Font("monospace").Disabled(disabled)
-						if mode == formTemplates {
-							ta.Placeholder(msgTemplateHint())
-						}
-					})
-					a.connRow(c, "QoS", func() {
-						a.qosPicker(c, key+"-will-qos", &d.willQoS)
-						ui.Checkbox(k("will-retain"), &d.willRetain, "retain").Disabled(disabled)
-					})
-					if v5 {
-						rows.number(k("will-delay"), "Will Delay", &d.willDelay, "秒", "", "will.delaySec")
-						rows.number(k("will-exp"), "消息过期", &d.willExpiry, "秒", "不过期", "will.expirySec")
-						rows.text(k("will-ct"), "Content-Type", &d.willContentType, "application/json", "will.contentType")
-						rows.text(k("will-rt"), "Response Topic", &d.willResponse, "", "will.responseTopic")
-						rows.text(k("will-cd"), "Correlation", &d.willCorrel, "", "will.correlationData")
-						a.connRow(c, "", func() {
-							ui.Checkbox(k("will-utf8"), &d.willUTF8, "内容是 UTF-8 文本").Disabled(disabled)
-						})
-					}
-				})
-			})
-
-			if v5 {
-				ui.Divider(c)
-				ui.Collapsible(k("adv-props"), "属性", &open.props, func() {
-					a.connGroup(c, func() {
-						a.connRow(c, "User Properties", func() {
-							widget.TextArea(k("uprops"), a.t(), &d.userProps).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
-								Font("monospace").Placeholder("每行一个 key=value").Disabled(disabled)
-						})
-					})
-				})
-			}
-		})
 	})
 }
 
