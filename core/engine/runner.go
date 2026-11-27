@@ -502,32 +502,33 @@ func (r *Runner) executeStep(
 		return sr
 	}
 
-	enc, err := codec.Get(step.Publish.Codec)
-	if err != nil {
-		sr.Status = Error
-		sr.Error = msgGetCodec(c.ID, step.Name)
-		sr.Detail = err.Error()
-		sr.Elapsed = time.Since(stepStart)
-		return sr
+	// 发布的 codec 留空就是原样发送（和工作台一样），不是 json：
+	// 见 message.Encode。
+	var enc codec.Codec
+	if step.Publish.Codec != "" {
+		enc, err = codec.Get(step.Publish.Codec)
+		if err != nil {
+			sr.Status = Error
+			sr.Error = msgGetCodec(c.ID, step.Name)
+			sr.Detail = err.Error()
+			sr.Elapsed = time.Since(stepStart)
+			return sr
+		}
 	}
-
-	// Parse the rendered payload as JSON to get a structured value, then
-	// re-encode through the configured codec to produce canonical wire bytes.
-	// NOTE: non-JSON payloads with a json codec will be JSON-encoded as a
-	// string scalar (e.g. "hello" becomes `"hello"`). This is intentional —
-	// the codec contract is "encode this Go value", and a plain string is a
-	// valid Go value. Use a non-json codec for binary/text payloads.
-	var structured any
-	if jsonErr := json.Unmarshal([]byte(payloadStr), &structured); jsonErr != nil {
-		structured = payloadStr
-	}
-	payloadBytes, err := enc.Encode(structured)
+	payloadBytes, err := message.Encode(payloadStr, enc)
 	if err != nil {
 		sr.Status = Error
 		sr.Error = msgEncode(c.ID, step.Name)
 		sr.Detail = err.Error()
 		sr.Elapsed = time.Since(stepStart)
 		return sr
+	}
+
+	// Body 只给报告和详情看，不影响线上字节：JSON 就是解析出的结构，否则是
+	// 原文。
+	var structured any
+	if jsonErr := json.Unmarshal([]byte(payloadStr), &structured); jsonErr != nil {
+		structured = payloadStr
 	}
 
 	// Record sent message.

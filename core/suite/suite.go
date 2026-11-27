@@ -78,7 +78,7 @@ type Publish struct {
 	Payload string `yaml:"payload"`
 	QoS     byte   `yaml:"qos"`
 	Retain  bool   `yaml:"retain"`
-	Codec   string `yaml:"codec"`
+	Codec   string `yaml:"codec"` // "" 原样发送；json 只校验；见 message.Encode
 }
 
 // Wait describes what to wait for after publishing.

@@ -327,6 +327,67 @@ func TestInputsRenderIntoPayload(t *testing.T) {
 	}
 }
 
+// 用例发出去的字节就是写的那段文字，和工作台的发布一致：不给纯文本加引号，
+// 不把 JSON 解析再序列化（那会重排字段、让大整数丢精度）。
+func TestPublishSendsPayloadBytesAsWritten(t *testing.T) {
+	host, port := testbroker.Start(t)
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
+	}
+	for _, tt := range []struct{ name, payload, codec string }{
+		{"text-no-codec", "hello", ""},
+		{"json-no-codec", `{"b": 1, "a": 12345678901234567890}`, ""},
+		{"json-codec", `{"b": 1, "a": 12345678901234567890}`, "json"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			topic := "test/bytes/" + tt.name
+			tc := suite.Case{
+				ID: "bytes-" + tt.name,
+				Steps: []suite.Step{{
+					Name:    "send",
+					Publish: suite.Publish{Topic: topic, Payload: tt.payload, Codec: tt.codec},
+					Wait:    suite.Wait{Mode: "subscribe", Topic: topic + "/none", TimeoutMS: intPtr(200), ExpectNone: true},
+				}},
+			}
+			runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+			result := runner.RunCase(context.Background(), target, tc, nil)
+			if len(result.Steps) == 0 || result.Steps[0].Sent == nil {
+				t.Fatalf("nothing sent (conn: %q, step errors: %v)", result.Connection.Error, stepErrors(result.Steps))
+			}
+			if got := string(result.Steps[0].Sent.Raw); got != tt.payload {
+				t.Errorf("sent %q, want %q", got, tt.payload)
+			}
+		})
+	}
+}
+
+func TestPublishJSONCodecRejectsNonJSON(t *testing.T) {
+	host, port := testbroker.Start(t)
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID: "bytes-bad-json",
+		Steps: []suite.Step{{
+			Name:    "send",
+			Publish: suite.Publish{Topic: "test/bytes/bad", Payload: "hello", Codec: "json"},
+			Wait:    suite.Wait{Mode: "subscribe", Topic: "test/bytes/bad/none", TimeoutMS: intPtr(200), ExpectNone: true},
+		}},
+	}
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+	if len(result.Steps) == 0 || result.Steps[0].Status != Error {
+		t.Fatalf("want step Error for non-JSON payload with codec json, got %+v", result.Steps)
+	}
+	if result.Steps[0].Sent != nil {
+		t.Errorf("nothing should be sent, got %q", result.Steps[0].Sent.Raw)
+	}
+}
+
 func TestWaitTopicRendersTemplate(t *testing.T) {
 	host, port := testbroker.Start(t)
 

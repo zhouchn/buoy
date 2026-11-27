@@ -1119,6 +1119,8 @@ func (a *app) publish(now time.Time) {
 	if s.live == nil || s.stream == nil || s.phase != connConnected {
 		return
 	}
+	// 原样发送，即 message.Encode(body, nil)：用例里 codec 留空的发布发的是同一份
+	// 字节。工作台加了选 codec 的地方时改走 message.Encode，并把错误显示出来。
 	msg := mqttx.PublishMsg{Topic: topic, Payload: []byte(s.pubBody), QoS: byte(s.pubQoS), Retain: s.pubRetain}
 	s.live.Publish(s.stream.AddSent(msg, now), msg)
 }
