@@ -71,6 +71,26 @@ type Kicker struct {
 	server *mqtt.Server
 }
 
+// HoldPublishes makes the broker sit on every PUBLISH it receives until
+// release is closed: no PUBACK goes back meanwhile, so a QoS 1 publish stays
+// in flight. 测试要在 broker 关闭前关掉 release（在 StartOn 之后注册的
+// t.Cleanup 先跑）。
+func HoldPublishes(release <-chan struct{}) Opt {
+	return func(o *brokerOpts) { o.hooks = append(o.hooks, &holdHook{release: release}) }
+}
+
+type holdHook struct {
+	mqtt.HookBase
+	release <-chan struct{}
+}
+
+func (h *holdHook) ID() string           { return "hold-publishes" }
+func (h *holdHook) Provides(b byte) bool { return b == mqtt.OnPublish }
+func (h *holdHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet, error) {
+	<-h.release
+	return pk, nil
+}
+
 // Kickable lets k drop clients of the broker.
 func Kickable(k *Kicker) Opt { return func(o *brokerOpts) { o.kicker = k } }
 
