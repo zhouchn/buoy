@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -78,7 +80,7 @@ func (a *app) connDetailView(c *ui.Context, envID string) {
 				ui.Text(c, r.Detail).Font("monospace").FontSize(meta).TextColor(t.TextMuted).Wrap()
 			})
 		}
-		if ui.Button(c.Key("conn-detail-check"), msgHealthCheck()).Disabled(h.Checking).Clicked() {
+		if widget.Button(c.Key("conn-detail-check"), a.t(), msgHealthCheck()).Disabled(h.Checking).Clicked() {
 			a.startHealthCheck([]string{envID}, time.Now())
 		}
 	})

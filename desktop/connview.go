@@ -76,12 +76,12 @@ func (a *app) connForm(c *ui.Context) {
 				if busy {
 					ui.Spinner(c)
 					ui.Text(c, "连接中…").TextColor(t.TextMuted)
-					if ui.Button(c.Key("mk-cancel"), "取消").Clicked() {
+					if widget.Button(c.Key("mk-cancel"), a.t(), "取消").Clicked() {
 						a.cancelConnect()
 					}
 					return
 				}
-				if ui.PrimaryButton(c.Key("mk-connect"), "连接").Clicked() {
+				if widget.PrimaryButton(c.Key("mk-connect"), a.t(), "连接").Clicked() {
 					a.connectStart(m, time.Now())
 				}
 				// 已保存的连接叫「保存修改」，没有改动时点不了；新连接叫
@@ -90,13 +90,13 @@ func (a *app) connForm(c *ui.Context) {
 				if a.conn.isSaved(m.id) {
 					label, unchanged = "保存修改", !a.conn.formChanged()
 				}
-				if ui.Button(c.Key("mk-save-conn"), label).Disabled(unchanged).Clicked() {
+				if widget.Button(c.Key("mk-save-conn"), a.t(), label).Disabled(unchanged).Clicked() {
 					a.saveConn()
 				}
 				a.saveEnvButton(c, m)
 				if editing {
 					ui.Spacer(c)
-					if ui.Button(c.Key("mk-back-stream"), "返回消息流").Clicked() {
+					if widget.Button(c.Key("mk-back-stream"), a.t(), "返回消息流").Clicked() {
 						a.backToStream()
 					}
 				}
@@ -201,9 +201,10 @@ func (a *app) passwordInput(c *ui.Context, busy bool) {
 		if m.passKept {
 			label = "已保存的密码不显示"
 		}
-		b := ui.ButtonBase(c.Key("mk-pass-eye")).Absolute().Right(1).Top(1).Bottom(1).
-			Width(eye + t.Space(1) - 1).Radius(t.Radius).Background(t.Surface).Center().
-			Label(label).Tooltip(label).Disabled(m.passKept)
+		// 框自己留出了右边这一截（PaddingEnd），底下没有字，不用再铺一层面色。
+		// 不用 IconButton：它是固定的方块，这个要上下撑满输入框。
+		b := widget.QuietButton(c.Key("mk-pass-eye"), a.t(), label).Absolute().Right(1).Top(1).Bottom(1).
+			Padding(0).Width(eye + t.Space(1) - 1).Center().Tooltip(label).Disabled(m.passKept)
 		b.Children(func() {
 			col := t.TextMuted
 			if b.Hovered() && !m.passKept {
@@ -333,25 +334,25 @@ func (a *app) sessionHeader(c *ui.Context) {
 			// 连上之后才知道这条值不值得留：没保存的连接在这里存。已保存的
 			// 在这一页没有可改的东西，不给按钮。
 			if !a.conn.isSaved(m.id) && !m.naming {
-				if ui.Button(c.Key("mk-save-live"), "保存连接").Clicked() {
+				if widget.Button(c.Key("mk-save-live"), a.t(), "保存连接").Clicked() {
 					a.startNaming()
 				}
 			}
 			a.saveEnvButton(c, m)
 			switch m.phase {
 			case connConnected:
-				if ui.Button(c.Key("mk-disconnect"), "断开").Clicked() {
+				if widget.Button(c.Key("mk-disconnect"), a.t(), "断开").Clicked() {
 					a.disconnect()
 				}
 			case connConnecting:
-				if ui.Button(c.Key("mk-cancel"), "取消").Clicked() {
+				if widget.Button(c.Key("mk-cancel"), a.t(), "取消").Clicked() {
 					a.cancelConnect()
 				}
 			default:
-				if ui.Button(c.Key("mk-edit-conn"), "编辑连接").Clicked() {
+				if widget.Button(c.Key("mk-edit-conn"), a.t(), "编辑连接").Clicked() {
 					a.editConn()
 				}
-				if ui.PrimaryButton(c.Key("mk-reconnect"), "重新连接").Clicked() {
+				if widget.PrimaryButton(c.Key("mk-reconnect"), a.t(), "重新连接").Clicked() {
 					a.connectStart(m, time.Now())
 				}
 			}
@@ -398,10 +399,10 @@ func (a *app) namingRow(c *ui.Context) {
 		case in.Submitted():
 			a.commitNaming()
 		}
-		if ui.PrimaryButton(c.Key("mk-naming-ok"), "保存").Clicked() {
+		if widget.PrimaryButton(c.Key("mk-naming-ok"), a.t(), "保存").Clicked() {
 			a.commitNaming()
 		}
-		if ui.Button(c.Key("mk-naming-cancel"), "取消").Clicked() {
+		if widget.Button(c.Key("mk-naming-cancel"), a.t(), "取消").Clicked() {
 			a.cancelNaming()
 		}
 		if m.namingErr != "" {
@@ -445,9 +446,7 @@ func (a *app) subsPane(c *ui.Context, up bool) {
 					}
 				})
 				if up {
-					x := ui.ButtonBase(c.Key(fmt.Sprintf("mk-unsub-%d", i))).Size(20, 20).Radius(t.Radius).
-						Label("取消订阅 " + s.Topic).Tooltip("取消订阅")
-					x.Children(func() { ui.Text(c, "×").TextColor(t.TextMuted) })
+					x := widget.IconButton(c.Key(fmt.Sprintf("mk-unsub-%d", i)), a.t(), "取消订阅 "+s.Topic, widget.CloseIcon)
 					if x.Clicked() {
 						a.unsubscribe(s.Topic)
 					}
@@ -468,7 +467,7 @@ func (a *app) subsPane(c *ui.Context, up bool) {
 			ui.TextInput(c.Key("mk-newsub"), &m.newSub).FillWidth().Placeholder("devices/+/status")
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				a.qosPicker(c, "mk-newsub-qos", &m.newSubQoS)
-				if ui.Button(c.Key("mk-sub-go"), "订阅").Disabled(strings.TrimSpace(m.newSub) == "").Clicked() {
+				if widget.Button(c.Key("mk-sub-go"), a.t(), "订阅").Disabled(strings.TrimSpace(m.newSub) == "").Clicked() {
 					a.subscribe()
 				}
 			})
@@ -558,7 +557,7 @@ func (a *app) messageDetail(c *ui.Context, msg session.Record, up bool) {
 			ui.Spacer(c)
 			if msg.Dir == session.Sent {
 				_, ok := m.stream.ReplyTo(msg.Seq)
-				b := ui.Button(c.Key("mk-save-case"), "存成用例").Disabled(!ok)
+				b := widget.Button(c.Key("mk-save-case"), a.t(), "存成用例").Disabled(!ok)
 				if !ok {
 					b.Tooltip("这条之后还没收到消息：用例的一步是「发布 → 等回包」，缺回包")
 				}
@@ -670,7 +669,7 @@ func (a *app) publishBox(c *ui.Context) {
 				ui.Checkbox(c.Key("mk-unlock"), &m.unlocked, msgUnlockThisRun()).Tooltip(msgUnlockHint())
 			}
 			ui.Text(c, "⌘↵ 发送").FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Shrink(0)
-			if ui.PrimaryButton(c.Key("mk-pub-go"), "发送").Disabled(!canSend).Clicked() {
+			if widget.PrimaryButton(c.Key("mk-pub-go"), a.t(), "发送").Disabled(!canSend).Clicked() {
 				send()
 			}
 		})
@@ -679,7 +678,7 @@ func (a *app) publishBox(c *ui.Context) {
 
 // qosChip is the QoS menu as a chip of the composer.
 func (a *app) qosChip(c *ui.Context, key string, qos *int) {
-	b := widget.Chip(a.t(), ui.ButtonBase(c.Key(key)), false).Label(fmt.Sprintf("QoS %d", *qos))
+	b := widget.ChipButton(c.Key(key), a.t(), fmt.Sprintf("QoS %d", *qos))
 	b.Children(func() {
 		ui.Textf(c, "QoS %d", *qos).FontSize(a.t().Text.Meta).SingleLine()
 		ui.Icon(c, widget.ChevronIcon).Size(10, 10)
@@ -732,11 +731,11 @@ func (a *app) saveCasePanel(c *ui.Context) {
 			ui.TextInput(c.Key("mk-save-file"), &m.saveFile).Grow(1)
 		})
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.PrimaryButton(c.Key("mk-save-do"), "保存并打开").Clicked() {
+			if widget.PrimaryButton(c.Key("mk-save-do"), a.t(), "保存并打开").Clicked() {
 				m.saving = false
 				a.section = "cases"
 			}
-			if ui.Button(c.Key("mk-save-cancel"), "取消").Clicked() {
+			if widget.Button(c.Key("mk-save-cancel"), a.t(), "取消").Clicked() {
 				m.saving = false
 			}
 		})

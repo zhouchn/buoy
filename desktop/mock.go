@@ -5,6 +5,7 @@ import (
 
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/plan"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -235,7 +236,7 @@ func (a *app) mockCaseForm(c *ui.Context, mc mockCase) {
 					}
 				})
 			}
-			ui.Button(c.Key("mk-step-add"), "添加步骤")
+			widget.Button(c.Key("mk-step-add"), a.t(), "添加步骤")
 		})
 	})
 }
@@ -245,7 +246,7 @@ func (a *app) mockCaseYAML(c *ui.Context, mc mockCase) {
 	ui.Column(c).Fill().Gap(6).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "YAML").FontSize(a.t().Text.Body).TextColor(t.TextMuted)
-			ui.Button(c.Key("mk-yaml-save"), "保存")
+			widget.Button(c.Key("mk-yaml-save"), a.t(), "保存")
 		})
 		body := a.mock.caseYAML[mc.ID]
 		ui.TextArea(c.Key("mk-yaml"), &body).Grow(1).Fill()

@@ -9,6 +9,7 @@ import (
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -286,13 +287,13 @@ func (a *app) unlockedEnvs(envs []config.Environment) []string {
 func (a *app) runBar(c *ui.Context) {
 	ui.Row(c).Gap(8).Children(func() {
 		if a.running {
-			if ui.Button(c.Key("run-cancel"), msgCancelRun()).Clicked() {
+			if widget.Button(c.Key("run-cancel"), a.t(), msgCancelRun()).Clicked() {
 				a.cancelRun()
 			}
 			ui.Text(c, msgRunning()).SingleLine().TextColor(c.Theme().TextMuted)
 			return
 		}
-		if ui.PrimaryButton(c.Key("run-start"), msgStartRun()).Clicked() {
+		if widget.PrimaryButton(c.Key("run-start"), a.t(), msgStartRun()).Clicked() {
 			a.startRun()
 		}
 	})

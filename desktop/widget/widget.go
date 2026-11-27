@@ -18,39 +18,16 @@ import (
 // its Do. 菜单开在按钮下面、左边对齐（MenuPopover）。
 //
 // 不用库的 PopoverMenuButton：它的菜单尺寸全是 Theme.Spacing 的倍数、没有
-// 口子，窗口按 5 排，菜单就松成一大块，左边还空一整栏留给勾。按钮左右比
-// 普通按钮窄（Controls.Dropdown）：它写的是一个值，不是一个动作；上下不动，
-// 和同一行的按钮一样高。
+// 口子，窗口按 5 排，菜单就松成一大块，左边还空一整栏留给勾。按钮本身和
+// Button 一个样子。
 func Dropdown(c *ui.Context, tok *theme.Tokens, m *MenuState, key, label string, items []MenuItem) ui.Element {
 	t := tok.UI
-	b := ui.Button(c.Key(key), "").Label(label).PaddingX(tok.Control.Dropdown.X).Gap(tok.Control.DropdownGap)
+	b := Button(c.Key(key), tok, "").Label(label).Gap(tok.Control.ButtonGap)
 	b.Children(func() {
 		ui.Text(c, label).SingleLine()
 		ui.Icon(c, ChevronIcon).Size(10, 10).TextColor(t.TextMuted).Shrink(0)
 	})
 	return MenuButton(c, tok, m, key, b, MenuSpec{Title: label, KeyPrefix: key + "-item-", Items: items})
-}
-
-// MoreButton is a row's 「⋯」, keyed key and labeled label, toggling row
-// id's menu in m. 菜单本身由调用方用 MenuPopover 画：右键也开同一份。
-//
-// 按钮 20 高、一行字只有 15 来高：按钮按自己的高度参与布局，悬停到哪行哪行
-// 就被撑高几像素，指针往下划，列表就跟着一行一行地跳。上下各收回 3，让它在
-// 布局里不比字高，画出来照旧是 20 的点击区。
-func MoreButton(c *ui.Context, tok *theme.Tokens, m *MenuState, id, key, label string) ui.Element {
-	t := tok.UI
-	open := m.Shows(id)
-	more := ui.ButtonBase(c.Key(key)).Size(20, 20).MarginY(-3).
-		Radius(t.Radius).Shrink(0).Center().Label(label).
-		Role(ui.RoleMenuButton).Expanded(open)
-	if more.Hovered() || open {
-		more.Background(tok.Fill.Hover)
-	}
-	more.Children(func() { ui.Icon(c, MoreIcon).Size(14, 14).TextColor(t.TextMuted) })
-	if more.Clicked() {
-		m.Toggle(id)
-	}
-	return more
 }
 
 // Segmented is a segmented control: a sunken track, the chosen segment
@@ -85,6 +62,12 @@ func Segmented(c *ui.Context, tok *theme.Tokens, selected *int, labels ...string
 	return track
 }
 
+// ChipButton is a button labeled label with the face of a Chip, off: the
+// caller gives it its children.
+func ChipButton(c *ui.Context, tok *theme.Tokens, label string) ui.Element {
+	return Chip(tok, ui.ButtonBase(c).Label(label), false)
+}
+
 // Chip gives b the quiet face of a small control (编辑器底边的 QoS、retain):
 // no border, a tint while the pointer is on it, the accent while on.
 func Chip(tok *theme.Tokens, b ui.Element, on bool) ui.Element {
@@ -102,7 +85,8 @@ func Chip(tok *theme.Tokens, b ui.Element, on bool) ui.Element {
 }
 
 // ChevronIcon is the small 「⌄」 of a dropdown; CheckIcon the ✓ of a
-// checked menu item; MoreIcon the 「⋯」 of a row's menu.
+// checked menu item; CloseIcon the × that removes or closes; MoreIcon the
+// 「⋯」 of a row's menu; PlusIcon the + that adds.
 var (
 	ChevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10">
 <path d="M2 3.5 L5 6.5 L8 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
@@ -110,9 +94,15 @@ var (
 	CheckIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12">
 <path d="M2.5 6.2 L5 8.6 L9.5 3.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`))
+	CloseIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<path d="M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+</svg>`))
 	MoreIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
 <circle cx="3.5" cy="8" r="1.3" fill="currentColor"/>
 <circle cx="8" cy="8" r="1.3" fill="currentColor"/>
 <circle cx="12.5" cy="8" r="1.3" fill="currentColor"/>
+</svg>`))
+	PlusIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
 </svg>`))
 )

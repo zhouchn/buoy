@@ -52,6 +52,12 @@ type Pad struct{ X, Y float32 }
 // Controls are the sizes of the project's own controls. 不跟 Spacing 走：
 // 窗口按 Spacing 排是为了块与块之间透气，贴着字的小控件照着放大就松成一片。
 type Controls struct {
+	// Button pads the sides of a button with a face (普通、主要、下拉)；上下
+	// 用库的，和输入框一样高，同一行才对得齐。库的左右是 3.5 个 Spacing，
+	// 在 5 下是 17.5：一个按钮里只有两三个字，两边各空出一个字宽，比字还
+	// 显眼。ButtonGap is between a button's text and its icon (下拉的「⌄」).
+	Button    Pad
+	ButtonGap float32
 	// Quiet pads a borderless button that shows only a tint while pointed
 	// at: 「+ 添加参数」、表头。
 	Quiet Pad
@@ -59,10 +65,9 @@ type Controls struct {
 	Chip Pad
 	// Segment pads a segment of a segmented control.
 	Segment Pad
-	// Dropdown pads the sides of a dropdown's button (上下跟普通按钮一样，
-	// 同一行才一样高); DropdownGap is between its text and its arrow.
-	Dropdown    Pad
-	DropdownGap float32
+	// Icon is the side of a square icon button (×、+、⋯), IconGlyph the
+	// side of its icon.
+	Icon, IconGlyph float32
 }
 
 // Menu is the measurements of a menu, the same for every one (下拉框和行菜单).
@@ -91,11 +96,13 @@ func (t *Tokens) furnish() *Tokens {
 		Dialog: u.Space(2.5),
 	}
 	t.Control = Controls{
-		Quiet:       Pad{X: 6, Y: 4},
-		Chip:        Pad{X: 8, Y: 4},
-		Segment:     Pad{X: 12, Y: 4},
-		Dropdown:    Pad{X: 10},
-		DropdownGap: 6,
+		Button:    Pad{X: 12},
+		ButtonGap: 6,
+		Quiet:     Pad{X: 6, Y: 4},
+		Chip:      Pad{X: 8, Y: 4},
+		Segment:   Pad{X: 12, Y: 4},
+		Icon:      20,
+		IconGlyph: 14,
 	}
 	t.Menu = Menu{Pad: 4, Item: Pad{X: 8, Y: 5}, SepY: 4, Mark: 12, MarkGap: 6}
 	return t

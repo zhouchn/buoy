@@ -8,6 +8,7 @@ import (
 
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -142,7 +143,7 @@ func (a *app) saveEnvButton(c *ui.Context, s *connSession) {
 	if s.form.FromEnv != "" || s.saveEnv.open || !a.envsWritable() {
 		return
 	}
-	if ui.Button(c.Key("mk-save-env"), msgSaveAsEnv()).Clicked() {
+	if widget.Button(c.Key("mk-save-env"), a.t(), msgSaveAsEnv()).Clicked() {
 		a.startSaveAsEnv(s)
 	}
 }
@@ -179,10 +180,10 @@ func (a *app) saveEnvPanel(c *ui.Context, s *connSession) {
 			ui.Text(c, d.err).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
 		}
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.PrimaryButton(c.Key("se-do"), msgSaveEnvDo()).Clicked() {
+			if widget.PrimaryButton(c.Key("se-do"), a.t(), msgSaveEnvDo()).Clicked() {
 				_ = a.commitSaveAsEnv(s)
 			}
-			if ui.Button(c.Key("se-cancel"), msgCancelNewEnv()).Clicked() {
+			if widget.Button(c.Key("se-cancel"), a.t(), msgCancelNewEnv()).Clicked() {
 				s.saveEnv = saveEnvDraft{}
 			}
 		})

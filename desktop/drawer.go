@@ -10,6 +10,7 @@ import (
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -174,7 +175,7 @@ func (a *app) drawerPanel(c *ui.Context) (closing bool) {
 					a.envTitle(c, newEnvironment())
 				}
 			})
-			if ui.Button(c.Key("drawer-close"), "×").Label(msgCloseDrawer()).Tooltip(msgCloseDrawer()).Clicked() {
+			if widget.IconButton(c.Key("drawer-close"), a.t(), msgCloseDrawer(), widget.CloseIcon).Clicked() {
 				closing = true
 			}
 		})
@@ -189,7 +190,7 @@ func (a *app) drawerPanel(c *ui.Context) (closing bool) {
 							ui.Text(c, msgCheckedAgo(time.Since(h.At))).FontSize(meta).TextColor(t.TextMuted)
 						}
 						checking := a.health[e.ID].Checking
-						if ui.Button(c.Key("drawer-check"), msgHealthCheck()).Disabled(checking).Clicked() {
+						if widget.Button(c.Key("drawer-check"), a.t(), msgHealthCheck()).Disabled(checking).Clicked() {
 							a.startHealthCheck([]string{e.ID}, time.Now())
 						}
 					})
@@ -343,7 +344,7 @@ func (a *app) lensSection(c *ui.Context, e config.Environment) {
 			})
 		}
 	}
-	if ui.Button(c.Key("drawer-edit-params"), msgEditInParamView()).Clicked() {
+	if widget.Button(c.Key("drawer-edit-params"), a.t(), msgEditInParamView()).Clicked() {
 		a.matrixMode = modeParams
 	}
 }

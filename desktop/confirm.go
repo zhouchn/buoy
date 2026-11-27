@@ -1,6 +1,10 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+
+	"github.com/morn/buoy/desktop/widget"
+)
 
 // deleteAsk is a delete waiting for a yes: what the dialog says, and what
 // the yes does.
@@ -58,10 +62,10 @@ func (a *app) deleteAskDialog(c *ui.Context) {
 					ui.Text(c, d.detail).TextColor(t.TextMuted).Wrap()
 				}
 				ui.Row(c).Gap(t.Space(2)).Justify(ui.End).Margin(t.Space(2), 0, 0, 0).Children(func() {
-					if ui.Button(c.Key("del-ask-ok"), d.verb).TextColor(t.Danger).Clicked() {
+					if widget.Button(c.Key("del-ask-ok"), a.t(), d.verb).TextColor(t.Danger).Clicked() {
 						ok = true
 					}
-					if ui.PrimaryButton(c.Key("del-ask-cancel"), "取消").AutoFocus().Clicked() {
+					if widget.PrimaryButton(c.Key("del-ask-cancel"), a.t(), "取消").AutoFocus().Clicked() {
 						cancel = true
 					}
 				})

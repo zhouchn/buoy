@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -155,12 +157,9 @@ func (a *app) editableTitle(c *ui.Context, key, title, renameLabel, inputLabel s
 		})
 		return res, false
 	}
-	b := ui.ButtonBase(c.Key(key)).Radius(t.Radius).PaddingX(box.padX).PaddingY(box.padY).Margin(0, 0, 0, -box.padX).
-		Label(renameLabel).Tooltip("点击重命名")
+	b := widget.QuietButton(c.Key(key), a.t(), renameLabel).PaddingX(box.padX).PaddingY(box.padY).Margin(0, 0, 0, -box.padX).
+		Tooltip("点击重命名")
 	hover := b.Hovered()
-	if hover {
-		b.Background(a.t().Fill.Hover)
-	}
 	b.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, title).FontSize(box.size).Bold().SingleLine()

@@ -179,15 +179,7 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 							ui.Text(c, name).Shrink(1).MinWidth(0).SingleLine().FontSize(meta).TextColor(t.TextMuted)
 							// 安静的小按钮：它挨着一行小字的区域名，一个带边框的整号按钮
 							// 会比列头卡片还抢眼。
-							plus := ui.ButtonBase(c.Key("new-env-in-" + region)).PaddingX(a.t().Control.Quiet.X).Radius(t.Radius).
-								Label(msgNewEnvIn(name)).Tooltip(msgNewEnvIn(name))
-							plus.Children(func() {
-								col := t.TextMuted
-								if plus.Hovered() {
-									col = t.Text
-								}
-								ui.Text(c, "+").TextColor(col)
-							})
+							plus := widget.IconButton(c.Key("new-env-in-"+region), a.t(), msgNewEnvIn(name), widget.PlusIcon)
 							if plus.Clicked() {
 								a.requestNewEnv(region)
 							}

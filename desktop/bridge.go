@@ -197,13 +197,13 @@ func (a *app) drawerOpenRow(c *ui.Context, e config.Environment) {
 		}
 	}
 	if len(a.lib.ParamSets) == 0 {
-		if ui.Button(c.Key("drawer-open-wb"), msgOpenInWorkbench()).Clicked() {
+		if widget.Button(c.Key("drawer-open-wb"), a.t(), msgOpenInWorkbench()).Clicked() {
 			open("")
 		}
 		return
 	}
 	if set, ok := a.lensSet(); ok {
-		if ui.Button(c.Key("drawer-open-wb"), msgOpenInWorkbench()).Clicked() {
+		if widget.Button(c.Key("drawer-open-wb"), a.t(), msgOpenInWorkbench()).Clicked() {
 			open(set.ID)
 		}
 		return
@@ -272,7 +272,7 @@ func (a *app) fillRow(c *ui.Context, s *connSession) {
 			widget.Dropdown(c, a.t(), &a.dropdownState, "fill-set", setLabel, sets)
 		}
 		ready := s.fillEnv != "" && (len(a.lib.ParamSets) == 0 || s.fillSet != "")
-		if ui.Button(c.Key("fill-do"), "填入").Disabled(!ready).Clicked() {
+		if widget.Button(c.Key("fill-do"), a.t(), "填入").Disabled(!ready).Clicked() {
 			a.fillFromEnv(s, s.fillEnv, s.fillSet)
 		}
 	})
@@ -376,7 +376,7 @@ func (a *app) reproduceButton(c *ui.Context, rep reportView, k cellKey) {
 		return
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		if ui.Button(c.Key("reproduce"), msgReproduce()).Clicked() {
+		if widget.Button(c.Key("reproduce"), a.t(), msgReproduce()).Clicked() {
 			a.reproNote = reproNoteState{cell: k, text: a.reproduce(rep, k)}
 		}
 		if a.reproNote.text != "" {

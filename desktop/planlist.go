@@ -398,10 +398,10 @@ func (a *app) pickBar(c *ui.Context) {
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, msgPickSummary(len(a.pick.cases), len(a.pick.envs))).SingleLine().TextColor(c.Theme().TextMuted)
-		if ui.Button(c.Key("save-pick"), msgSavePickShort()).Disabled(!a.canSavePick()).Clicked() {
+		if widget.Button(c.Key("save-pick"), a.t(), msgSavePickShort()).Disabled(!a.canSavePick()).Clicked() {
 			a.savePickAsPlan()
 		}
-		if ui.Button(c.Key("clear-pick"), msgClearPick()).Clicked() {
+		if widget.Button(c.Key("clear-pick"), a.t(), msgClearPick()).Clicked() {
 			a.pick = planPick{}
 		}
 	})

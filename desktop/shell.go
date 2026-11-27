@@ -292,7 +292,7 @@ func (a *app) toolbar(c *ui.Context) {
 			if a.anyChecking() {
 				label = msgChecking()
 			}
-			if ui.Button(c.Key("health-check"), label).Disabled(a.anyChecking()).Clicked() {
+			if widget.Button(c.Key("health-check"), a.t(), label).Disabled(a.anyChecking()).Clicked() {
 				a.startHealthCheck(a.allEnvIDs(), time.Now())
 			}
 			a.runBar(c)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -530,12 +531,8 @@ func (a *app) tableHeader(c *ui.Context, set paramset.Set, editable bool, envs [
 // the environment's drawer.
 func (a *app) envHeaderButton(c *ui.Context, e config.Environment) {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key("env-col-" + e.ID)).Grow(1).MinWidth(0).Justify(ui.Start).
-		PaddingX(a.t().Control.Quiet.X).PaddingY(cellBox.padY).Radius(t.Radius).Label(envHeaderLabel(e)).
-		Tooltip(msgOpenEnv())
-	if b.Hovered() {
-		b.Background(a.t().Fill.Hover)
-	}
+	b := widget.QuietButton(c.Key("env-col-"+e.ID), a.t(), envHeaderLabel(e)).Grow(1).MinWidth(0).Justify(ui.Start).
+		PaddingY(cellBox.padY).Tooltip(msgOpenEnv())
 	b.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).MinWidth(0).Children(func() {
 			if e.Protected {
@@ -1023,13 +1020,8 @@ func (a *app) switchPending(toShared bool, set paramset.Set, ids []string) {
 // cellButton is a table cell that turns into an input when clicked: the
 // same box as the input (cellBox), a faint background while pointed at.
 func (a *app) cellButton(c *ui.Context, key, label string, w float32) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Width(w).Justify(ui.Start).
-		PaddingX(cellBox.padX).PaddingY(cellBox.padY).Radius(t.Radius).Label(label)
-	if b.Hovered() {
-		b.Background(a.t().Fill.Hover)
-	}
-	return b
+	return widget.QuietButton(c.Key(key), a.t(), label).Width(w).Justify(ui.Start).
+		PaddingX(cellBox.padX).PaddingY(cellBox.padY)
 }
 
 // removeParamButton is the × at the end of a parameter's row: it drops the
@@ -1037,15 +1029,7 @@ func (a *app) cellButton(c *ui.Context, key, label string, w float32) ui.Element
 // parameters. 行尾原先是「⋯」菜单，开关搬出来后里面只剩删除一项，为它
 // 多点一层菜单不值。
 func (a *app) removeParamButton(c *ui.Context, set paramset.Set, k string, ids []string) {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key("ps-remove-" + k)).Width(paramMenuWidth).Shrink(0).Center().
-		Radius(t.Radius).Label(msgRemoveParam(k)).Tooltip(msgRemoveParam(k))
-	if b.Hovered() {
-		b.Background(a.t().Fill.Hover)
-	}
-	b.Children(func() {
-		ui.Text(c, "×").FontSize(a.t().Text.Body).TextColor(t.TextMuted)
-	})
+	b := widget.IconButton(c.Key("ps-remove-"+k), a.t(), msgRemoveParam(k), widget.CloseIcon).Width(paramMenuWidth)
 	if b.Clicked() {
 		a.paramSets.stopTyping()
 		a.saveSet(set.WithoutKey(k, ids))
@@ -1069,13 +1053,9 @@ func (a *app) modeSwitch(c *ui.Context, key, k string, shared, keep bool, change
 	}
 	ui.Row(c).Width(paramModeWidth).Shrink(0).Justify(ui.End).Children(func() {
 		// 比一格矮，悬停时这一行不长高，下面的行也就不跳。
-		b := ui.ButtonBase(c.Key(key)).Height(paramModeHeight).PaddingX(a.t().Control.Quiet.X).Center().
-			Radius(t.Radius).Label(label).Tooltip(hint)
+		b := widget.QuietButton(c.Key(key), a.t(), label).Height(paramModeHeight).PaddingY(0).Center().Tooltip(hint)
 		if keep {
 			b.KeepFocus()
-		}
-		if b.Hovered() {
-			b.Background(a.t().Fill.Hover)
 		}
 		b.Children(func() {
 			ui.Text(c, label).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine()

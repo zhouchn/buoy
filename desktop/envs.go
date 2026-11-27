@@ -14,6 +14,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -706,7 +707,7 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 					if dirty {
 						hint = msgMigrateNeedsSave()
 					}
-					b := ui.Button(c.Key("env-migrate-"+e.ID), msgMigrateCred()).
+					b := widget.Button(c.Key("env-migrate-"+e.ID), a.t(), msgMigrateCred()).
 						Disabled(!writable || dirty || a.api == nil || a.api.creds == nil).Tooltip(hint)
 					if b.Clicked() {
 						a.migrateLegacyCred(e.ID)
@@ -770,19 +771,19 @@ func (a *app) envButtons(c *ui.Context, e config.Environment) {
 	ed := &a.envEdit
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).FillWidth().Children(func() {
 		if ed.isNew {
-			if ui.PrimaryButton(c.Key("env-save-new"), msgSaveNewEnv()).Clicked() {
+			if widget.PrimaryButton(c.Key("env-save-new"), a.t(), msgSaveNewEnv()).Clicked() {
 				a.saveEnvDraft()
 			}
-			if ui.Button(c.Key("env-cancel-new"), msgCancelNewEnv()).Clicked() {
+			if widget.Button(c.Key("env-cancel-new"), a.t(), msgCancelNewEnv()).Clicked() {
 				a.cancelNewEnv()
 			}
 			return
 		}
 		changed := ed.draft.changed(ed.orig)
-		if ui.PrimaryButton(c.Key("env-save-"+e.ID), msgSaveEnv()).Disabled(!changed).Clicked() {
+		if widget.PrimaryButton(c.Key("env-save-"+e.ID), a.t(), msgSaveEnv()).Disabled(!changed).Clicked() {
 			a.saveEnvDraft()
 		}
-		if ui.Button(c.Key("env-discard-"+e.ID), msgDiscardEnv()).Disabled(!changed).Clicked() {
+		if widget.Button(c.Key("env-discard-"+e.ID), a.t(), msgDiscardEnv()).Disabled(!changed).Clicked() {
 			ed.draft, ed.err, ed.errField = draftOf(e), "", ""
 		}
 	})
@@ -810,8 +811,7 @@ func (a *app) envParamsRows(c *ui.Context, envID string, writable bool) {
 					}
 					ui.TextInput(c.Key(fmt.Sprintf("env-pv-%s-%d", envID, i)), &p.value).Grow(1).MinWidth(0).
 						Placeholder(msgEnvParamValue()).Label(msgEnvParamValue()).Disabled(!writable)
-					if writable && ui.Button(c.Key(fmt.Sprintf("env-px-%s-%d", envID, i)), "×").
-						Label(msgRemoveEnvParam()).Clicked() {
+					if writable && widget.IconButton(c.Key(fmt.Sprintf("env-px-%s-%d", envID, i)), a.t(), msgRemoveEnvParam(), widget.CloseIcon).Clicked() {
 						drop = i
 					}
 				})
@@ -820,11 +820,8 @@ func (a *app) envParamsRows(c *ui.Context, envID string, writable bool) {
 				d.params = append(d.params[:drop:drop], d.params[drop+1:]...)
 			}
 			if writable {
-				b := ui.ButtonBase(c.Key("env-padd-" + envID)).PaddingX(a.t().Control.Quiet.X).PaddingY(a.t().Control.Quiet.Y).Radius(t.Radius).
-					Label(msgAddEnvParam()).AlignSelf(ui.Start) // 靠左，不被拉成居中的一条
-				if b.Hovered() {
-					b.Background(a.t().Fill.Hover)
-				}
+				b := widget.QuietButton(c.Key("env-padd-"+envID), a.t(), msgAddEnvParam()).
+					AlignSelf(ui.Start) // 靠左，不被拉成居中的一条
 				b.Children(func() { ui.Text(c, msgAddEnvParam()).TextColor(t.TextMuted) })
 				if b.Clicked() {
 					d.params = append(d.params, envParamDraft{})

@@ -2,6 +2,8 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -138,34 +140,12 @@ func (a *app) listGroup(c *ui.Context, title, newLabel string, fn func()) bool {
 			if newLabel == "" {
 				return
 			}
-			b := ui.ButtonBase(c.Key("new:"+title)).Size(groupAddSize, groupAddSize).Radius(t.Radius).
-				Label(newLabel).Tooltip(newLabel).Shrink(0)
-			// 悬停反馈同侧栏开关：正文色压一层薄的，不用带强调色的 Selection。
-			if b.Hovered() {
-				b.Background(a.t().Fill.Hover)
-			}
-			b.Children(func() {
-				ui.Icon(c, plusIcon).Size(groupAddIcon, groupAddIcon).TextColor(t.TextMuted)
-			})
-			clicked = b.Clicked()
+			clicked = widget.IconButton(c.Key("new:"+title), a.t(), newLabel, widget.PlusIcon).Clicked()
 		})
 		fn()
 	})
 	return clicked
 }
-
-// The + on a group's title is a square a little taller than the title's
-// text, so it is a real hit target without making the title row taller than
-// an item.
-const (
-	groupAddSize float32 = 20
-	groupAddIcon float32 = 14
-)
-
-// plusIcon is the + on a group's title. Parsed once, not in the view.
-var plusIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
-<path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-</svg>`))
 
 // The sidebar toggle is a square that fills the 28-point title bar on either
 // side of a hair's margin, so it is still a real hit target beside the window
@@ -222,17 +202,9 @@ func (a *app) sidebarToggle(c *ui.Context) {
 	}
 	p := togglePlace(c)
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key("sidebar-toggle")).Absolute().Left(p.x).Top(p.y).
-		Size(toggleSize, toggleSize).Radius(t.Radius).
-		Label(label).Tooltip(label)
-	// ButtonBase 没有自己的样子：悬停时给一层底色，否则它是一个点上去没有
-	// 任何反馈的图标。
-	// 用正文色压一层薄的，而不是 Selection：Selection 带着强调色，在
-	// 一个只是被指着的图标上读成「已选中」。正文色的薄层在侧栏和工具栏两种
-	// 底色上都看得出来，且两种主题下都对。
-	if b.Hovered() {
-		b.Background(a.t().Fill.Hover)
-	}
+	// 比 IconButton 大：它占满标题栏那一条的高度（见 toggleSize），图标也大一号。
+	b := widget.QuietButton(c.Key("sidebar-toggle"), a.t(), label).Absolute().Left(p.x).Top(p.y).
+		Padding(0).Size(toggleSize, toggleSize).Center().Tooltip(label)
 	b.Children(func() {
 		ui.Icon(c, sidebarIcon).Size(toggleIcon, toggleIcon).TextColor(t.TextMuted)
 	})

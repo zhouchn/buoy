@@ -5,6 +5,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -70,7 +71,7 @@ func (a *app) paramView(c *ui.Context, envs []config.Environment) {
 	}
 	if len(a.lib.ParamSets) == 0 {
 		ui.Text(c, msgNoParamSets()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-		if writable && ui.Button(c.Key("lens-new-empty"), msgNewParamSet()).Clicked() {
+		if writable && widget.Button(c.Key("lens-new-empty"), a.t(), msgNewParamSet()).Clicked() {
 			a.newLensSet()
 		}
 		return
@@ -117,17 +118,17 @@ func (a *app) lensHeader(c *ui.Context, set paramset.Set, writable bool) {
 		if !writable {
 			return
 		}
-		if ui.Button(c.Key("lens-new"), msgNewParamSet()).Clicked() {
+		if widget.Button(c.Key("lens-new"), a.t(), msgNewParamSet()).Clicked() {
 			a.newLensSet()
 		}
-		if ui.Button(c.Key("lens-copy"), msgCopyParamSet()).Clicked() {
+		if widget.Button(c.Key("lens-copy"), a.t(), msgCopyParamSet()).Clicked() {
 			before := len(a.lib.ParamSets)
 			a.copyParamSet(set)
 			if len(a.lib.ParamSets) > before {
 				a.setLens(a.paramSetSel)
 			}
 		}
-		if ui.Button(c.Key("lens-delete"), msgDeleteParamSet()).Clicked() {
+		if widget.Button(c.Key("lens-delete"), a.t(), msgDeleteParamSet()).Clicked() {
 			a.askDeleteParamSet(set)
 		}
 	})

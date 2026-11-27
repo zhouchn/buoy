@@ -13,6 +13,7 @@ import (
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/message"
 	"github.com/morn/buoy/core/report"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -281,7 +282,7 @@ func (a *app) detailHeader(c *ui.Context, rep reportView, k cellKey, stepIndex i
 		// FailureReport 读的是本次那份报告，在存档上按下去交出的是另一轮的
 		// 文字——粘进缺陷单就是一条错的结论。
 		if rep.Live {
-			if ui.Button(c.Key("detail-copy"), msgCopyMarkdown()).Clicked() {
+			if widget.Button(c.Key("detail-copy"), a.t(), msgCopyMarkdown()).Clicked() {
 				a.copyFailureMarkdown(c, k, stepIndex)
 			}
 		}

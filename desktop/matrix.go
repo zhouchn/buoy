@@ -11,6 +11,7 @@ import (
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/desktop/theme"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
@@ -300,7 +301,7 @@ func (a *app) matrixView(c *ui.Context) {
 		if a.lib != nil && a.lib.Cfg != nil && len(a.lib.Cfg.Environments) == 0 {
 			ui.Column(c).FillWidth().PaddingY(24).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, msgNoEnvsHero())
-				if ui.PrimaryButton(c.Key("hero-new-env"), msgNewEnv()).Clicked() {
+				if widget.PrimaryButton(c.Key("hero-new-env"), a.t(), msgNewEnv()).Clicked() {
 					a.requestNewEnv("")
 				}
 				ui.Text(c, msgOrConnectFirst()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
