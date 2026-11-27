@@ -139,6 +139,17 @@
 ## 3. 工作台接真实 MQTT —— 已完成（2026-11-27）
 
 > 规格 `specs/2026-11-27-workbench-real-mqtt-design.md`，计划 `plans/2026-11-27-workbench-real-mqtt.md`。`mqttx.Client` 补了退订、断开信号、授予的 QoS、丢弃计数；新包 `core/session`（`Session`、`Pool`、`Stream`）；desktop 的 `mock_connect.go` 换成 `conn.go` + `connview.go`。保留 5000 条、配对规则、codec 扩展点见规格 §5.6。
+>
+> 整期审查后修了 6 条（命令按序发出、重连后丢弃计数、断线时排队的发布、洪峰卡顿两条、半死连接上 Close）。留下的 minor：
+> - 断线时在途订阅被记成「被拒」描红（不开自动重连时一直留着）
+> - `oneLine` 没处理 U+2028/2029 与 Bidi 控制符；几乎全是控制字节的 UTF-8 显示成空行；主题没过 `oneLine`
+> - `ReplyTo` 可能配上点击前已到、点击后才折进来的消息（应要求 `r.At >= sent.At`）——做第 5 项前先修
+> - `SubCount` 每帧对每条订阅扫全部记录
+> - 退订失败界面不知道（订阅行已先删）
+> - QoS 0 发布先显示「发送中」，规格 §5.4 说直接已发出
+> - `Session.emit` 不看会话 ctx：界面不读事件时断开的会话退不出（Shutdown 兜底）
+> - 快速取消再连时旧 CONNECT 晚到可能挤掉新会话（同 ClientID）
+> - 没在真实应用里手动验证过（只有进程内 broker 的自动化测试）
 
 **依据：** UI 规格 §7.4（完整客户端、多条连接同时在线、每条连接各持一个 `mqttx.Client`）；统一连接参数规格 §2「本轮不做」把它留到这里。
 
