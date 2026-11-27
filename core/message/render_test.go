@@ -15,20 +15,20 @@ func TestRenderJSONCompactsAndIndents(t *testing.T) {
 	if r.Line != `{"b":1,"a":[1,2]}` {
 		t.Errorf("Line = %q（字段顺序要保住）", r.Line)
 	}
-	if want := "{\n  \"b\": 1,\n  \"a\": [\n    1,\n    2\n  ]\n}"; r.Full != want {
-		t.Errorf("Full = %q，想要 %q", r.Full, want)
+	if want := "{\n  \"b\": 1,\n  \"a\": [\n    1,\n    2\n  ]\n}"; Full([]byte("{\n  \"b\": 1,\n  \"a\": [1, 2]\n}"), nil) != want {
+		t.Errorf("Full 不对")
 	}
 }
 
 func TestRenderLineIsOneLine(t *testing.T) {
 	r := Render([]byte("a\tb\nc\x01d"), nil)
-	if r.As != "text" || r.Line != "a b cd" || r.Full != "a\tb\nc\x01d" {
-		t.Errorf("文本: As %q Line %q Full %q", r.As, r.Line, r.Full)
+	if full := Full([]byte("a\tb\nc\x01d"), nil); r.As != "text" || r.Line != "a b cd" || full != "a\tb\nc\x01d" {
+		t.Errorf("文本: As %q Line %q Full %q", r.As, r.Line, full)
 	}
 
 	r = Render([]byte{0xff, 0x00, 0x10}, nil)
-	if r.As != "hex" || r.Line != "hex ff 00 10" || r.Full != "00000000  ff 00 10" {
-		t.Errorf("二进制: As %q Line %q Full %q", r.As, r.Line, r.Full)
+	if full := Full([]byte{0xff, 0x00, 0x10}, nil); r.As != "hex" || r.Line != "hex ff 00 10" || full != "00000000  ff 00 10" {
+		t.Errorf("二进制: As %q Line %q Full %q", r.As, r.Line, full)
 	}
 
 	long := make([]byte, 40)
@@ -37,8 +37,8 @@ func TestRenderLineIsOneLine(t *testing.T) {
 	if !strings.HasSuffix(r.Line, " …") || strings.Count(r.Line, " ") != 32+1 {
 		t.Errorf("长二进制的 Line 应是 32 组加 …: %q", r.Line)
 	}
-	if strings.Count(r.Full, "\n") != 2 || !strings.HasPrefix(strings.Split(r.Full, "\n")[1], "00000010  ") {
-		t.Errorf("Full 应每行 16 字节、带偏移: %q", r.Full)
+	if full := Full(long, nil); strings.Count(full, "\n") != 2 || !strings.HasPrefix(strings.Split(full, "\n")[1], "00000010  ") {
+		t.Errorf("Full 应每行 16 字节、带偏移: %q", full)
 	}
 
 	r = Render([]byte(strings.Repeat("x", 600)), nil)
@@ -70,7 +70,20 @@ func TestRenderWithCodecFallsBack(t *testing.T) {
 	if r.As != "fake" || r.Line != `{"k":"v"}` || r.Err != "" {
 		t.Errorf("codec 解出的结构: %+v", r)
 	}
-	if r.Full != "{\n  \"k\": \"v\"\n}" {
-		t.Errorf("Full = %q", r.Full)
+	if full := Full([]byte{1, 2}, fakeCodec{name: "fake", v: map[string]any{"k": "v"}}); full != "{\n  \"k\": \"v\"\n}" {
+		t.Errorf("Full = %q", full)
+	}
+}
+
+// 收消息时只算列表那一行；详情全文用到才算，而且大的二进制也不按字节
+// 分配内存（review I3）。
+func TestRenderIsCheapForLargeBinary(t *testing.T) {
+	big := make([]byte, 64<<10)
+	big[0] = 0xff
+	if n := testing.AllocsPerRun(5, func() { Render(big, nil) }); n > 50 {
+		t.Errorf("Render 64KB 二进制分配了 %v 次", n)
+	}
+	if n := testing.AllocsPerRun(5, func() { Full(big, nil) }); n > 50 {
+		t.Errorf("Full 64KB 二进制分配了 %v 次", n)
 	}
 }

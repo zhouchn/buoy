@@ -11,6 +11,7 @@ import (
 )
 
 func msgDisconnected() string { return "已断开" }
+func msgNotConnected() string { return "未连接" }
 
 // OpTimeout 是单个订阅 / 退订 / 发布的期限，和连接超时同量级。
 const OpTimeout = 10 * time.Second
@@ -42,7 +43,6 @@ type Session struct {
 	// 以下只在会话 goroutine 里用。
 	subs     []Sub  // 会话自己的订阅表：重连时按它补订
 	overflow uint64 // 还没报出去的丢弃数
-	seenDrop uint64 // 已经计过的 Client.Dropped
 }
 
 type cmdKind int
@@ -188,6 +188,9 @@ func (s *Session) run() {
 		if !s.o.AutoReconnect {
 			return
 		}
+		// 断线那一刻点的发布还排在队里：现在就告诉它没发出去，不留到重连后
+		// 补发几分钟前的一条消息（review I5）。
+		s.failPublishes()
 		attempt = 1
 		if !s.sleep(s.backoff(attempt)) {
 			return
@@ -211,15 +214,38 @@ func (s *Session) backoff(attempt int) time.Duration {
 	return DefaultBackoff(attempt)
 }
 
-// sleep waits d unless the session ends first (then false).
+// sleep waits d unless the session ends first (then false). 等的时候进来
+// 的发布马上以「未连接」失败（订阅、退订留着，连上后照做）。
 func (s *Session) sleep(d time.Duration) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-s.ctx.Done():
-		return false
+	for {
+		select {
+		case <-t.C:
+			return true
+		case <-s.wake:
+			s.failPublishes()
+		case <-s.ctx.Done():
+			return false
+		}
+	}
+}
+
+// failPublishes reports every queued publish as not sent; other commands
+// stay queued.
+func (s *Session) failPublishes() {
+	var keep []command
+	for _, c := range s.take() {
+		if c.kind == cmdPublish {
+			s.emit(Event{Kind: EvPubAck, Seq: c.seq, Err: errors.New(msgNotConnected())})
+			continue
+		}
+		keep = append(keep, c)
+	}
+	if len(keep) > 0 {
+		s.mu.Lock()
+		s.cmds = append(keep, s.cmds...)
+		s.mu.Unlock()
 	}
 }
 
@@ -229,36 +255,61 @@ type opResult struct{ ev Event }
 // serve runs one connection until it is lost (returns why) or the session
 // ends (returns nil, after closing the connection).
 func (s *Session) serve(c mqttx.Client) error {
+	// seen 是这条连接已经计过的 Dropped。每次重连都是新的 Client、从 0 数起，
+	// 所以它只属于这一次 serve（review I2）。
+	var seen uint64
 	opCtx, opCancel := context.WithCancel(s.ctx)
 	defer opCancel()
+	// 操作一个接一个发出：broker 收到的顺序就是点的顺序（连点两次发布、
+	// 退订后马上再订，顺序乱了结果就错，review I1）。等 ACK 在子 goroutine
+	// 里，主循环照样收消息、看断线；排在后面的等前一个有了结果再发。
 	results := make(chan opResult)
-	inflight := 0
-	start := func(c0 command) {
-		inflight++
+	var queue []command
+	busy := false
+	launch := func(c0 command) {
+		busy = true
 		go func() {
 			ctx, cancel := context.WithTimeout(opCtx, OpTimeout)
 			defer cancel()
 			results <- opResult{s.do(ctx, c, c0)}
 		}()
 	}
+	start := func(c0 command) {
+		if busy {
+			queue = append(queue, c0)
+			return
+		}
+		launch(c0)
+	}
 	for _, sub := range s.subs {
 		start(command{kind: cmdSubscribe, topic: sub.Topic, qos: sub.QoS})
 	}
-	// finish waits for the operations in flight, which return promptly once
-	// opCtx is canceled, and reports them with why as the error.
+	// 连上之前排进来的命令（重连等待时留下的订阅、退订）也要照做。
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+	// finish waits for the operation in flight, which returns promptly once
+	// opCtx is canceled, and reports it and the ones still queued with why
+	// as the error.
 	finish := func(why error) {
 		opCancel()
-		for ; inflight > 0; inflight-- {
-			r := <-results
-			if why != nil {
-				r.ev.Err = why
-				r.ev.Granted = 0
-			}
-			s.emit(r.ev)
+		var evs []Event
+		if busy {
+			evs = append(evs, (<-results).ev)
+			busy = false
+		}
+		for _, c0 := range queue {
+			evs = append(evs, s.unsent(c0))
+		}
+		queue = nil
+		for _, ev := range evs {
+			ev.Err, ev.Granted = why, 0
+			s.emit(ev)
 		}
 	}
 	for {
-		s.noteDropped(c)
+		s.noteDropped(c, &seen)
 		select {
 		case <-s.wake:
 			for _, c0 := range s.take() {
@@ -273,8 +324,13 @@ func (s *Session) serve(c mqttx.Client) error {
 		case m := <-c.Incoming():
 			s.received(m)
 		case r := <-results:
-			inflight--
+			busy = false
 			s.emit(r.ev)
+			if len(queue) > 0 {
+				next := queue[0]
+				queue = queue[1:]
+				launch(next)
+			}
 		case <-c.Done():
 			finish(c.Err())
 			return c.Err()
@@ -284,6 +340,18 @@ func (s *Session) serve(c mqttx.Client) error {
 			c.Close()
 			return nil
 		}
+	}
+}
+
+// unsent is the result of c0 that never went out.
+func (s *Session) unsent(c0 command) Event {
+	switch c0.kind {
+	case cmdSubscribe:
+		return Event{S: s, Kind: EvSubAck, Topic: c0.topic}
+	case cmdUnsubscribe:
+		return Event{S: s, Kind: EvUnsubAck, Topic: c0.topic}
+	default:
+		return Event{S: s, Kind: EvPubAck, Seq: c0.seq}
 	}
 }
 
@@ -301,10 +369,10 @@ func (s *Session) do(ctx context.Context, c mqttx.Client, c0 command) Event {
 }
 
 // noteDropped carries the client's own overflow into the session's count.
-func (s *Session) noteDropped(c mqttx.Client) {
-	if d := c.Dropped(); d > s.seenDrop {
-		s.overflow += d - s.seenDrop
-		s.seenDrop = d
+func (s *Session) noteDropped(c mqttx.Client, seen *uint64) {
+	if d := c.Dropped(); d > *seen {
+		s.overflow += d - *seen
+		*seen = d
 	}
 }
 

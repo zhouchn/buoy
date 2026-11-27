@@ -211,9 +211,15 @@ func (c *clientV5) Incoming() <-chan *message.Message {
 
 func (c *clientV5) Dropped() uint64 { return c.inc.dropped.Load() }
 
+// closeWriteTimeout 是 Close 写 DISCONNECT 的期限。
+const closeWriteTimeout = time.Second
+
 func (c *clientV5) Close() error {
 	c.once.Do(func() {
 		c.closing.Store(true)
+		// 半死的连接（对端不再读、发送缓冲满）上写 DISCONNECT 会一直卡住：
+		// 给写一个期限，到点就放弃，照样断开（review M7）。
+		_ = c.conn.SetWriteDeadline(time.Now().Add(closeWriteTimeout))
 		if c.client != nil {
 			// Disconnect 内部已关闭 conn，不再重复 Close。reason 0 = 正常断开，
 			// broker 不发遗嘱。

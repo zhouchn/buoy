@@ -186,3 +186,33 @@ func TestDropFailsInFlightPublish(t *testing.T) {
 		t.Errorf("掉线时在途发布应以掉线原因失败: %+v", ev)
 	}
 }
+
+// 断线后、重连前点的发布：马上以「未连接」失败，不排着队等重连后补发
+// （review I5）。订阅照样留着，重连后补订。
+func TestPublishWhileReconnectingFailsAtOnce(t *testing.T) {
+	k := &testbroker.Kicker{}
+	host, port, _ := testbroker.StartOn(t, testbroker.TCP, testbroker.Kickable(k))
+	p := newPool(t)
+	o := optsFor("5", host, port)
+	o.AutoReconnect = true
+	o.Backoff = func(int) time.Duration { return 3 * time.Second }
+	s := p.Start(o)
+	next(t, p, EvConnected)
+	k.Kick(o.ClientID)
+	next(t, p, EvDropped)
+	s.Publish(9, mqttx.PublishMsg{Topic: "late", Payload: []byte("x"), QoS: 1})
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case ev := <-p.Events():
+			if ev.Kind == EvPubAck {
+				if ev.Seq != 9 || ev.Err == nil {
+					t.Fatalf("PubAck = %+v", ev)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("重连等待中点的发布 1s 内没有结果：会一直「发送中」，重连后还会被补发")
+		}
+	}
+}

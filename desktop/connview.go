@@ -585,7 +585,10 @@ func (a *app) messageDetail(c *ui.Context, msg session.Record, up bool) {
 		if msg.View.Err != "" {
 			ui.Text(c, msg.View.Err).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap()
 		}
-		ui.Text(c, msg.View.Full).Font("monospace").FontSize(a.t().Text.Meta).Selectable()
+		if m.fullOf != m.stream || m.fullSeq != msg.Seq {
+			m.fullOf, m.fullSeq, m.fullText = m.stream, msg.Seq, m.stream.Full(msg.Seq)
+		}
+		ui.Text(c, m.fullText).Font("monospace").FontSize(a.t().Text.Meta).Selectable()
 	})
 }
 

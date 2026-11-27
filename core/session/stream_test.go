@@ -152,3 +152,15 @@ func TestRedecodeUsesDecoder(t *testing.T) {
 		t.Errorf("换解码器后应重算并报失败: %+v", r.View)
 	}
 }
+
+// 详情全文用到才算，按同一个解码器（review I3）。
+func TestStreamFull(t *testing.T) {
+	st := NewStream(DefaultLimit)
+	st.Apply(recv("t", `{"a":1}`))
+	if got := st.Full(1); got != "{\n  \"a\": 1\n}" {
+		t.Errorf("Full = %q", got)
+	}
+	if got := st.Full(99); got != "" {
+		t.Errorf("不存在的 seq 的 Full = %q", got)
+	}
+}

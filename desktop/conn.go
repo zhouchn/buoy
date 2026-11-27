@@ -296,6 +296,11 @@ type connSession struct {
 
 	msgSel  uint64 // the selected record's seq; 0 = none
 	msgList ui.ListState
+	// fullText is the detail's text of record fullSeq of stream fullOf: it
+	// is worked out once on selecting, not every frame (review I3).
+	fullOf   *session.Stream
+	fullSeq  uint64
+	fullText string
 
 	pubTopic, pubBody string
 	pubQoS            int
@@ -700,6 +705,10 @@ func (m *connState) shutdown(timeout time.Duration) bool {
 	return m.rt.pool.Shutdown(timeout)
 }
 
+// connDrainBudget is the most events drainConn folds in one frame. 洪峰时
+// 通道一直不空，读到空为止会把这一帧一直拖住；剩下的下一帧再折。
+const connDrainBudget = 500
+
 // drainConn folds what the sessions reported into the 连接 page, on the UI
 // thread. An event from a session no connection holds any more (旧的、已断开
 // 的) is dropped.
@@ -708,7 +717,7 @@ func (a *app) drainConn() {
 	if m.rt == nil {
 		return
 	}
-	for {
+	for range connDrainBudget {
 		select {
 		case ev := <-m.rt.pool.Events():
 			if s := m.sessionOf(ev.S); s != nil {
@@ -717,6 +726,10 @@ func (a *app) drainConn() {
 		default:
 			return
 		}
+	}
+	// 没折完：要一帧新的接着折，不等下一个事件来叫。
+	if f := m.rt.invalidate.Load(); f != nil {
+		(*f)()
 	}
 }
 

@@ -52,7 +52,7 @@ type Record struct {
 	CorrelationData []byte
 	Pub             PubState // 只对 Sent 有意义
 	PubErr          string
-	View            message.Rendered // 收进来时算好，解码器换了才重算
+	View            message.Rendered // 列表那一行，收进来时算好，解码器换了才重算；全文见 Full
 }
 
 // SubRow 是订阅表里的一行，给界面显示。
@@ -93,12 +93,25 @@ func (st *Stream) Redecode() {
 	}
 }
 
-func (st *Stream) render(topic string, raw []byte) message.Rendered {
-	var c codec.Codec
+func (st *Stream) codecFor(topic string) codec.Codec {
 	if st.decoder != nil {
-		c = st.decoder(topic)
+		return st.decoder(topic)
 	}
-	return message.Render(raw, c)
+	return nil
+}
+
+func (st *Stream) render(topic string, raw []byte) message.Rendered {
+	return message.Render(raw, st.codecFor(topic))
+}
+
+// Full 是 seq 那条的详情全文，用当前的解码器现算：它可能很大，只在选中时
+// 需要，不随每条消息存着。没有这一条返回 ""。
+func (st *Stream) Full(seq uint64) string {
+	r, ok := st.Get(seq)
+	if !ok {
+		return ""
+	}
+	return message.Full(r.Raw, st.codecFor(r.Topic))
 }
 
 func (st *Stream) add(r Record) uint64 {

@@ -106,3 +106,30 @@ func TestKickFiresWill(t *testing.T) {
 		}
 	}
 }
+
+// broker 不再读这条连接（半死）、发送缓冲塞满时，Close 也要很快返回：
+// 否则删掉的连接的 goroutine 与 socket 会一直挂着（review M7）。
+func TestCloseReturnsOnStuckConn(t *testing.T) {
+	for _, proto := range protocols {
+		release := make(chan struct{})
+		host, port, _ := testbroker.StartOn(t, testbroker.TCP, testbroker.HoldPublishes(release))
+		t.Cleanup(func() { close(release) })
+		c := dialWithWill(t, proto, host, port, mqttx.NewClientID("stuck"), "")
+		big := make([]byte, 64<<10)
+		go func() {
+			for i := 0; i < 400; i++ { // 约 25MB，远超两端的 socket 缓冲
+				ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+				_ = c.Publish(ctx, mqttx.PublishMsg{Topic: "stuck", Payload: big})
+				cancel()
+			}
+		}()
+		time.Sleep(time.Second)
+		done := make(chan struct{})
+		go func() { c.Close(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Errorf("%s: 半死连接上 Close 3s 没返回", proto)
+		}
+	}
+}

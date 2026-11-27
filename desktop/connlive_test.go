@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -8,7 +9,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/message"
+	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/session"
 )
@@ -111,4 +114,44 @@ func TestEmptyListWithoutDataDir(t *testing.T) {
 		t.Errorf("没有新建入口; texts %q", tt.Texts())
 	}
 	a.conn.rt.pool.Shutdown(time.Second)
+}
+
+// 洪峰时一帧只折一部分事件，剩下的下一帧再折：不能一直读到通道空、把这
+// 一帧拖住（review I4）。
+func TestDrainConnHasAFrameBudget(t *testing.T) {
+	a, tt := connectApp(t, "预发 欧洲")
+	connectNow(t, a, tt)
+	subscribeNow(t, a, tt, "flood")
+	m := a.conn.cur()
+	before := recordCount(m)
+	peer := dialPeer(t, a)
+	go func() {
+		for i := 0; i < 3000; i++ {
+			_ = peer.Publish(context.Background(), mqttx.PublishMsg{Topic: "flood", Payload: []byte("x")})
+		}
+	}()
+	ev := a.conn.rt.pool.Events()
+	for deadline := time.Now().Add(5 * time.Second); len(ev) <= connDrainBudget+100; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("事件没积到 %d 条", connDrainBudget+100)
+		}
+	}
+	a.drainConn()
+	if got := recordCount(m) - before; got != connDrainBudget {
+		t.Errorf("一次 drainConn 折了 %d 条，应正好 %d 条", got, connDrainBudget)
+	}
+}
+
+// dialPeer is a plain client on the fixture's broker.
+func dialPeer(t *testing.T, a *app) mqttx.Client {
+	t.Helper()
+	port, _ := strconv.Atoi(a.conn.saved[0].port)
+	c, err := mqttx.Dial(context.Background(), mqttx.Options{ConnectParams: config.ConnectParams{
+		Transport: config.TransportMQTT, Host: a.conn.saved[0].host, Port: port, Protocol: "5",
+		ClientID: mqttx.NewClientID("peer")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
 }
