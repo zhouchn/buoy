@@ -15,7 +15,7 @@ import (
 func TestSidebarHasOneReportsSection(t *testing.T) {
 	a := &app{lib: matrixLibrary(t), section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 700)
 
 	if _, ok := tt.Find("矩阵"); !ok {
@@ -32,7 +32,7 @@ func TestSidebarHasOneReportsSection(t *testing.T) {
 func TestReportsSectionShowsTheMatrix(t *testing.T) {
 	a := &app{lib: matrixLibrary(t), section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 700)
 
 	if !tt.HasText(msgRowHeader()) {
@@ -48,7 +48,7 @@ func TestReportsSectionShowsTheMatrix(t *testing.T) {
 func TestReportListIsInTheSidebar(t *testing.T) {
 	a := &app{lib: matrixLibrary(t), section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 700)
 
 	cur, ok := tt.Find(a.currentReport().Label)
@@ -83,7 +83,7 @@ func TestSelectingAnArchivedReportRedrawsTheMatrix(t *testing.T) {
 	lib := matrixLibrary(t)
 	a := &app{lib: lib, section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 
 	// 还没跑过：本次运行是一张全待定的矩阵。
 	if got := a.shownReport().Summary; got.Passed != 0 {
@@ -119,7 +119,7 @@ func TestSwitchingReportClearsTheDrillDown(t *testing.T) {
 	lib := matrixLibrary(t)
 	a := &app{lib: lib, section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 
 	k := cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
 	a.selectedCell = &k

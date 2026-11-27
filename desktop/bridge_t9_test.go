@@ -67,8 +67,8 @@ func TestReproduceCorrelationNotes(t *testing.T) {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
-	if s.note != msgCorrelationByHand() || len(s.subs) != 0 {
-		t.Errorf("note %q subs %+v", s.note, s.subs)
+	if s.note != msgCorrelationByHand() || len(s.wantSubs) != 0 {
+		t.Errorf("note %q subs %+v", s.note, s.wantSubs)
 	}
 }
 

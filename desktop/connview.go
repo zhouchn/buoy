@@ -1,26 +1,24 @@
 package main
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/morn/buoy/core/session"
 )
 
 // --- 视图 -----------------------------------------------------------------
 
 // connectPage is the 连接 page.
 func (a *app) connectPage(c *ui.Context) {
-	a.mock.ensure()
-	a.connectTick(time.Now())
+	a.conn.ensure()
 	m := a.conn.cur()
-	// 不挂「草图」横幅：这一页的样子已经定了，横幅只剩下占一行、把表单往下
-	// 推。数据仍是假的，这一点留在文件头的注释里。
 	//
 	// 根节点按连接 ID 挂 key：几条连接用的是同一套控件，不分开的话光标、
 	// 撤销记录、折叠的动画、消息列表的滚动位置会从一条连接串到另一条。
@@ -277,12 +275,13 @@ func (a *app) sessionView(c *ui.Context) {
 			a.streamView(c)
 			// 「存成用例」占的是详情的位置，不是整页下方一条：它说的就是
 			// 选中的这一条，放在别处会把消息流挤成一行、压住左边的订阅。
+			rec, ok := m.selected()
 			switch {
-			case m.msgSel < 0 || m.msgSel >= len(m.msgs):
+			case !ok:
 			case m.saving:
 				a.saveCasePanel(c)
 			default:
-				a.messageDetail(c, m.msgSel, up)
+				a.messageDetail(c, rec, up)
 			}
 		})
 	})
@@ -308,7 +307,14 @@ func (a *app) sessionHeader(c *ui.Context) {
 				ui.Text(c, "已连接").Bold()
 			case connConnecting:
 				ui.Spinner(c)
-				ui.Text(c, "连接中…").Bold()
+				switch {
+				case !m.retryAt.IsZero():
+					ui.Text(c, msgRetryIn(max(1, int(time.Until(m.retryAt).Round(time.Second).Seconds())))).Bold().TextColor(t.Warning)
+				case m.attempt > 0:
+					ui.Text(c, msgReconnecting(m.attempt)).Bold()
+				default:
+					ui.Text(c, "连接中…").Bold()
+				}
 			case connFailed:
 				ui.Text(c, "●").TextColor(t.Danger)
 				ui.Text(c, "连接失败").Bold().TextColor(t.Danger)
@@ -352,8 +358,11 @@ func (a *app) sessionHeader(c *ui.Context) {
 		if m.naming {
 			a.namingRow(c)
 		}
-		if m.phase == connFailed {
+		if m.failReason != "" && m.phase != connConnected {
 			ui.Text(c, m.failReason).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
+		}
+		if m.stream != nil && m.stream.Dropped() > 0 {
+			ui.Text(c, msgDroppedOlder(m.stream.Dropped())).FontSize(a.t().Text.Meta).TextColor(t.Warning)
 		}
 		// 编辑过又「返回消息流」：顶栏写的是连着的那份，重新连接用的是表单
 		// 里改过的那份。两者不一样时说一声，否则「重新连接」连去哪儿是个谜。
@@ -408,7 +417,11 @@ func (a *app) subsPane(c *ui.Context, up bool) {
 	m := a.conn.cur()
 	ui.Column(c).Width(220).Shrink(0).Gap(6).Children(func() {
 		ui.Text(c, "订阅").FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-		for i, s := range m.subs {
+		var subs []session.SubRow
+		if m.stream != nil {
+			subs = m.stream.Subs()
+		}
+		for i, s := range subs {
 			s := s
 			row := ui.Row(c.Key(fmt.Sprintf("mk-sub-%d", i))).Gap(6).Padding(8).Radius(t.Radius).AlignItems(ui.Center)
 			if m.subFilter == s.Topic {
@@ -419,8 +432,16 @@ func (a *app) subsPane(c *ui.Context, up bool) {
 			row.Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, s.Topic).FontSize(a.t().Text.Body).SingleLine()
-					ui.Textf(c, "QoS %d · %d 条", s.QoS, m.subCount(s.Topic)).
-						FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+					switch s.State {
+					case session.SubPending:
+						ui.Textf(c, "QoS %d · %s", s.QoS, msgSubscribing()).
+							FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+					case session.SubDenied:
+						ui.Text(c, s.Reason).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
+					default:
+						ui.Textf(c, "QoS %d · %d 条", s.Granted, m.stream.SubCount(s.Topic)).
+							FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+					}
 				})
 				if up {
 					x := ui.ButtonBase(c.Key(fmt.Sprintf("mk-unsub-%d", i))).Size(20, 20).Radius(t.Radius).
@@ -439,7 +460,7 @@ func (a *app) subsPane(c *ui.Context, up bool) {
 				}
 			}
 		}
-		if len(m.subs) == 0 {
+		if len(subs) == 0 {
 			ui.Text(c, "还没有订阅").FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 		}
 		if up {
@@ -488,29 +509,37 @@ func (a *app) streamView(c *ui.Context) {
 		return
 	}
 	ui.List(c, &m.msgList, len(shown), func(row int) {
-		i := shown[row]
-		msg := m.msgs[i]
+		msg := shown[row]
 		r := ui.Row(c).Gap(8).PaddingX(8).PaddingY(6).Radius(t.Radius).AlignItems(ui.Center)
-		if m.msgSel == i {
+		if m.msgSel == msg.Seq {
 			r.Background(chosenBg(t))
 		}
 		r.Children(func() {
-			ui.Text(c, msg.Time).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine().Shrink(0)
-			dir := ui.Text(c, msg.Dir).FontSize(a.t().Text.Meta).Bold().Shrink(0)
-			if msg.Dir == "发" {
+			ui.Text(c, msg.At.Format("15:04:05.000")).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine().Shrink(0)
+			dir := ui.Text(c, dirLabel(msg.Dir)).FontSize(a.t().Text.Meta).Bold().Shrink(0)
+			if msg.Dir == session.Sent {
 				dir.TextColor(t.Accent)
 			} else {
 				dir.TextColor(t.Success)
 			}
 			ui.Text(c, msg.Topic).FontSize(a.t().Text.Body).SingleLine().Shrink(0)
-			ui.Text(c, msg.Payload).FontSize(a.t().Text.Meta).Font("monospace").TextColor(t.TextMuted).
+			ui.Text(c, msg.View.Line).FontSize(a.t().Text.Meta).Font("monospace").TextColor(t.TextMuted).
 				SingleLine().Shrink(1).MinWidth(0)
+			if msg.Dir == session.Sent {
+				st := ui.Text(c, pubLabel(msg)).FontSize(a.t().Text.Meta).SingleLine().Shrink(0)
+				switch msg.Pub {
+				case session.PubFailed:
+					st.TextColor(t.Danger)
+				default:
+					st.TextColor(t.TextMuted)
+				}
+			}
 		})
 		if r.Clicked() {
-			if m.msgSel == i {
-				m.msgSel = -1
+			if m.msgSel == msg.Seq {
+				m.msgSel = 0
 			} else {
-				m.msgSel = i
+				m.msgSel = msg.Seq
 			}
 			m.saving = false
 		}
@@ -518,26 +547,28 @@ func (a *app) streamView(c *ui.Context) {
 }
 
 // messageDetail is the whole of one message: its attributes, and the
-// payload formatted. A sent message offers 「存成用例」 — it pairs with the
-// next message received.
-func (a *app) messageDetail(c *ui.Context, i int, up bool) {
+// payload formatted. A sent message offers 「存成用例」 — it pairs with its
+// reply (Stream.ReplyTo).
+func (a *app) messageDetail(c *ui.Context, msg session.Record, up bool) {
 	t := c.Theme()
 	m := a.conn.cur()
-	msg := m.msgs[i]
 	a.card(c, ui.Column(c).Gap(6).Padding(10)).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, msg.Dir).Bold()
+			ui.Text(c, dirLabel(msg.Dir)).Bold()
 			ui.Text(c, msg.Topic).Bold().SingleLine().Shrink(1).MinWidth(0)
-			meta := fmt.Sprintf("QoS %d · %s", msg.QoS, msg.Time)
+			meta := fmt.Sprintf("QoS %d · %s", msg.QoS, msg.At.Format("15:04:05.000"))
 			if msg.Retain {
 				meta += " · retain"
 			}
+			if msg.Dir == session.Sent {
+				meta += " · " + pubLabel(msg)
+			}
 			ui.Text(c, meta).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine()
 			ui.Spacer(c)
-			if msg.Dir == "发" {
-				reply := m.replyTo(i)
-				b := ui.Button(c.Key("mk-save-case"), "存成用例").Disabled(reply < 0)
-				if reply < 0 {
+			if msg.Dir == session.Sent {
+				_, ok := m.stream.ReplyTo(msg.Seq)
+				b := ui.Button(c.Key("mk-save-case"), "存成用例").Disabled(!ok)
+				if !ok {
 					b.Tooltip("这条之后还没收到消息：用例的一步是「发布 → 等回包」，缺回包")
 				}
 				if b.Clicked() {
@@ -545,17 +576,49 @@ func (a *app) messageDetail(c *ui.Context, i int, up bool) {
 				}
 			}
 		})
-		ui.Text(c, prettyPayload(msg.Payload)).Font("monospace").FontSize(a.t().Text.Meta).Selectable()
+		for _, k := range sortedKeys(msg.Props) {
+			ui.Textf(c, "%s: %s", k, msg.Props[k]).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Selectable()
+		}
+		if len(msg.CorrelationData) > 0 {
+			ui.Textf(c, "CorrelationData: %q", msg.CorrelationData).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Selectable()
+		}
+		if msg.View.Err != "" {
+			ui.Text(c, msg.View.Err).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap()
+		}
+		ui.Text(c, msg.View.Full).Font("monospace").FontSize(a.t().Text.Meta).Selectable()
 	})
 }
 
-// prettyPayload indents a JSON payload; anything else is shown as it is.
-func prettyPayload(payload string) string {
-	var buf bytes.Buffer
-	if json.Indent(&buf, []byte(payload), "", "  ") != nil {
-		return payload
+// dirLabel is 发 or 收.
+func dirLabel(d session.Dir) string {
+	if d == session.Sent {
+		return "发"
 	}
-	return buf.String()
+	return "收"
+}
+
+// pubLabel is where a sent message stands: 发送中, 已发出 (QoS 0),
+// 已确认 (QoS ≥ 1), or why it failed.
+func pubLabel(r session.Record) string {
+	switch r.Pub {
+	case session.PubPending:
+		return msgSending()
+	case session.PubFailed:
+		return msgPubFailed(r.PubErr)
+	}
+	if r.QoS == 0 {
+		return msgSent()
+	}
+	return msgAcked()
+}
+
+func sortedKeys(m map[string]string) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	slices.Sort(ks)
+	return ks
 }
 
 // publishBox is pinned at the bottom while connected, like a chat's
@@ -670,14 +733,18 @@ var chevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg
 func (a *app) saveCasePanel(c *ui.Context) {
 	t := c.Theme()
 	m := a.conn.cur()
-	if m.msgSel < 0 || m.msgSel >= len(m.msgs) {
+	sent, ok := m.selected()
+	if !ok {
 		return
 	}
-	reply := m.replyTo(m.msgSel)
-	if reply < 0 {
+	seq, ok := m.stream.ReplyTo(sent.Seq)
+	if !ok {
 		return
 	}
-	sent, got := m.msgs[m.msgSel], m.msgs[reply]
+	got, ok := m.stream.Get(seq)
+	if !ok {
+		return
+	}
 	a.card(c, ui.Column(c).Gap(8).Padding(10)).Children(func() {
 		ui.Text(c, "存成用例").FontSize(a.t().Text.Title).Bold()
 		ui.Textf(c, "发布 %s → 等待 %s → 断言回包内容", sent.Topic, got.Topic).
@@ -803,12 +870,7 @@ func (a *app) connMenu(c *ui.Context, id string, anchor ui.Element) {
 	switch {
 	case s == nil:
 	case s.phase == connConnected || s.phase == connConnecting:
-		entries = append(entries, menuEntry{"drop", "断开", false, func() {
-			s.phase = connDropped
-			if !s.hasSession() {
-				s.phase = connIdle // 第一次还没连上就断：回到没连过的样子
-			}
-		}})
+		entries = append(entries, menuEntry{"drop", "断开", false, func() { a.dropSession(s) }})
 	default:
 		// 连上过的叫「重新连接」，和顶栏那个按钮同名。
 		label := "连接"

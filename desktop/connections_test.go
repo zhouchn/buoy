@@ -20,7 +20,7 @@ func connLibApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{lib: testLibrary(t), section: "connect"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 900)
 	return a, tt
 }
@@ -57,7 +57,7 @@ func TestSavedConnectionPersists(t *testing.T) {
 
 	b := &app{lib: a.lib, section: "connect"}
 	b.mock = newMockState()
-	b.conn = newConnState()
+	b.conn = testConnState(t)
 	tb := ui.NewTester(b.view, 1100, 900)
 	if !tb.HasText("本机 ws") {
 		t.Errorf("重开后侧栏应有它; texts %q", tb.Texts())
@@ -98,11 +98,11 @@ func TestProtectedConnectionPasswordKeychainOnly(t *testing.T) {
 func TestProtectedConnectionPublishNeedsUnlock(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	a.conn.cur().form.Protected = true
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	s := a.conn.cur()
-	before := len(s.msgs)
+	before := recordCount(s)
 	a.publish(time.Now())
-	if len(s.msgs) != before {
+	if recordCount(s) != before {
 		t.Fatal("没解锁就发出去了")
 	}
 	tt.Frame()
@@ -111,7 +111,7 @@ func TestProtectedConnectionPublishNeedsUnlock(t *testing.T) {
 	}
 	s.unlocked = true
 	a.publish(time.Now())
-	if len(s.msgs) == before {
+	if recordCount(s) == before {
 		t.Error("解锁后应能发")
 	}
 }
@@ -159,7 +159,7 @@ func TestSavedConnectionGetsItsOwnID(t *testing.T) {
 
 	b := &app{lib: a.lib, section: "connect", api: a.api}
 	b.mock = newMockState()
-	b.conn = newConnState()
+	b.conn = testConnState(t)
 	tb := ui.NewTester(b.view, 1100, 900)
 	b.newConn()
 	if b.conn.cur().id == first || b.conn.isSaved(b.conn.cur().id) {
@@ -238,7 +238,7 @@ func TestUnreadableConnectionsFileBlocksSaving(t *testing.T) {
 	}
 	a := &app{lib: lib, section: "connect"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 900)
 	s := a.conn.cur()
 	s.form.host, s.form.port = "h", "1883"

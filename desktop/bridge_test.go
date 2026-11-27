@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/message"
+	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 )
@@ -153,7 +155,9 @@ func TestFillRowOnlyOnFreshDrafts(t *testing.T) {
 	if !tt.HasText(msgFillFromEnv()) {
 		t.Errorf("新建的未连会话应有「从环境填入」: %q", tt.Texts())
 	}
-	connectNow(a, tt)
+	host, port := testbroker.Start(t)
+	a.conn.cur().form.host, a.conn.cur().form.port = host, strconv.Itoa(port)
+	connectNow(t, a, tt)
 	a.disconnect()
 	a.conn.cur().editing = true
 	tt.Frame()
@@ -188,8 +192,8 @@ func TestReproducePrefillsPublishAndSubscribe(t *testing.T) {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
-	if s.pubTopic != "d/SN7/cfg/get" || s.pubBody != `{"v":2}` || len(s.subs) != 1 || s.subs[0].Topic != "d/SN7/cfg" || s.phase != connIdle {
-		t.Errorf("pub %q %q subs %+v phase %v", s.pubTopic, s.pubBody, s.subs, s.phase)
+	if s.pubTopic != "d/SN7/cfg/get" || s.pubBody != `{"v":2}` || len(s.wantSubs) != 1 || s.wantSubs[0].Topic != "d/SN7/cfg" || s.phase != connIdle {
+		t.Errorf("pub %q %q subs %+v phase %v", s.pubTopic, s.pubBody, s.wantSubs, s.phase)
 	}
 }
 
@@ -213,8 +217,8 @@ func TestReproduceKeepsUnrenderableTopic(t *testing.T) {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
-	if len(s.subs) != 0 || !strings.Contains(s.note, "d/{{steps.1.response.id}}") {
-		t.Errorf("subs %+v note %q", s.subs, s.note)
+	if len(s.wantSubs) != 0 || !strings.Contains(s.note, "d/{{steps.1.response.id}}") {
+		t.Errorf("subs %+v note %q", s.wantSubs, s.note)
 	}
 }
 
@@ -286,8 +290,8 @@ func TestReproduceUsesCaseInputDefaults(t *testing.T) {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
-	if len(s.subs) != 1 || s.subs[0].Topic != "d/cn/cfg" {
-		t.Errorf("subs %+v note %q", s.subs, s.note)
+	if len(s.wantSubs) != 1 || s.wantSubs[0].Topic != "d/cn/cfg" {
+		t.Errorf("subs %+v note %q", s.wantSubs, s.note)
 	}
 }
 

@@ -1,11 +1,17 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/morn/buoy/core/message"
+	"github.com/morn/buoy/core/mqttx"
+	"github.com/morn/buoy/core/mqttx/testbroker"
+	"github.com/morn/buoy/core/session"
 )
 
 // connectApp is the 连接 page with a seeded connection chosen (their IDs
@@ -14,19 +20,13 @@ func connectApp(t *testing.T, name string) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{section: "connect"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	if name != "" {
 		a.chooseConn(name)
 	} else {
 		a.newConn()
 	}
 	return a, ui.NewTester(a.view, 1100, 700)
-}
-
-// connectNow runs the fake connect to its end without waiting for it.
-func connectNow(a *app, tt *ui.Tester) {
-	a.connectStart(a.conn.cur(), time.Now().Add(-time.Second))
-	tt.Frame()
 }
 
 // 未连接时内容区只有表单：订阅、发布、消息流此时都用不了，不摆出来。
@@ -45,6 +45,9 @@ func TestConnectIdleShowsOnlyTheForm(t *testing.T) {
 // 点了连接，看得见在连，也能取消。
 func TestConnectingShowsProgressAndCancel(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
+	g, port := newGate(t, "127.0.0.1:"+a.conn.cur().form.port)
+	g.hold()
+	a.conn.cur().form.port = strconv.Itoa(port)
 	a.connectStart(a.conn.cur(), time.Now())
 	tt.Frame()
 	if !tt.HasText("连接中…") || !tt.HasText("取消") {
@@ -62,11 +65,11 @@ func TestConnectingShowsProgressAndCancel(t *testing.T) {
 // 连不上，原因就写在按钮下面，表单还在，可以改了再连。
 func TestFailedConnectSaysWhy(t *testing.T) {
 	a, tt := connectApp(t, "已下线的 broker")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	if a.conn.cur().phase != connFailed {
 		t.Fatalf("phase = %v, want failed", a.conn.cur().phase)
 	}
-	if !tt.HasText("连接失败") || !tt.HasText("old.mqtt.invalid") {
+	if !tt.HasText("连接失败") || !strings.Contains(a.conn.cur().failReason, a.conn.cur().form.port) {
 		t.Errorf("没有失败原因; texts %q", tt.Texts())
 	}
 	if !tt.HasText("地址") {
@@ -77,7 +80,7 @@ func TestFailedConnectSaysWhy(t *testing.T) {
 // 连上以后表单收成一行，工作区出来：订阅、消息、发布。侧栏那一条挂上「已连接」。
 func TestConnectedShowsTheWorkspace(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	if a.conn.cur().phase != connConnected {
 		t.Fatalf("phase = %v", a.conn.cur().phase)
 	}
@@ -98,10 +101,10 @@ func TestConnectedShowsTheWorkspace(t *testing.T) {
 // 之前的消息还在。
 func TestDroppedKeepsTheMessages(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.conn.cur().pubTopic = "x/y"
 	a.publish(time.Now())
-	n := len(a.conn.cur().msgs)
+	n := recordCount(a.conn.cur())
 
 	if err := tt.Click("断开"); err != nil {
 		t.Fatal(err)
@@ -117,43 +120,42 @@ func TestDroppedKeepsTheMessages(t *testing.T) {
 		t.Errorf("断开后消息流被清空了; texts %q", tt.Texts())
 	}
 
-	connectNow(a, tt)
-	if len(a.conn.cur().msgs) != n {
-		t.Errorf("重新连接同一条丢了消息: %d → %d", n, len(a.conn.cur().msgs))
+	connectNow(t, a, tt)
+	if recordCount(a.conn.cur()) != n {
+		t.Errorf("重新连接同一条丢了消息: %d → %d", n, recordCount(a.conn.cur()))
 	}
 }
 
 // 连另一条：上一条的消息不能冒充这一条的。
 func TestConnectingAnotherStartsOver(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.conn.cur().pubTopic = "only/on/eu"
 	a.publish(time.Now())
 
-	a.conn.sel = "本地 broker"
 	a.chooseConn("本地 broker")
-	connectNow(a, tt)
-	for _, msg := range a.conn.cur().msgs {
-		if msg.Topic == "only/on/eu" {
-			t.Fatal("上一条连接的消息出现在这一条的流里")
-		}
+	connectNow(t, a, tt)
+	if hasTopic(a.conn.cur(), "only/on/eu") {
+		t.Fatal("上一条连接的消息出现在这一条的流里")
 	}
 }
 
 // 选中一条订阅，流里只剩它收到的，以及引出它们的发布。
 func TestSubscriptionFilterKeepsTheSends(t *testing.T) {
 	a, _ := connectApp(t, "预发 欧洲")
-	a.conn.cur().msgs = append([]fakeMessage(nil), fakeMessages...)
-	a.conn.cur().subFilter = "devices/+/ota/ack"
-	for _, i := range a.conn.cur().shownMessages() {
-		msg := a.conn.cur().msgs[i]
-		if msg.Dir == "收" && !topicMatch("devices/+/ota/ack", msg.Topic) {
-			t.Errorf("过滤之后还有别的订阅收到的 %q", msg.Topic)
-		}
+	m := a.conn.cur()
+	m.stream = session.NewStream(session.DefaultLimit)
+	m.stream.AddSent(mqttx.PublishMsg{Topic: "devices/SN1/ota"}, time.Now())
+	for _, topic := range []string{"devices/SN1/config", "devices/SN1/ota/ack"} {
+		m.stream.Apply(session.Event{Kind: session.EvReceived, Msg: &message.Message{Topic: topic, At: time.Now()}})
 	}
+	m.subFilter = "devices/+/ota/ack"
 	sends := 0
-	for _, i := range a.conn.cur().shownMessages() {
-		if a.conn.cur().msgs[i].Dir == "发" {
+	for _, r := range m.shownMessages() {
+		if r.Dir == session.Received && !mqttx.TopicMatch("devices/+/ota/ack", r.Topic) {
+			t.Errorf("过滤之后还有别的订阅收到的 %q", r.Topic)
+		}
+		if r.Dir == session.Sent {
 			sends++
 		}
 	}
@@ -162,32 +164,70 @@ func TestSubscriptionFilterKeepsTheSends(t *testing.T) {
 	}
 }
 
+// subscribeNow subscribes the connection shown to topic and waits for the
+// broker's answer.
+func subscribeNow(t *testing.T, a *app, tt *ui.Tester, topic string) {
+	t.Helper()
+	m := a.conn.cur()
+	m.newSub = topic
+	a.subscribe()
+	waitUntil(t, tt, func() bool {
+		for _, r := range m.stream.Subs() {
+			if r.Topic == topic && r.State != session.SubPending {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// publishNow publishes topic from the connection shown and waits until the
+// broker took it; it returns the record's seq.
+func publishNow(t *testing.T, a *app, tt *ui.Tester, topic string) uint64 {
+	t.Helper()
+	m := a.conn.cur()
+	m.pubTopic = topic
+	a.publish(time.Now())
+	recs := m.stream.Records()
+	seq := recs[len(recs)-1].Seq
+	waitUntil(t, tt, func() bool { r, _ := m.stream.Get(seq); return r.Pub != session.PubPending })
+	return seq
+}
+
 // 发到自己订阅着的主题，broker 会把它送回来：流里一发一收。
 func TestPublishToOwnSubscriptionEchoes(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
-	before := len(a.conn.cur().msgs)
-	a.conn.cur().pubTopic = "devices/SN1/config"
-	a.publish(time.Now())
-	got := a.conn.cur().msgs[before:]
-	if len(got) != 2 || got[0].Dir != "发" || got[1].Dir != "收" {
+	connectNow(t, a, tt)
+	m := a.conn.cur()
+	subscribeNow(t, a, tt, "devices/+/config")
+	before := recordCount(m)
+	publishNow(t, a, tt, "devices/SN1/config")
+	waitUntil(t, tt, func() bool { return recordCount(m)-before == 2 })
+	got := m.stream.Records()[before:]
+	if got[0].Dir != session.Sent || got[1].Dir != session.Received {
 		t.Errorf("发到订阅着的主题，流里是 %+v", got)
 	}
-	a.conn.cur().pubTopic = "nobody/listens"
-	before = len(a.conn.cur().msgs)
-	a.publish(time.Now())
-	if len(a.conn.cur().msgs)-before != 1 {
+	before = recordCount(m)
+	publishNow(t, a, tt, "nobody/listens")
+	time.Sleep(200 * time.Millisecond)
+	tt.Frame()
+	if recordCount(m)-before != 1 {
 		t.Error("发到没人订阅的主题也收到了回送")
 	}
 }
 
-// 「存成用例」从一条发布和它之后收到的那条生成；之后没收到就不能存，
-// 存的面板占的是详情的位置。
+// 「存成用例」从一条发布和它的回包生成；没有回包就不能存，存的面板占的是
+// 详情的位置。
 func TestSaveAsCasePairsASendWithItsReply(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	m := a.conn.cur()
-	m.msgSel = 0 // 发 devices/SN123/battery，下一条收 devices/SN123/config
+	subscribeNow(t, a, tt, "devices/#")
+	battery := publishNow(t, a, tt, "devices/SN123/battery")
+	publishNow(t, a, tt, "devices/SN123/config")
+	// 两条发出的、两条回送：battery 的回显被跳过，配到 config 那条。
+	waitUntil(t, tt, func() bool { return recordCount(m) == 4 })
+	m.msgSel = battery
 	tt.Frame()
 	if err := tt.Click("存成用例"); err != nil {
 		t.Fatal(err)
@@ -201,36 +241,17 @@ func TestSaveAsCasePairsASendWithItsReply(t *testing.T) {
 	}
 
 	m.saving = false
-	m.pubTopic = "nobody/listens"
-	a.publish(time.Now())
-	m.msgSel = len(m.msgs) - 1
-	if m.replyTo(m.msgSel) != -1 {
+	m.msgSel = publishNow(t, a, tt, "nobody/listens")
+	if _, ok := m.stream.ReplyTo(m.msgSel); ok {
 		t.Fatal("前置条件不成立：这条之后不该有回包")
-	}
-}
-
-func TestMockTopicMatch(t *testing.T) {
-	cases := []struct {
-		filter, topic string
-		want          bool
-	}{
-		{"a/+/c", "a/b/c", true},
-		{"a/+/c", "a/b/d", false},
-		{"a/#", "a/b/c", true},
-		{"a/b", "a/b/c", false},
-		{"a/b/c", "a/b", false},
-		{"#", "x", true},
-	}
-	for _, tc := range cases {
-		if got := topicMatch(tc.filter, tc.topic); got != tc.want {
-			t.Errorf("topicMatch(%q, %q) = %v", tc.filter, tc.topic, got)
-		}
 	}
 }
 
 // 高级参数默认收着：多数连接只动上面几项。
 func TestConnectAdvancedIsFoldedByDefault(t *testing.T) {
-	_, tt := connectApp(t, "预发 欧洲")
+	a, tt := connectApp(t, "预发 欧洲")
+	a.conn.cur().form.transport = transMQTTS // TLS 一组只在 mqtts / wss 时出现
+	tt.Frame()
 	for _, want := range []string{"协议版本", "传输", "Client ID", "密码", "会话", "TLS", "遗嘱 · 未设置"} {
 		if !tt.HasText(want) {
 			t.Errorf("缺少 %q; texts %q", want, tt.Texts())
@@ -356,7 +377,7 @@ func TestSavedConnectionKeepsEveryParameter(t *testing.T) {
 // 条目，这是它唯一的回路。
 func TestDroppedCanEditTheConnection(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.disconnect()
 	tt.Frame()
 	if err := tt.Click("编辑连接"); err != nil {
@@ -378,7 +399,7 @@ func TestDroppedCanEditTheConnection(t *testing.T) {
 // 连着的时候不给改：先断开。
 func TestConnectedHasNoEdit(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	if tt.HasText("编辑连接") {
 		t.Errorf("连着还能编辑; texts %q", tt.Texts())
 	}
@@ -387,8 +408,12 @@ func TestConnectedHasNoEdit(t *testing.T) {
 // 重新连接时页面停在消息流上，状态写在顶栏，不闪回表单。
 func TestReconnectStaysOnTheStream(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	g, port := newGate(t, "127.0.0.1:"+a.conn.cur().form.port)
+	a.conn.cur().form.port = strconv.Itoa(port)
+	connectNow(t, a, tt)
+	publishNow(t, a, tt, "devices/SN123/battery")
 	a.disconnect()
+	g.hold() // 重连挂在连接中，看得见顶栏的状态
 	tt.Frame()
 	if err := tt.Click("重新连接"); err != nil {
 		t.Fatal(err)
@@ -413,11 +438,12 @@ func TestReconnectStaysOnTheStream(t *testing.T) {
 // 重连失败：原因写在顶栏，消息流还在——断开那一刻的消息正是要查的证据。
 func TestFailedReconnectKeepsTheStream(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
+	publishNow(t, a, tt, "devices/SN123/battery")
 	a.disconnect()
-	a.conn.cur().form.host = "eu-stg.mqtt.invalid" // 让它连不上，地址变了先不管
-	a.conn.cur().liveForm.host = "eu-stg.mqtt.invalid"
-	connectNow(a, tt)
+	gone := strconv.Itoa(closedPort(t)) // 让它连不上，地址变了先不管
+	a.conn.cur().form.port, a.conn.cur().liveForm.port = gone, gone
+	connectNow(t, a, tt)
 	if a.conn.cur().phase != connFailed {
 		t.Fatalf("phase = %v", a.conn.cur().phase)
 	}
@@ -433,7 +459,7 @@ func TestFailedReconnectKeepsTheStream(t *testing.T) {
 // 的消息不能冒充新 broker 的回包。
 func TestEditingTheAddressStartsTheStreamOver(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	m := a.conn.cur()
 	m.pubTopic = "kept/after/edit"
 	a.publish(time.Now())
@@ -445,8 +471,8 @@ func TestEditingTheAddressStartsTheStreamOver(t *testing.T) {
 	if !tt.HasText("地址没改，连接后消息流接着记") {
 		t.Errorf("没说清消息流会怎样; texts %q", tt.Texts())
 	}
-	connectNow(a, tt)
-	if !hasTopic(m.msgs, "kept/after/edit") {
+	connectNow(t, a, tt)
+	if !hasTopic(m, "kept/after/edit") {
 		t.Fatal("只改了 Keep Alive，消息流被清空了")
 	}
 
@@ -457,8 +483,8 @@ func TestEditingTheAddressStartsTheStreamOver(t *testing.T) {
 	if !tt.HasText("地址改了，连接后消息流从头开始") {
 		t.Errorf("改了地址没提醒; texts %q", tt.Texts())
 	}
-	connectNow(a, tt)
-	if hasTopic(m.msgs, "kept/after/edit") {
+	connectNow(t, a, tt)
+	if hasTopic(m, "kept/after/edit") {
 		t.Error("改了地址，旧 broker 的消息还在流里")
 	}
 }
@@ -467,31 +493,23 @@ func TestEditingTheAddressStartsTheStreamOver(t *testing.T) {
 // 说明重新连接会用改过的那份。
 func TestHeaderShowsTheLiveAddress(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.disconnect()
+	port := a.conn.cur().form.port
 	a.conn.cur().form.host = "half.typed"
 	tt.Frame()
-	if !tt.HasText("mqtts://eu-stg.mqtt.example.com:8883 · MQTT 5 · dev") {
+	if !tt.HasText("mqtt://127.0.0.1:" + port + " · MQTT 5 · dev") {
 		t.Errorf("顶栏的地址不是连着的那份; texts %q", tt.Texts())
 	}
-	if !tt.HasText("地址改成了 mqtts://half.typed:8883，重新连接后消息流从头开始") {
+	if !tt.HasText("地址改成了 mqtt://half.typed:" + port + "，重新连接后消息流从头开始") {
 		t.Errorf("没提醒重新连接会用改过的地址; texts %q", tt.Texts())
 	}
-	a.conn.cur().form.host = "eu-stg.mqtt.example.com"
+	a.conn.cur().form.host = "127.0.0.1"
 	a.conn.cur().form.keepAlive = "15"
 	tt.Frame()
 	if !tt.HasText("参数改过了，重新连接时生效") {
 		t.Errorf("改了非地址参数没提醒; texts %q", tt.Texts())
 	}
-}
-
-func hasTopic(msgs []fakeMessage, topic string) bool {
-	for _, msg := range msgs {
-		if msg.Topic == topic {
-			return true
-		}
-	}
-	return false
 }
 
 // 连接页不挂「草图」横幅：表单和消息流两种样子都不挂。
@@ -500,7 +518,7 @@ func TestConnectHasNoMockBanner(t *testing.T) {
 	if tt.HasText(msgMockNotice()) {
 		t.Error("表单页还挂着草图横幅")
 	}
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	if tt.HasText(msgMockNotice()) {
 		t.Error("消息流页还挂着草图横幅")
 	}
@@ -535,7 +553,7 @@ func TestRenameByClickingTheTitle(t *testing.T) {
 // 正连着的那条改名：会话跟着走，不会因为名字变了就认不出自己的消息流。
 func TestRenamingTheLiveConnectionKeepsItsSession(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.disconnect()
 	m := a.conn.cur()
 	m.editing = true
@@ -579,13 +597,13 @@ func TestNewConnectionTakesItsNameOnSave(t *testing.T) {
 	}
 	a.saveConn()
 	tt.Frame()
-	if !m.renaming || !tt.HasText("已有同名连接「本地 broker」") || len(a.conn.saved) != len(fakeConns) {
+	if !m.renaming || !tt.HasText("已有同名连接「本地 broker」") || len(a.conn.saved) != 3 {
 		t.Fatalf("重名也存了: saved=%d; texts %q", len(a.conn.saved), tt.Texts())
 	}
 	m.nameDraft = "我的 broker"
 	a.commitRename()
 	a.saveConn()
-	if !a.conn.isSaved(m.id) || a.conn.title(m.id) != "我的 broker" || len(a.conn.saved) != len(fakeConns)+1 {
+	if !a.conn.isSaved(m.id) || a.conn.title(m.id) != "我的 broker" || len(a.conn.saved) != 3+1 {
 		t.Errorf("存下来的名字不对: title=%q saved=%d", a.conn.title(m.id), len(a.conn.saved))
 	}
 }
@@ -619,15 +637,15 @@ func TestRenameInputIsNotClippedOnTheLeft(t *testing.T) {
 // 会话不断、消息不清，侧栏多出这一项，按钮消失。
 func TestSaveFromTheSession(t *testing.T) {
 	a, tt := connectApp(t, "")
-	a.conn.cur().form.host = "mqtt.example.com"
-	connectNow(a, tt)
+	useBroker(a)
+	connectNow(t, a, tt)
 	m := a.conn.cur()
-	n := len(m.msgs)
+	n := recordCount(m)
 	if err := tt.Click("保存连接"); err != nil {
 		t.Fatalf("顶栏没有「保存连接」; texts %q", tt.Texts())
 	}
 	tt.Frame()
-	if !m.naming || m.namingDraft != "mqtt.example.com" {
+	if !m.naming || m.namingDraft != "127.0.0.1" {
 		t.Fatalf("没打开起名框或默认名不是地址: naming=%v draft=%q", m.naming, m.namingDraft)
 	}
 	tt.Frame()
@@ -638,8 +656,8 @@ func TestSaveFromTheSession(t *testing.T) {
 	if m.naming || !a.conn.isSaved(m.id) || a.conn.title(m.id) != "我的 broker" {
 		t.Fatalf("没存上: naming=%v title=%q", m.naming, a.conn.title(m.id))
 	}
-	if m.phase != connConnected || len(m.msgs) != n || !m.showsSession() {
-		t.Errorf("存的时候会话断了或消息没了: phase=%v msgs %d→%d", m.phase, n, len(m.msgs))
+	if m.phase != connConnected || recordCount(m) != n || !m.showsSession() {
+		t.Errorf("存的时候会话断了或消息没了: phase=%v msgs %d→%d", m.phase, n, recordCount(m))
 	}
 	if tt.HasText("保存连接") {
 		t.Error("存过了按钮还在")
@@ -652,13 +670,14 @@ func TestSaveFromTheSession(t *testing.T) {
 // 起名和已有的重名：不存，原因写在框旁边；取消就收起。
 func TestSaveFromTheSessionRejectsADuplicate(t *testing.T) {
 	a, tt := connectApp(t, "")
-	connectNow(a, tt)
+	useBroker(a)
+	connectNow(t, a, tt)
 	m := a.conn.cur()
 	a.startNaming()
 	m.namingDraft = "本地 broker"
 	a.commitNaming()
 	tt.Frame()
-	if !m.naming || len(a.conn.saved) != len(fakeConns) {
+	if !m.naming || len(a.conn.saved) != 3 {
 		t.Fatal("重名也存了")
 	}
 	if !tt.HasText("已有同名连接「本地 broker」") {
@@ -676,7 +695,8 @@ func TestSaveFromTheSessionRejectsADuplicate(t *testing.T) {
 // 存的是连着的那份参数，不是表单里改了一半的。
 func TestSaveFromTheSessionSavesTheLiveParameters(t *testing.T) {
 	a, tt := connectApp(t, "")
-	connectNow(a, tt)
+	useBroker(a)
+	connectNow(t, a, tt)
 	m := a.conn.cur()
 	a.disconnect()
 	m.form.keepAlive = "5" // 编辑过又返回消息流，还没重连
@@ -695,7 +715,7 @@ func TestSaveButtonsByConnection(t *testing.T) {
 	if !tt.HasText("保存修改") || tt.HasText("保存连接") {
 		t.Errorf("已保存连接的表单按钮不对; texts %q", tt.Texts())
 	}
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	if tt.HasText("保存连接") || tt.HasText("保存修改") {
 		t.Errorf("已保存的连接在消息流页还有保存按钮; texts %q", tt.Texts())
 	}
@@ -710,22 +730,22 @@ func TestSaveButtonsByConnection(t *testing.T) {
 // 连了一条再连另一条：两条都连着，前一条的消息原样在。
 func TestTwoConnectionsLiveAtOnce(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	eu := a.conn.cur()
 	eu.pubTopic = "only/on/eu"
 	a.publish(time.Now())
-	n := len(eu.msgs)
+	n := recordCount(eu)
 
 	a.chooseConn("本地 broker")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	local := a.conn.cur()
 	if eu.phase != connConnected || local.phase != connConnected {
 		t.Fatalf("没有同时在线: eu=%v local=%v", eu.phase, local.phase)
 	}
-	if len(eu.msgs) != n {
-		t.Errorf("连另一条把这一条的消息动了: %d → %d", n, len(eu.msgs))
+	if recordCount(eu) != n {
+		t.Errorf("连另一条把这一条的消息动了: %d → %d", n, recordCount(eu))
 	}
-	if hasTopic(local.msgs, "only/on/eu") {
+	if hasTopic(local, "only/on/eu") {
 		t.Error("另一条连接的消息串到了这一条")
 	}
 	// 切回去看到的就是它自己的会话。
@@ -739,7 +759,7 @@ func TestTwoConnectionsLiveAtOnce(t *testing.T) {
 // 没保存的连接连着时切走，侧栏里还点得回来。原来它不在侧栏里，切走就丢了。
 func TestUnsavedLiveConnectionStaysReachable(t *testing.T) {
 	a, tt := connectApp(t, "")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	draft := a.conn.sel
 	if err := tt.Click("预发 欧洲"); err != nil {
 		t.Fatal(err)
@@ -788,9 +808,9 @@ func TestNewConnection(t *testing.T) {
 // 侧栏每一项带一颗状态点，点的名字就是状态；从没连过的不带。
 func TestSidebarShowsEachConnectionsState(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.chooseConn("已下线的 broker")
-	connectNow(a, tt) // 连不上
+	connectNow(t, a, tt) // 连不上
 	a.chooseConn("本地 broker")
 	tt.Frame()
 	for _, want := range []string{"已连接", "连接失败"} {
@@ -809,7 +829,7 @@ func TestSidebarShowsEachConnectionsState(t *testing.T) {
 func TestSidebarNamesAreNotCutByTheState(t *testing.T) {
 	a, _ := connectApp(t, "已下线的 broker")
 	tt := ui.NewTester(a.view, 960, 640)
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	tt.Frame()
 	if !tt.HasText("已下线的 broker") {
 		t.Fatalf("侧栏里没有这条连接; texts %q", tt.Texts())
@@ -824,7 +844,7 @@ func TestSidebarNamesAreNotCutByTheState(t *testing.T) {
 // 删除：没保存的直接丢；保存的先问，确认了才删，连着的一并断开。
 func TestDeleteConnection(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.deleteConn("预发 欧洲")
 	tt.Frame()
 	if !a.conn.isSaved("预发 欧洲") {
@@ -850,37 +870,45 @@ func TestDeleteConnection(t *testing.T) {
 	}
 }
 
-// 地址相同就是同一个 broker：一条发布，另一条订阅着就收到。地址不同的收不到。
+// 同一个 broker：一条发布，另一条订阅着就收到。别的 broker 上的收不到。
 func TestConnectionsOnOneBrokerHearEachOther(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	device := a.conn.cur()
 
-	// 第二条连同一个 broker，扮后端。
+	// 第二条连同一个 broker，扮后端。ClientID 要另起：同一个 broker 上相同
+	// 的两个会互相踢下线。
 	a.newConn()
 	backend := a.conn.cur()
 	backend.form = device.form
-	backend.form.Name, backend.form.ID = "", backend.id
-	connectNow(a, tt)
-	backend.subs = []fakeSub{{Topic: "devices/+/up", QoS: 1}}
+	backend.form.Name, backend.form.ID, backend.form.clientID = "", backend.id, randomClientID()
+	connectNow(t, a, tt)
+	subscribeNow(t, a, tt, "devices/+/up")
 
-	// 第三条连别的 broker，同样的订阅。
+	// 第三条连另一个 broker，同样的订阅。
+	host, port := testbroker.Start(t)
 	a.chooseConn("本地 broker")
-	connectNow(a, tt)
 	other := a.conn.cur()
-	other.subs = []fakeSub{{Topic: "devices/+/up", QoS: 1}}
+	other.form.host, other.form.port = host, strconv.Itoa(port)
+	connectNow(t, a, tt)
+	subscribeNow(t, a, tt, "devices/+/up")
 
 	a.chooseConn("预发 欧洲")
-	device.pubTopic = "devices/SN1/up"
-	a.publish(time.Now())
-	if !hasTopic(backend.msgs, "devices/SN1/up") {
-		t.Error("同一个 broker 上订阅着的连接没收到")
-	}
-	if hasTopic(other.msgs, "devices/SN1/up") {
+	publishNow(t, a, tt, "devices/SN1/up")
+	waitUntil(t, tt, func() bool { return hasTopic(backend, "devices/SN1/up") })
+	time.Sleep(200 * time.Millisecond)
+	tt.Frame()
+	if hasTopic(other, "devices/SN1/up") {
 		t.Error("别的 broker 上的连接也收到了")
 	}
-	if hasTopic(device.msgs[len(device.msgs)-1:], "devices/SN1/up") && device.msgs[len(device.msgs)-1].Dir != "发" {
-		t.Error("自己没订阅，却收到了自己发的")
+	n := 0
+	for _, r := range device.stream.Records() {
+		if r.Topic == "devices/SN1/up" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("自己没订阅，流里却有 %d 条这个主题", n)
 	}
 }
 
@@ -956,7 +984,7 @@ func TestSidebarRenameEscAndDuplicate(t *testing.T) {
 // 没有「编辑」：单击这一行就是表单，连着时又不给改，放了要么重复要么骗人。
 func TestConnectionMenu(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	// 看着一条没连的：内容区就没有顶栏的「断开」，画出来的「断开」只会是
 	// 菜单里的那个。
 	a.chooseConn("本地 broker")
@@ -992,7 +1020,7 @@ func TestConnectionMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if ph := a.conn.session("预发 欧洲").phase; ph != connConnecting {
+	if ph := a.conn.session("预发 欧洲").phase; ph != connConnecting && ph != connConnected {
 		t.Errorf("菜单的重新连接没在连: phase %v", ph)
 	}
 	if a.conn.sel != "本地 broker" {
@@ -1092,7 +1120,7 @@ func TestCopyConnection(t *testing.T) {
 // 高，指到哪行哪行就撑高几像素，下面的行跟着跳。
 func TestHoverDoesNotMoveTheConnections(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	names := []string{"本地 broker", "预发 欧洲", "已下线的 broker"}
 	at := func() []float32 {
 		var ys []float32
@@ -1124,7 +1152,7 @@ func TestHoverDoesNotMoveTheConnections(t *testing.T) {
 // 「⋯」只在悬停时出现，占状态点的位置。
 func TestMoreButtonShowsOnHover(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	if _, ok := tt.Find("更多操作 本地 broker"); ok {
 		t.Fatal("没悬停就有「⋯」")
 	}
@@ -1141,24 +1169,24 @@ func TestMoreButtonShowsOnHover(t *testing.T) {
 // 发送框是一个输入框：正文里按 ⌘↵ 就发，和点「发送」一样；没填主题不发。
 func TestComposerSendsOnCmdEnter(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	s := a.conn.cur()
-	n := len(s.msgs)
+	n := recordCount(s)
 	if err := tt.Click("消息内容"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
-	if len(s.msgs) != n+1 || s.msgs[len(s.msgs)-1].Topic != s.pubTopic {
-		t.Fatalf("⌘↵ 没发出去: %d → %d", n, len(s.msgs))
+	if recordCount(s) != n+1 || s.stream.Records()[recordCount(s)-1].Topic != s.pubTopic {
+		t.Fatalf("⌘↵ 没发出去: %d → %d", n, recordCount(s))
 	}
 
 	s.pubTopic = "  "
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
-	if len(s.msgs) != n+1 {
+	if recordCount(s) != n+1 {
 		t.Error("主题是空的也发了")
 	}
 }
@@ -1167,7 +1195,7 @@ func TestComposerSendsOnCmdEnter(t *testing.T) {
 // 时不消失，能点到里面的项。
 func TestMoreMenuStaysInTheSidebarAndCanBeChosen(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.chooseConn("本地 broker") // 内容区没有顶栏的「断开」
 	tt.Frame()
 	row, _ := tt.Find("预发 欧洲")
@@ -1246,7 +1274,7 @@ func TestMoreMenuFitsAnySidebarWidth(t *testing.T) {
 // 菜单开着时上下键挪高亮、回车选中；方向键不能漏给侧栏去换选中的连接。
 func TestMoreMenuKeys(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.chooseConn("本地 broker")
 	tt.Frame()
 	row, _ := tt.Find("预发 欧洲")
@@ -1311,17 +1339,17 @@ func TestMoreMenuKeys(t *testing.T) {
 func TestConnectOpensOnTheFirstSavedConnection(t *testing.T) {
 	a := &app{section: "connect"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 700)
 	m := &a.conn
-	if m.sel != fakeConns[0].Name {
-		t.Errorf("进来选中的是 %q，应为第一条保存的 %q", m.sel, fakeConns[0].Name)
+	if m.sel != "本地 broker" {
+		t.Errorf("进来选中的是 %q，应为第一条保存的 %q", m.sel, "本地 broker")
 	}
 	if tt.HasText("新连接") || tt.HasText("未保存") {
 		t.Errorf("一进来侧栏就有一条未保存的新连接: %q", tt.Texts())
 	}
-	if len(m.ids()) != len(fakeConns) {
-		t.Errorf("侧栏 %d 条连接，应只有保存的 %d 条", len(m.ids()), len(fakeConns))
+	if len(m.ids()) != 3 {
+		t.Errorf("侧栏 %d 条连接，应只有保存的 %d 条", len(m.ids()), 3)
 	}
 
 	// 一条保存的都没有：开一张空白表单，页面不空着。
@@ -1409,7 +1437,7 @@ func TestSavedPasswordShowsAFixedMask(t *testing.T) {
 // 上一项，再动一下才跟上。
 func TestMoreMenuHighlightFollowsThePointerAtOnce(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	connectNow(a, tt)
+	connectNow(t, a, tt)
 	a.chooseConn("本地 broker") // 「断开」只在菜单里：第一项找得到
 	tt.Frame()
 	row, _ := tt.Find("预发 欧洲")

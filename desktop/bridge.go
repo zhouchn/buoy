@@ -8,6 +8,7 @@ import (
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/core/session"
 	"github.com/morn/buoy/core/suite"
 	"github.com/morn/buoy/core/vars"
 )
@@ -339,7 +340,7 @@ func (a *app) reproduce(rep reportView, k cellKey) (blocked string) {
 		s.addNote(msgTopicUnrendered(tmpl))
 		return ""
 	}
-	s.subs = []fakeSub{{Topic: topic, QoS: 1}}
+	s.wantSubs = []session.Sub{{Topic: topic, QoS: 1}}
 	return ""
 }
 

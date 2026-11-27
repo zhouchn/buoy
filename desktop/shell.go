@@ -39,6 +39,13 @@ func (a *app) view(c *ui.Context) {
 	// 所以视图读 a.cells 时不会和引擎的 goroutine 撞上。
 	a.drainRun()
 	a.drainHealth()
+	// 连接页的会话在各自的 goroutine 里收发；它们报的事在这里折进界面。
+	// invalidate 每帧存一份：会话从后台调它，不能去读这里正在改写的
+	// a.services。
+	a.conn.ensure()
+	inv := a.services.Invalidate
+	a.conn.rt.invalidate.Store(&inv)
+	a.drainConn()
 	// 进入矩阵的那一帧自动巡检一次（spec §5.7）。
 	if a.section == "reports" && a.shownSection != "reports" {
 		a.autoHealthCheck(time.Now())

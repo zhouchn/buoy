@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -12,17 +13,31 @@ import (
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/core/session"
 )
+
+func msgNoCredRefInConnection() string {
+	return "连接不用 credentialRef：在连接里直接填用户名和密码"
+}
+func msgPubCanceled() string          { return "已断开" }
+func msgSubscribing() string          { return "订阅中" }
+func msgSending() string              { return "发送中" }
+func msgSent() string                 { return "已发出" }
+func msgAcked() string                { return "已确认" }
+func msgPubFailed(why string) string  { return "失败：" + why }
+func msgDroppedOlder(n uint64) string { return fmt.Sprintf("已丢弃 %d 条较早的消息", n) }
+func msgRetryIn(sec int) string       { return fmt.Sprintf("连接失败，%d 秒后重试", sec) }
+func msgReconnecting(n int) string    { return fmt.Sprintf("重新连接中（第 %d 次）…", n) }
 
 // ---------------------------------------------------------------------------
 // conn.go —— 「连接」页的状态：一个 MQTT 客户端。视图在 connview.go。
 //
-// 和 mock.go 同一条规矩：数据是假的，交互只改本地状态，不碰 core、不发消息、
-// 不落盘。界面定稿后接回真实连接，这个文件随之消失。
+// 每条连接各有一个 core/session 的会话（一个 goroutine 独占一个
+// mqttx.Client）：拨号、收发都在后台，结果经 Pool 的事件通道回来，由
+// drainConn 在界面线程折进各条连接。界面线程从不等网络。
 //
 // 多条连接可以同时在线，侧栏列着全部连接（保存的、没保存的）和各自的状态；
-// 点哪条看哪条，切走不会断开任何一条。地址相同的连接共用一个假 broker，
-// 一条发布、另一条订阅着就收得到。
+// 点哪条看哪条，切走不会断开任何一条。
 //
 // 一条连接的页面按它的状态换样子，而不是把所有控件一直摆着：
 //
@@ -39,7 +54,7 @@ import (
 //     连着的时候不给改：参数要下次连接才生效，改了也是假象，先断开。
 // ---------------------------------------------------------------------------
 
-// connPhase is where the scratch connection is.
+// connPhase is where a connection stands, as the page shows it.
 type connPhase int
 
 const (
@@ -49,10 +64,6 @@ const (
 	connConnected                   // 连着
 	connDropped                     // 连上过，断了
 )
-
-// connectDelay is how long the fake connect takes. Long enough to see
-// 连接中…, short enough not to be in the way.
-const connectDelay = 700 * time.Millisecond
 
 // connParams is one connection as the 连接 page holds it: a saved connection
 // (config.Connection) with its connect params in the form's shape
@@ -150,42 +161,6 @@ func connParamsOf(c config.Connection) connParams {
 		FromEnv: c.FromEnv, connDraft: draftOfConnect(c.Connect)}
 }
 
-// fakeMessage is one message of the stream.
-type fakeMessage struct {
-	Time    string
-	Dir     string // 收 / 发
-	Topic   string
-	Payload string
-	QoS     int
-	Retain  bool
-}
-
-// fakeSub is one subscription.
-type fakeSub struct {
-	Topic string
-	QoS   int
-}
-
-var fakeConns = []connParams{
-	newConnParams("本地 broker", "127.0.0.1", transMQTT, "", "buoy-local"),
-	newConnParams("预发 欧洲", "eu-stg.mqtt.example.com", transMQTTS, "dev", "buoy-scratch"),
-	// 连不上的那一条：骨架靠它演示「连接失败」长什么样。
-	newConnParams("已下线的 broker", "old.mqtt.invalid", transMQTTS, "dev", "buoy-scratch"),
-}
-
-var fakeSubs = []fakeSub{
-	{Topic: "devices/+/config", QoS: 1},
-	{Topic: "devices/+/ota/ack", QoS: 0},
-}
-
-var fakeMessages = []fakeMessage{
-	{Time: "14:02:11.204", Dir: "发", Topic: "devices/SN123/battery", Payload: `{"soc":82,"temp":31}`, QoS: 1},
-	{Time: "14:02:11.337", Dir: "收", Topic: "devices/SN123/config", Payload: `{"cmd":"config","ttl":600}`, QoS: 1},
-	{Time: "14:02:13.880", Dir: "发", Topic: "devices/SN123/config/get", Payload: `{"ver":2}`, QoS: 1},
-	{Time: "14:02:14.002", Dir: "收", Topic: "devices/SN123/config", Payload: `{"ver":2,"ttl":600}`, QoS: 1},
-	{Time: "14:02:20.415", Dir: "收", Topic: "devices/SN900/ota/ack", Payload: `{"state":"accepted","bundle":"ota-1.8.bin"}`, QoS: 0},
-}
-
 // connState is the whole state of the 连接 page: the saved connections,
 // the unsaved ones, and one session per connection.
 //
@@ -196,6 +171,8 @@ var fakeMessages = []fakeMessage{
 // 连接按 ID 认，不按名字：改名只改名字。原来按名字认，改名、保存时要同步
 // sel、live、msgsOf 三处引用，漏一处就认不出自己的会话。
 type connState struct {
+	// rt is the sessions' pool, shared by every copy of this connState.
+	rt    *connRuntime
 	saved []connParams // 保存的连接，带 ID，侧栏上的顺序
 	// unsaved is the IDs of the connections not saved yet, in the order they
 	// were made: they are in the sidebar too, below the saved ones.
@@ -298,13 +275,26 @@ type connSession struct {
 	namingDraft string
 	namingErr   string
 
-	subs      []fakeSub
+	// live is the session connecting or connected now; nil when it is not.
+	// 每次「连接」都是一个新的 *session.Session：旧的迟到的事件按指针对不上，
+	// drainConn 直接丢掉。
+	live *session.Session
+	// stream is the messages and subscriptions since the first connect to
+	// this address: nil until then (hasSession).
+	stream *session.Stream
+	// wantSubs are subscriptions to make on the first connect, before there
+	// is a stream to hold them (在工作台复现预填的那条).
+	wantSubs []session.Sub
+	// attempt is the reconnect under way (0 = the first connect); retryAt is
+	// when the next one starts after a failed one, zero when none waits.
+	attempt int
+	retryAt time.Time
+
 	subFilter string // the subscription the stream is narrowed to; "" = all
 	newSub    string
 	newSubQoS int
 
-	msgs    []fakeMessage
-	msgSel  int // index into msgs; -1 = none
+	msgSel  uint64 // the selected record's seq; 0 = none
 	msgList ui.ListState
 
 	pubTopic, pubBody string
@@ -325,7 +315,6 @@ func newConnSession(id string, cn connParams) *connSession {
 		id:        id,
 		form:      cn,
 		initForm:  cn,
-		msgSel:    -1,
 		pubTopic:  "devices/SN123/battery",
 		pubBody:   `{"soc": 82}`,
 		pubQoS:    1,
@@ -335,31 +324,35 @@ func newConnSession(id string, cn connParams) *connSession {
 	}
 }
 
-// newConnState is the seeded connections, the first chosen.
+// newConnState is no connections yet: they come from the data directory's
+// connections.yaml (attachConnStore), or the + beside 所有连接.
 //
-// 进来选中第一条保存的连接，和用例、参数集、环境几页一样。原来进来是一条
-// 预先建好的未保存草稿：那是只有一条连接、页面就是一张表单时的样子；多条
-// 连接以后侧栏列出全部连接，这条谁也没要的草稿就成了「新连接」一项，和
-// 标题上的「新建连接」摆在一起像重复。要新的点「所有连接」右边的 +；一条保存的
-// 都没有时，cur 自己开一条空白的。
+// 进来选中第一条保存的连接（attachConnStore 选），和用例、参数集、环境几页一样；
+// 一条保存的都没有时，cur 自己开一条空白的。
 func newConnState() connState {
-	m := connState{sessions: map[string]*connSession{}}
-	for _, cn := range fakeConns {
-		cn.ID = cn.Name // 种子连接拿初始名字当 ID：之后改名，ID 不动
-		m.saved = append(m.saved, cn)
-	}
-	if len(m.saved) > 0 {
-		m.sel = m.saved[0].ID
-	}
-	m.secrets = map[string]string{}
-	for id, pw := range fakeSecrets {
-		m.secrets[id] = pw
-	}
-	return m
+	return connState{sessions: map[string]*connSession{}, secrets: map[string]string{}, rt: newConnRuntime()}
 }
 
-// fakeSecrets is the seeded connections' passwords, by ID.
-var fakeSecrets = map[string]string{"预发 欧洲": "stg-9f3k2-secret"}
+// connRuntime is what the 连接 page shares with the sessions' goroutines.
+// 放在指针后面：connState 按值拷来拷去（reload、换目录），Pool 与原子变量
+// 不能被拷。
+type connRuntime struct {
+	pool *session.Pool
+	// invalidate is the window's Invalidate as of the last frame: the
+	// sessions call it from their goroutines, so it is never read from
+	// a.services directly (界面线程每帧改写它).
+	invalidate atomic.Pointer[func()]
+}
+
+func newConnRuntime() *connRuntime {
+	rt := &connRuntime{}
+	rt.pool = session.NewPool(func() {
+		if f := rt.invalidate.Load(); f != nil {
+			(*f)()
+		}
+	})
+	return rt
+}
 
 // --- 连接的集合 -----------------------------------------------------------
 
@@ -368,6 +361,9 @@ var fakeSecrets = map[string]string{"预发 欧洲": "stg-9f3k2-secret"}
 func (m *connState) ensure() {
 	if m.sessions == nil {
 		*m = newConnState()
+	}
+	if m.rt == nil {
+		m.rt = newConnRuntime()
 	}
 }
 
@@ -443,7 +439,7 @@ func (m *connState) title(id string) string {
 func (m *connState) pristine(id string) bool {
 	s := m.sessions[id]
 	return s != nil && !m.isSaved(id) && !s.prefilled && s.form == s.initForm && s.pass == s.initPass &&
-		s.phase == connIdle && s.msgs == nil
+		s.phase == connIdle && s.stream == nil && s.live == nil
 }
 
 // choose shows another connection. 离开的那条：改名、起名框收起（回来时
@@ -595,7 +591,7 @@ func connName(typed, host string) string {
 // hasSession reports whether the connection has a session to show: it was
 // connected once and its stream is still there. 从这一刻起，重连、重连失败、
 // 断开都在消息流上表达，不再退回表单。
-func (s *connSession) hasSession() bool { return s.msgs != nil }
+func (s *connSession) hasSession() bool { return s.stream != nil }
 
 // showsSession reports whether the content area is the session rather than
 // the form: not while the user is editing it.
@@ -611,73 +607,170 @@ func (cn *connParams) addr() string {
 // keepsStream reports whether connecting the form now carries on with the
 // stream already there: the same address.
 func (s *connSession) keepsStream() bool {
-	return s.msgs != nil && s.liveForm.addr() == s.form.addr()
+	return s.stream != nil && s.liveForm.addr() == s.form.addr()
 }
 
-// connectStart starts the fake connect of connection s: the one shown,
-// or one in the sidebar from its menu. 别的连接照旧连着：这里不是「换一条
-// 连」，是「把这一条也连上」。
+// connectStart connects connection s: the one shown, or one in the sidebar
+// from its menu. 别的连接照旧连着：这里不是「换一条连」，是「把这一条也
+// 连上」。拨号在会话的 goroutine 里，这里立即返回。
 func (a *app) connectStart(s *connSession, now time.Time) {
+	m := &a.conn
+	m.ensure()
 	// 重新连接、地址没变：订阅和消息流接着往下记。地址改了：从头开始——
 	// 上一个 broker 的消息摆在这一条的流里只会冒充它的回包。在按下的这一刻
-	// 就清，而不是等连上：连接中的那几百毫秒里，旧消息摆在新地址底下同样
-	// 是冒充。
+	// 就清，而不是等连上：连接中的那段时间里，旧消息摆在新地址底下同样是冒充。
 	if !s.keepsStream() {
-		s.msgs, s.subs = nil, nil
-		s.msgSel = -1
+		s.stream = nil
+		s.msgSel = 0
 		s.subFilter = ""
 		s.saving = false
 	}
-	s.phase = connConnecting
-	s.startedAt = now
-	s.failReason = ""
+	m.closeSession(s)
+	s.failReason, s.attempt, s.retryAt = "", 0, time.Time{}
 	s.liveForm = s.form
 	s.editing = false
 	s.cancelNaming()
-	// 没有定时器就没人在 700ms 后要一帧新的：界面会停在「连接中…」直到
-	// 用户动一下鼠标。Invalidate 可以从任意 goroutine 调。
-	svc := a.services
-	time.AfterFunc(connectDelay+10*time.Millisecond, svc.Invalidate)
-}
-
-// connectTick moves every connection's 连接中 on once the fake delay has
-// passed — 看不见的那几条也要连上。It runs on the UI thread at the top of
-// the page.
-func (a *app) connectTick(now time.Time) {
-	for _, s := range a.conn.sessions {
-		s.tick(now)
-	}
-}
-
-func (s *connSession) tick(now time.Time) {
-	if s.phase != connConnecting || now.Sub(s.startedAt) < connectDelay {
+	o, err := m.sessionOptions(s)
+	if err != nil {
+		s.phase, s.failReason = connFailed, err.Error()
 		return
 	}
-	lf := s.liveForm
-	if strings.Contains(lf.host, ".invalid") {
-		s.phase = connFailed
-		s.failReason = fmt.Sprintf("TLS 握手超时（%gs）：%s:%s 没有响应", mqttx.DefaultConnectTimeout.Seconds(), lf.host, lf.port)
+	s.phase = connConnecting
+	s.live = m.rt.pool.Start(o)
+}
+
+// sessionOptions is what session.Start needs for s's live parameters: the
+// connect params, the password, and the subscriptions to make.
+func (m *connState) sessionOptions(s *connSession) (session.Options, error) {
+	conn, _, err := s.liveForm.connection()
+	if err != nil {
+		return session.Options{}, err
+	}
+	p := conn.Connect
+	if p.CredentialRef != "" {
+		// 保存的连接本来就不允许它（Validate），只可能是手改了文件。
+		return session.Options{}, errors.New(msgNoCredRefInConnection())
+	}
+	if p.ClientID == "" {
+		p.ClientID = mqttx.NewClientID("buoy")
+	}
+	pw := s.pass
+	if s.passKept {
+		pw, _ = m.secret(s.id)
+	}
+	subs := s.wantSubs
+	if s.stream != nil {
+		subs = nil
+		for _, r := range s.stream.Subs() {
+			subs = append(subs, session.Sub{Topic: r.Topic, QoS: r.QoS})
+		}
+	}
+	return session.Options{Options: mqttx.Options{ConnectParams: p, Password: pw},
+		AutoReconnect: conn.AutoReconnect, Subs: subs}, nil
+}
+
+// closeSession ends s's live session, if any: 连着的正常下线，拨号中的取消。
+// 还在发送中的发布就此记成失败——会话随后报的结果按指针对不上，会被丢掉。
+func (m *connState) closeSession(s *connSession) {
+	if s.live == nil {
 		return
 	}
-	s.phase = connConnected
-	if s.msgs == nil {
-		s.subs = append([]fakeSub(nil), fakeSubs...)
-		s.msgs = append([]fakeMessage(nil), fakeMessages...)
-		s.msgSel = -1
+	s.live.Disconnect()
+	s.live = nil
+	s.attempt, s.retryAt = 0, time.Time{}
+	if s.stream != nil {
+		for _, seq := range s.stream.PendingPubs() {
+			s.stream.Apply(session.Event{Kind: session.EvPubAck, Seq: seq, Err: errors.New(msgPubCanceled())})
+		}
 	}
 }
 
-func (a *app) disconnect() { a.conn.cur().phase = connDropped }
+// drainConn folds what the sessions reported into the 连接 page, on the UI
+// thread. An event from a session no connection holds any more (旧的、已断开
+// 的) is dropped.
+func (a *app) drainConn() {
+	m := &a.conn
+	if m.rt == nil {
+		return
+	}
+	for {
+		select {
+		case ev := <-m.rt.pool.Events():
+			if s := m.sessionOf(ev.S); s != nil {
+				s.apply(ev)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func (m *connState) sessionOf(live *session.Session) *connSession {
+	for _, s := range m.sessions {
+		if s.live == live {
+			return s
+		}
+	}
+	return nil
+}
+
+// apply moves s on by one event of its live session.
+func (s *connSession) apply(ev session.Event) {
+	switch ev.Kind {
+	case session.EvConnecting:
+		s.phase, s.attempt, s.retryAt = connConnecting, ev.Attempt, time.Time{}
+	case session.EvConnected:
+		s.phase, s.failReason, s.attempt, s.retryAt = connConnected, "", 0, time.Time{}
+		if s.stream == nil {
+			s.stream = session.NewStream(session.DefaultLimit)
+			for _, sub := range s.wantSubs {
+				s.stream.AddSub(sub.Topic, sub.QoS)
+			}
+		}
+		s.wantSubs = nil
+	case session.EvConnectFailed:
+		s.failReason = ev.Err.Error()
+		if ev.RetryAt.IsZero() {
+			s.phase = connFailed
+		} else {
+			s.phase, s.retryAt = connConnecting, ev.RetryAt
+		}
+	case session.EvDropped:
+		s.failReason = ev.Err.Error()
+		if s.liveForm.AutoReconnect {
+			s.phase = connConnecting
+		} else {
+			s.phase = connDropped
+		}
+	case session.EvExited:
+		s.live = nil
+		if s.phase == connConnected || s.phase == connConnecting {
+			s.phase = connDropped
+			if !s.hasSession() {
+				s.phase = connIdle
+			}
+		}
+	default:
+		if s.stream != nil {
+			s.stream.Apply(ev)
+		}
+	}
+}
+
+// disconnect ends the connection shown; its stream stays, read-only.
+func (a *app) disconnect() { a.dropSession(a.conn.cur()) }
 
 // cancelConnect stops a connect: back to 已断开 when it was a reconnect
 // with a session to go back to, to the bare form when it was the first.
-func (a *app) cancelConnect() {
-	s := a.conn.cur()
-	if s.hasSession() {
-		s.phase = connDropped
-		return
+func (a *app) cancelConnect() { a.dropSession(a.conn.cur()) }
+
+// dropSession is 断开 and 取消 of connection s, from its page or its menu.
+func (a *app) dropSession(s *connSession) {
+	a.conn.closeSession(s)
+	s.phase = connDropped
+	if !s.hasSession() {
+		s.phase = connIdle // 第一次还没连上就断：回到没连过的样子
 	}
-	s.phase = connIdle
 }
 
 // editConn shows the form for the connection, its stream kept.
@@ -959,124 +1052,74 @@ func (a *app) commitNaming() {
 func (a *app) subscribe() {
 	s := a.conn.cur()
 	topic := strings.TrimSpace(s.newSub)
-	if topic == "" {
+	if topic == "" || s.stream == nil {
 		return
 	}
-	for _, sub := range s.subs {
-		if sub.Topic == topic {
-			return
-		}
+	if !s.stream.AddSub(topic, byte(s.newSubQoS)) {
+		return
 	}
-	s.subs = append(s.subs, fakeSub{Topic: topic, QoS: s.newSubQoS})
+	if s.live != nil {
+		s.live.Subscribe(topic, byte(s.newSubQoS))
+	}
 	s.newSub = ""
 }
 
 func (a *app) unsubscribe(topic string) {
 	s := a.conn.cur()
-	out := s.subs[:0]
-	for _, sub := range s.subs {
-		if sub.Topic != topic {
-			out = append(out, sub)
-		}
+	if s.stream == nil {
+		return
 	}
-	s.subs = out
+	s.stream.RemoveSub(topic)
+	if s.live != nil {
+		s.live.Unsubscribe(topic)
+	}
 	if s.subFilter == topic {
 		s.subFilter = ""
 	}
 }
 
-// publish appends the message sent, and — as a broker does — delivers
-// it to every connection on the same broker that subscribes to its topic,
-// this one included.
-//
-// 地址相同就当作同一个 broker：一条连接扮设备发上报，另一条扮后端订阅着，
-// 后端的消息流里就收得到。这正是要同时连多条的那个用法，骨架里要演示得出来。
+// publish sends the composer's message on the connection shown: it goes
+// into the stream at once as 发送中, and the session's PubAck settles it.
 func (a *app) publish(now time.Time) {
-	from := a.conn.cur()
-	topic := strings.TrimSpace(from.pubTopic)
-	if topic == "" || (from.form.Protected && !from.unlocked) {
+	s := a.conn.cur()
+	topic := strings.TrimSpace(s.pubTopic)
+	if topic == "" || (s.form.Protected && !s.unlocked) {
 		return // 受保护的连接要先「本轮解锁」才发（执行锁）
 	}
-	at := now.Format("15:04:05.000")
-	msg := fakeMessage{Time: at, Dir: "发", Topic: topic, Payload: from.pubBody, QoS: from.pubQoS, Retain: from.pubRetain}
-	from.msgs = append(from.msgs, msg)
-	broker := from.liveForm.addr()
-	got := msg
-	got.Dir = "收"
-	// 自己先收（它就是刚才的那一条回包），别的连接按侧栏顺序。
-	to := []*connSession{from}
-	for _, id := range a.conn.ids() {
-		if s := a.conn.sessions[id]; s != nil && s != from {
-			to = append(to, s)
-		}
+	if s.live == nil || s.stream == nil || s.phase != connConnected {
+		return
 	}
-	for _, s := range to {
-		if s.phase != connConnected || s.liveForm.addr() != broker {
-			continue
-		}
-		for _, sub := range s.subs {
-			if topicMatch(sub.Topic, topic) {
-				s.msgs = append(s.msgs, got)
-				break
-			}
-		}
-	}
+	msg := mqttx.PublishMsg{Topic: topic, Payload: []byte(s.pubBody), QoS: byte(s.pubQoS), Retain: s.pubRetain}
+	s.live.Publish(s.stream.AddSent(msg, now), msg)
 }
 
-// topicMatch is MQTT's filter match, + for one level and # for the rest.
-// 骨架不碰 core，所以这里自带一份；core/verify 里有真的那一份。
-func topicMatch(filter, topic string) bool {
-	f := strings.Split(filter, "/")
-	t := strings.Split(topic, "/")
-	for i, p := range f {
-		if p == "#" {
-			return true
-		}
-		if i >= len(t) {
-			return false
-		}
-		if p != "+" && p != t[i] {
-			return false
-		}
-	}
-	return len(f) == len(t)
-}
-
-// shownMessages is the stream as the subscription filter narrows it: the
-// indexes into msgs, so that a selection survives changing the filter.
+// shownMessages is the stream as the subscription filter narrows it.
 //
 // 「发」的消息不属于任何订阅，但它们留在过滤后的流里：只看回包、看不到是
 // 哪一条发布引出的它们，消息流就失去了「发了什么、回了什么」的上下文。
-func (s *connSession) shownMessages() []int {
-	var out []int
-	for i, msg := range s.msgs {
-		if s.subFilter == "" || msg.Dir == "发" || topicMatch(s.subFilter, msg.Topic) {
-			out = append(out, i)
+func (s *connSession) shownMessages() []session.Record {
+	if s.stream == nil {
+		return nil
+	}
+	recs := s.stream.Records()
+	if s.subFilter == "" {
+		return recs
+	}
+	var out []session.Record
+	for _, r := range recs {
+		if r.Dir == session.Sent || mqttx.TopicMatch(s.subFilter, r.Topic) {
+			out = append(out, r)
 		}
 	}
 	return out
 }
 
-// subCount is how many received messages a subscription caught.
-func (s *connSession) subCount(filter string) int {
-	n := 0
-	for _, msg := range s.msgs {
-		if msg.Dir == "收" && topicMatch(filter, msg.Topic) {
-			n++
-		}
+// selected is the record chosen in the stream, if it is still kept.
+func (s *connSession) selected() (session.Record, bool) {
+	if s.stream == nil || s.msgSel == 0 {
+		return session.Record{}, false
 	}
-	return n
-}
-
-// replyTo is the first message received after msgs[i], or -1. It is what
-// 「存成用例」 pairs a sent message with: 发了这一条，等的是接下来收到的那条。
-func (s *connSession) replyTo(i int) int {
-	for j := i + 1; j < len(s.msgs); j++ {
-		if s.msgs[j].Dir == "收" {
-			return j
-		}
-	}
-	return -1
+	return s.stream.Get(s.msgSel)
 }
 
 // --- 保存的连接存在哪 -----------------------------------------------------

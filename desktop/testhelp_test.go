@@ -1,11 +1,19 @@
 package main
 
 import (
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 )
@@ -107,4 +115,146 @@ func launchCases(t *testing.T, api *API, sink runSink, caseIDs, envIDs []string,
 		opts.ParamSets = []paramset.Set{{Params: params}}
 	}
 	return api.launch(&suite.Suite{Cases: cases}, opts, sink)
+}
+
+// testConnState is the 连接 page with three saved connections, as the
+// skeleton's seeded ones were: 本地 broker and 预发 欧洲 on a real in-process
+// broker, 已下线的 broker on a port nobody listens on. Their IDs are their
+// first names; 预发 欧洲 has a saved password.
+func testConnState(t *testing.T) connState {
+	t.Helper()
+	host, port := testbroker.Start(t)
+	m := newConnState()
+	t.Cleanup(func() { m.rt.pool.Shutdown(2 * time.Second) })
+	at := func(cn connParams, p int) connParams {
+		cn.port = strconv.Itoa(p)
+		cn.ID = cn.Name
+		return cn
+	}
+	m.saved = []connParams{
+		at(newConnParams("本地 broker", host, transMQTT, "", "buoy-local"), port),
+		at(newConnParams("预发 欧洲", host, transMQTT, "dev", "buoy-scratch"), port),
+		at(newConnParams("已下线的 broker", "127.0.0.1", transMQTT, "dev", "buoy-gone"), closedPort(t)),
+	}
+	m.sel = m.saved[0].ID
+	m.secrets["预发 欧洲"] = "stg-9f3k2-secret"
+	return m
+}
+
+// closedPort is a local port nothing listens on: connecting is refused at once.
+func closedPort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	return port
+}
+
+// waitUntil runs frames until cond holds, or fails after 5s.
+func waitUntil(t *testing.T, tt *ui.Tester, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("5s 内没等到; texts %q", tt.Texts())
+		}
+		tt.Frame()
+	}
+	tt.Frame()
+}
+
+// connectNow connects the connection shown and waits until it has settled:
+// connected, or failed.
+func connectNow(t *testing.T, a *app, tt *ui.Tester) {
+	t.Helper()
+	s := a.conn.cur()
+	a.connectStart(s, time.Now())
+	waitUntil(t, tt, func() bool { return s.phase != connConnecting })
+}
+
+// recordCount is how many messages s's stream holds.
+func recordCount(s *connSession) int {
+	if s.stream == nil {
+		return 0
+	}
+	return len(s.stream.Records())
+}
+
+// hasTopic reports whether s's stream has a message on topic.
+func hasTopic(s *connSession, topic string) bool {
+	if s.stream == nil {
+		return false
+	}
+	for _, r := range s.stream.Records() {
+		if r.Topic == topic {
+			return true
+		}
+	}
+	return false
+}
+
+// useBroker points the connection shown at the fixture's broker (the one 本地
+// broker is on): a new connection's form has no address to connect to.
+func useBroker(a *app) {
+	m := a.conn.cur()
+	m.form.host, m.form.port = a.conn.saved[0].host, a.conn.saved[0].port
+}
+
+// gate forwards connections to target until held: then new connections are
+// accepted and left hanging, so a connect stays at 连接中.
+type gate struct {
+	l      net.Listener
+	mu     sync.Mutex
+	held   bool
+	conns  []net.Conn
+	target string
+}
+
+func newGate(t *testing.T, target string) (*gate, int) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &gate{l: l, target: target}
+	go g.serve()
+	t.Cleanup(func() {
+		l.Close()
+		g.mu.Lock()
+		for _, c := range g.conns {
+			c.Close()
+		}
+		g.mu.Unlock()
+	})
+	return g, l.Addr().(*net.TCPAddr).Port
+}
+
+func (g *gate) hold() { g.mu.Lock(); g.held = true; g.mu.Unlock() }
+
+func (g *gate) serve() {
+	for {
+		c, err := g.l.Accept()
+		if err != nil {
+			return
+		}
+		g.mu.Lock()
+		g.conns = append(g.conns, c)
+		held := g.held
+		g.mu.Unlock()
+		if held {
+			continue
+		}
+		b, err := net.Dial("tcp", g.target)
+		if err != nil {
+			c.Close()
+			continue
+		}
+		g.mu.Lock()
+		g.conns = append(g.conns, b)
+		g.mu.Unlock()
+		go func() { io.Copy(b, c); b.Close() }()
+		go func() { io.Copy(c, b); c.Close() }()
+	}
 }

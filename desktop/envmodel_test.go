@@ -47,7 +47,7 @@ func TestUnusedKeyIsMarkedOnItsRowNotInLoadWarnings(t *testing.T) {
 	a := &app{lib: lib, section: "reports", paramSetSel: "s", matrixMode: modeParams}
 	a.setLens("s")
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	if !tt.HasText(msgUnusedParam()) {
 		t.Fatalf("SNN 那一行应标出「%s」; texts %q", msgUnusedParam(), tt.Texts())
@@ -69,7 +69,7 @@ func TestNoUnusedMarkWithoutCases(t *testing.T) {
 	lib.ParamSets = []paramset.Set{{ID: "s", Params: map[string]string{"abc": "x"}}}
 	a := &app{lib: lib, section: "reports", matrixMode: modeParams}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	if tt.HasText(msgUnusedParam()) {
 		t.Errorf("没有用例时不该标; texts %q", tt.Texts())

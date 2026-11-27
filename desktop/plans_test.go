@@ -142,7 +142,7 @@ func TestToolbarHasPlanPicker(t *testing.T) {
 	// 侧栏藏起来：计划列表里也有「冒烟」，Find 会先取到侧栏那一个。
 	a := &app{lib: lib, section: "reports", selectedPlan: "smoke", sidebarHidden: true}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	r, ok := tt.Find("冒烟")
 	if !ok || r.Y > 40 {
@@ -156,7 +156,7 @@ func TestIdleMatrixShowsPreflight(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports", selectedPlan: "smoke"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	want := msgPlanPreflight(1, 2, 1, 2)
 	if !tt.HasText(want) {
@@ -174,7 +174,7 @@ func TestClickingAPlanSelectsIt(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	r := findInSidebar(t, tt, a, "冒烟")
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
@@ -189,7 +189,7 @@ func TestPlanListLockedWhileRunning(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports", running: true}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	r := findInSidebar(t, tt, a, "冒烟")
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)

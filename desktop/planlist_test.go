@@ -33,7 +33,7 @@ func TestMatrixSidebarListsPlansThenRuns(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	title := findInSidebar(t, tt, a, msgPlansTitle())
 	all := findInSidebar(t, tt, a, "全部")
@@ -114,7 +114,7 @@ func planApp(t *testing.T) (*app, *ui.Tester) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports", api: &API{}}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	return a, ui.NewTester(a.view, 1200, 700)
 }
 

@@ -47,7 +47,7 @@ func TestRunControlIsOnlyOnReports(t *testing.T) {
 		t.Run(it.id, func(t *testing.T) {
 			a := &app{lib: lib, section: it.id}
 			a.mock = newMockState()
-			a.conn = newConnState()
+			a.conn = testConnState(t)
 			tt := ui.NewTester(a.view, 1200, 700)
 			// 按钮按点得到算，不按 HasText：计划页的预检那句话里也有「跑一轮」三个字。
 			has := tt.Click(msgStartRun()) == nil
@@ -81,7 +81,7 @@ func TestNoRunControlWithoutALibrary(t *testing.T) {
 	for _, it := range sidebarItems {
 		a := &app{section: it.id}
 		a.mock = newMockState()
-		a.conn = newConnState()
+		a.conn = testConnState(t)
 		tt := ui.NewTester(a.view, 1200, 700)
 		if tt.HasText(msgStartRun()) {
 			t.Errorf("section %q 没有数据却显示了「%s」", it.id, msgStartRun())
@@ -179,7 +179,7 @@ func paramSetIDs(sets []paramset.Set) []string {
 func TestToolbarStaysThin(t *testing.T) {
 	a := &app{section: "reports", lib: testLibrary(t)}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 960, 640)
 
 	r, ok := tt.Find(msgStartRun())
@@ -200,7 +200,7 @@ func TestToolbarReportPicker(t *testing.T) {
 	a := &app{lib: matrixLibrary(t), section: "reports", api: &API{}, sidebarHidden: true,
 		testLaunchHook: func([]suite.Case, engine.RunOptions) { launched = true }}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	r, ok := tt.Find(msgReportPicker())
 	if !ok || r.X < 600 || r.Y > 40 {
@@ -248,7 +248,7 @@ func TestMatrixToolbarHasNoPageTitle(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports", selectedPlan: "smoke", sidebarHidden: true}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	n := 0
 	for _, s := range tt.Texts() {
@@ -267,7 +267,7 @@ func TestMatrixToolbarHasNoPageTitle(t *testing.T) {
 	// 没有库时标题是页名「矩阵」，不是「最近运行」。
 	a2 := &app{section: "reports", sidebarHidden: true}
 	a2.mock = newMockState()
-	a2.conn = newConnState()
+	a2.conn = testConnState(t)
 	tt2 := ui.NewTester(a2.view, 1200, 700)
 	if !tt2.HasText("矩阵") || tt2.HasText(msgReportListTitle()) {
 		t.Errorf("没有库时的标题; texts %q", tt2.Texts())

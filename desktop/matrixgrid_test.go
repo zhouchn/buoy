@@ -45,7 +45,7 @@ func matrixApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{lib: matrixLibrary(t), section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	return a, ui.NewTester(a.view, 1200, 800)
 }
 
@@ -102,7 +102,7 @@ func TestManyEnvsScrollNotClip(t *testing.T) {
 	const w, h = 1100, 720
 	a := &app{lib: matrixLibrary(t), section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	for i := 0; i < 10; i++ {
 		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments,
 			config.Environment{ID: fmt.Sprintf("extra-%02d", i), Labels: map[string]string{"region": "欧洲"},
@@ -180,7 +180,7 @@ func manyEnvApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{lib: matrixLibrary(t), section: "reports"}
 	a.mock = newMockState()
-	a.conn = newConnState()
+	a.conn = testConnState(t)
 	for i := 0; i < 10; i++ {
 		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments,
 			config.Environment{ID: fmt.Sprintf("extra-%02d", i), Labels: map[string]string{"region": "欧洲"},
