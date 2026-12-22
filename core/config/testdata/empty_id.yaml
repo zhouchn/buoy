@@ -1,7 +1,0 @@
-defaultTimeoutMs: 5000
-environments:
-  - id: ""
-    connect:
-      host: broker.example.com
-      port: 1883
-      protocol: "5"

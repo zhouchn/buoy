@@ -1,38 +1,14 @@
 package config
 
 import (
-	"reflect"
 	"testing"
 )
 
-func TestSaveRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	ms := 2500
-	cfg := &Config{
-		DefaultTimeoutMS: 5000,
-		Environments: []Environment{
-			{ID: "us", Labels: map[string]string{"region": "us"}, Params: map[string]string{"topicPrefix": "us"},
-				Connect:   ConnectParams{Host: "b.us", Port: 8883, Transport: "mqtts", Protocol: "5", ClientID: "{{params.sn}}-buoy"},
-				Protected: true, TimeoutMS: &ms},
-			{ID: "eu", Connect: ConnectParams{Host: "b.eu", Port: 1883, Protocol: "3.1.1"}},
-		},
-	}
-	if err := Save(dir, cfg); err != nil {
-		t.Fatal(err)
-	}
-	got, err := LoadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, cfg) {
-		t.Errorf("round trip:\n got %+v\nwant %+v", got, cfg)
-	}
-}
-
 func TestSaveRefusesInvalid(t *testing.T) {
-	cfg := &Config{Environments: []Environment{{ID: "a", Connect: ConnectParams{Protocol: "4"}}}}
+	cfg := refsCfg()
+	cfg.Endpoints[0].Port = 0
 	if err := Save(t.TempDir(), cfg); err == nil {
-		t.Fatal("bad protocol must not be saved")
+		t.Fatal("bad port must not be saved")
 	}
 }
 
@@ -58,10 +34,10 @@ func TestCheckEnvName(t *testing.T) {
 }
 
 func TestCloneDoesNotShareEnvironments(t *testing.T) {
-	cfg := &Config{Environments: []Environment{{ID: "us"}}}
+	cfg := refsCfg()
 	cp := cfg.Clone()
-	cp.Environments[0].ID = "x"
-	if cfg.Environments[0].ID != "us" {
-		t.Fatal("clone shares the slice")
+	cp.Environments[0].ID, cp.Endpoints[0].ID, cp.Clients[0].ID = "x", "x", "x"
+	if cfg.Environments[0].ID == "x" || cfg.Endpoints[0].ID == "x" || cfg.Clients[0].ID == "x" {
+		t.Fatal("clone shares a slice")
 	}
 }

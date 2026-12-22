@@ -1,96 +1,30 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
-	"reflect"
-	"sort"
 	"strings"
 	"testing"
 
 	goyaml "github.com/goccy/go-yaml"
 )
 
+// 旧的 connect.tls 布尔只在转换旧文件时读到（core/migrate）：读进来折成
+// transport，与 transport 矛盾的能被发现。
 func TestLegacyTLSBoolBecomesMQTTS(t *testing.T) {
-	c, err := Load("testdata/legacy/tls_bool.yaml")
-	if err != nil {
+	var p ConnectParams
+	if err := goyaml.Unmarshal([]byte("host: h\nport: 1\nprotocol: \"5\"\ntls: true\n"), &p); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.Environments[0].Connect.EffectiveTransport(); got != TransportMQTTS {
-		t.Errorf("tls: true 读成 %q，想要 mqtts", got)
+	if p.EffectiveTransport() != TransportMQTTS || p.legacyTLSConflict() {
+		t.Errorf("tls: true 读成 %q", p.EffectiveTransport())
 	}
-	if got := c.Environments[1].Connect.EffectiveTransport(); got != TransportMQTT {
-		t.Errorf("没写 tls 读成 %q，想要 mqtt", got)
-	}
-}
-
-func loadInline(t *testing.T, yaml string) (*Config, error) {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "environments.yaml")
-	if err := os.WriteFile(p, []byte(yaml), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return Load(p)
-}
-
-func TestLegacyTLSConflictsWithTransport(t *testing.T) {
-	env := func(tls, transport string) string {
-		return "environments:\n  - id: e1\n    connect:\n      host: h\n      port: 1\n      protocol: \"5\"\n      tls: " + tls + "\n      transport: " + transport + "\n"
-	}
-	for _, bad := range [][2]string{{"true", "ws"}, {"true", "mqtt"}, {"false", "mqtts"}} {
-		_, err := loadInline(t, env(bad[0], bad[1]))
-		if err == nil {
-			t.Errorf("tls: %s + transport: %s 应当报错", bad[0], bad[1])
-			continue
+	for _, bad := range []string{"tls: true\ntransport: ws\n", "tls: false\ntransport: mqtts\n"} {
+		var q ConnectParams
+		if err := goyaml.Unmarshal([]byte("host: h\nport: 1\n"+bad), &q); err != nil {
+			t.Fatal(err)
 		}
-		for _, want := range []string{"e1", "tls", "transport"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("tls: %s + transport: %s 的报错 %q 缺 %q", bad[0], bad[1], err, want)
-			}
+		if !q.legacyTLSConflict() {
+			t.Errorf("%q 应判为矛盾", bad)
 		}
-	}
-	if _, err := loadInline(t, env("true", "mqtts")); err != nil {
-		t.Errorf("tls: true + transport: mqtts 不矛盾，却报错 %v", err)
-	}
-}
-
-func TestConnectFullRoundTrip(t *testing.T) {
-	a, err := Load("testdata/connect_full.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err := Save(dir, a); err != nil {
-		t.Fatal(err)
-	}
-	b, err := Load(filepath.Join(dir, EnvironmentsFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(a.Environments[0].Connect, b.Environments[0].Connect) {
-		t.Errorf("往返后不等:\n%+v\n%+v", a.Environments[0].Connect, b.Environments[0].Connect)
-	}
-	data, _ := os.ReadFile(filepath.Join(dir, EnvironmentsFile))
-	if strings.Contains(string(data), " tls:") {
-		t.Errorf("写出的文件里还有旧的 tls 键:\n%s", data)
-	}
-	if !strings.Contains(string(data), "tlsOptions:") {
-		t.Errorf("写出的文件里没有 tlsOptions:\n%s", data)
-	}
-}
-
-func TestLegacyTLSSavesAsTransport(t *testing.T) {
-	a, err := Load("testdata/legacy/tls_bool.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err := Save(dir, a); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(filepath.Join(dir, EnvironmentsFile))
-	if !strings.Contains(string(data), "transport: mqtts") || strings.Contains(string(data), "tls: true") {
-		t.Errorf("旧 tls 保存后应写成 transport: mqtts:\n%s", data)
 	}
 }
 
@@ -102,31 +36,6 @@ func TestConnectDefaults(t *testing.T) {
 	}
 	if p.Secure() || p.IsWS() {
 		t.Error("空传输方式不该是 TLS 或 WebSocket")
-	}
-}
-
-func TestMinimalEnvSavesShort(t *testing.T) {
-	cfg := &Config{Environments: []Environment{{ID: "m", Connect: ConnectParams{Host: "h", Port: 1883, Protocol: "5"}}}}
-	dir := t.TempDir()
-	if err := Save(dir, cfg); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(filepath.Join(dir, EnvironmentsFile))
-	var raw struct {
-		Environments []struct {
-			Connect map[string]any `yaml:"connect"`
-		} `yaml:"environments"`
-	}
-	if err := goyaml.Unmarshal(data, &raw); err != nil {
-		t.Fatal(err)
-	}
-	var keys []string
-	for k := range raw.Environments[0].Connect {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	if strings.Join(keys, ",") != "host,port,protocol" {
-		t.Errorf("最简环境的 connect 键是 %v，想要 host,port,protocol:\n%s", keys, data)
 	}
 }
 
@@ -229,13 +138,6 @@ func TestClearV5Counts(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsBadConnect(t *testing.T) {
-	_, err := loadInline(t, "environments:\n  - id: e9\n    connect:\n      transport: tcp\n      host: h\n      port: 1\n      protocol: \"5\"\n")
-	if err == nil || !strings.Contains(err.Error(), "e9") {
-		t.Errorf("想要含环境名的报错，得到 %v", err)
-	}
-}
-
 func TestClearV5DropsEmptyWill(t *testing.T) {
 	p := ConnectParams{Host: "h", Port: 1, Protocol: "5", Will: &WillParams{DelaySec: 3}}
 	if got, _ := p.ClearV5(); got.Will != nil {
@@ -278,11 +180,6 @@ func TestValidateAcceptsNestedJSONWill(t *testing.T) {
 		p := ConnectParams{Host: "h", Port: 1, Protocol: "5", Will: &WillParams{Topic: "w", Payload: payload}}
 		if err := p.Validate(false); err != nil {
 			t.Errorf("%s 应能载入: %v", payload, err)
-		}
-	}
-	for _, f := range []string{"testdata/environments.yaml", "testdata/connect_full.yaml", "testdata/legacy/tls_bool.yaml"} {
-		if _, err := Load(f); err != nil {
-			t.Errorf("%s 原来能载入，现在 %v", f, err)
 		}
 	}
 }

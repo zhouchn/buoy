@@ -43,18 +43,27 @@ func (c *Config) CheckEnvName(name, except string) error {
 // 手里那份。
 func (c *Config) Clone() *Config {
 	out := *c
+	out.Endpoints = append([]Endpoint(nil), c.Endpoints...)
+	out.Clients = append([]Client(nil), c.Clients...)
 	out.Environments = append([]Environment(nil), c.Environments...)
 	out.TopicFormats = append([]TopicFormat(nil), c.TopicFormats...)
 	return &out
 }
 
-// Save validates cfg and writes it to dir/environments.yaml, replacing it
-// whole. The file is the app's storage, not something people edit, so
+// Save validates cfg and writes its endpoints, clients and environments to
+// dir, replacing each file whole — endpoints first, so that every file on
+// disk only names what an earlier one already has. The file is the app's storage, not something people edit, so
 // nothing in it is kept but cfg.
 //
 // 先写同目录下的临时文件再改名：写到一半崩了，原来的文件还是完整的。
 func Save(dir string, cfg *Config) error {
 	if err := validate(cfg); err != nil {
+		return err
+	}
+	if err := SaveEndpoints(dir, cfg.Endpoints); err != nil {
+		return err
+	}
+	if err := SaveClients(dir, cfg.Clients, cfg.Endpoints); err != nil {
 		return err
 	}
 	data, err := goyaml.Marshal(cfg)

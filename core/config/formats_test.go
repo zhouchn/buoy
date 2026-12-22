@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,6 +29,17 @@ func TestFormatForFirstMatchWins(t *testing.T) {
 	if got := none.CodecFor("a"); got != "" {
 		t.Errorf("nil config CodecFor = %q, want \"\"", got)
 	}
+}
+
+// loadInline writes yaml as environments.yaml in a fresh directory and loads
+// it.
+func loadInline(t *testing.T, yaml string) (*Config, error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, EnvironmentsFile), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return LoadDir(dir)
 }
 
 func TestLoadTopicFormats(t *testing.T) {

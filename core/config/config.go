@@ -24,8 +24,26 @@ func msgParseFailed(path string) string {
 	return fmt.Sprintf("解析配置文件 %s 失败", path)
 }
 
-func msgInvalidProtocol(envID, protocol string) string {
-	return fmt.Sprintf("环境 %s: connect.protocol %q 无效，仅支持 \"3.1.1\" 和 \"5\"", envID, protocol)
+func msgEnvNoEndpoint(env string) string {
+	return fmt.Sprintf("环境 %s 没有选接入点", env)
+}
+
+func msgEnvUnknownEndpoint(env, id string) string {
+	return fmt.Sprintf("环境 %s 的接入点 %s 不存在", env, id)
+}
+
+func msgEnvUnknownClient(env, id string) string {
+	return fmt.Sprintf("环境 %s 的默认客户端 %s 不存在", env, id)
+}
+
+func msgClientNotAllowed(client, endpoint, where string) string {
+	return fmt.Sprintf("%s：客户端 %s 不允许连接入点 %s", where, client, endpoint)
+}
+
+func msgWhereEnv(env string) string { return "环境 " + env }
+
+func msgNeedsMigration(dir string) string {
+	return fmt.Sprintf("%s 里的连接配置还是旧格式（连接参数写在环境里），要先转换成接入点与客户端", dir)
 }
 
 func msgLegacyTargetsFile(dir string) string {
@@ -44,21 +62,25 @@ func msgDuplicateEnvName(name string) string {
 	return fmt.Sprintf("有两个环境都叫 %q，名字要能分开它们", name)
 }
 
-// Environment is one column of the matrix: a broker, its labels, whether it is
-// protected, and the parameters every parameter set shares on it.
+// Environment is one column of the matrix: the endpoint it connects to, the
+// client it connects as unless a parameter set says otherwise, and the
+// parameters every parameter set shares on it. Where it is (region, stage)
+// and whether it is protected are its endpoint's (spec 2026-12-22 §5.4).
 //
 // ID 和 Name 是两件事：ID 是机器认它的键（参数集、计划、报告都按 ID 引用），
 // 新建时随机生成、之后不变，界面上不出现；Name 是给人看的名字，随时可改。
 // 两者分开，改名就不会断掉任何引用。没起名字的（手写的、旧的）显示 ID。
 type Environment struct {
-	ID     string            `yaml:"id"`
-	Name   string            `yaml:"name,omitempty"`
-	Labels map[string]string `yaml:"labels,omitempty"`
+	ID   string `yaml:"id"`
+	Name string `yaml:"name,omitempty"`
+	// Endpoint is the ID of the endpoint the environment connects to.
+	Endpoint string `yaml:"endpoint"`
+	// Client is the ID of the client it connects as when no parameter set
+	// names one; "" is the built-in anonymous default.
+	Client string `yaml:"client,omitempty"`
 	// Params 是这个环境的共用参数：所有参数集在这个环境上都一样的值（如 topic
 	// 前缀）。解析顺序里它是第 2 层，参数集的值盖在它上面。
 	Params    map[string]string `yaml:"params,omitempty"`
-	Connect   ConnectParams     `yaml:"connect"`
-	Protected bool              `yaml:"protected,omitempty"`
 	TimeoutMS *int              `yaml:"timeoutMs,omitempty"`
 }
 
@@ -91,8 +113,13 @@ func (t Environment) Timeout(def time.Duration) time.Duration {
 	return time.Duration(*t.TimeoutMS) * time.Millisecond
 }
 
-// Config is the top-level configuration loaded from environments.yaml.
+// Config is everything about where and how to connect: the endpoints
+// (endpoints.yaml), the clients (clients.yaml) and the environments with the
+// workspace settings (environments.yaml). LoadDir reads all three and checks
+// that every reference resolves.
 type Config struct {
+	Endpoints        []Endpoint    `yaml:"-"`
+	Clients          []Client      `yaml:"-"`
 	Environments     []Environment `yaml:"environments"`
 	DefaultTimeoutMS int           `yaml:"defaultTimeoutMs,omitempty"`
 	ClientIDPrefix   string        `yaml:"clientIdPrefix,omitempty"`
@@ -101,6 +128,49 @@ type Config struct {
 	ConnectTimeoutMS int `yaml:"connectTimeoutMs,omitempty"`
 	// TopicFormats 是各主题的负载格式，按顺序先匹配的生效（formats.go）。
 	TopicFormats []TopicFormat `yaml:"topicFormats,omitempty"`
+	// MatrixGroupBy is the endpoint tag the matrix groups its columns by;
+	// "" is "region".
+	MatrixGroupBy string `yaml:"matrixGroupBy,omitempty"`
+}
+
+// GroupBy is the tag key the matrix groups by.
+func (c *Config) GroupBy() string {
+	if c == nil || c.MatrixGroupBy == "" {
+		return "region"
+	}
+	return c.MatrixGroupBy
+}
+
+// Endpoint looks up an endpoint by ID.
+func (c *Config) Endpoint(id string) (Endpoint, bool) {
+	for _, e := range c.Endpoints {
+		if e.ID == id {
+			return e, true
+		}
+	}
+	return Endpoint{}, false
+}
+
+// Client looks up a client by ID.
+func (c *Config) Client(id string) (Client, bool) {
+	for _, cl := range c.Clients {
+		if cl.ID == id {
+			return cl, true
+		}
+	}
+	return Client{}, false
+}
+
+// EnvEndpoint is e's endpoint; the zero Endpoint when it has none (only
+// possible for a config LoadDir has not checked).
+func (c *Config) EnvEndpoint(e Environment) Endpoint {
+	ep, _ := c.Endpoint(e.Endpoint)
+	return ep
+}
+
+// Protected reports whether e is protected: its endpoint is.
+func (c *Config) Protected(e Environment) bool {
+	return c.EnvEndpoint(e).Protected
 }
 
 // DefaultStepTimeoutMS is how long a waiting step waits when neither the
@@ -154,46 +224,85 @@ type legacyTargetsError struct{ dir string }
 func (e legacyTargetsError) Error() string        { return msgLegacyTargetsFile(e.dir) }
 func (e legacyTargetsError) Is(target error) bool { return target == ErrLegacyTargetsFile }
 
-// LoadDir loads dir/environments.yaml. A workspace with neither that file nor
-// targets.yaml has no environments yet, which is not an error; one that has
-// only targets.yaml gets ErrLegacyTargetsFile with a message saying what
-// changed.
+// ErrNeedsMigration reports a data directory whose connections are still in
+// the old shape: connect params inside each environment, connections.yaml,
+// credentials.yaml. core/migrate converts it; nothing else reads it.
+var ErrNeedsMigration = errors.New("needs migration")
+
+type needsMigrationError struct{ dir string }
+
+func (e needsMigrationError) Error() string        { return msgNeedsMigration(e.dir) }
+func (e needsMigrationError) Is(target error) bool { return target == ErrNeedsMigration }
+
+// legacyFiles are files only the old shape has.
+var legacyFiles = []string{"connections.yaml", CredentialsFile}
+
+// NeedsMigration reports whether dir holds connections in the old shape.
+func NeedsMigration(dir string) bool {
+	for _, f := range legacyFiles {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			return true
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, EnvironmentsFile))
+	if err != nil {
+		return false
+	}
+	var probe struct {
+		Environments []struct {
+			Connect any `yaml:"connect"`
+		} `yaml:"environments"`
+	}
+	if goyaml.Unmarshal(data, &probe) != nil {
+		return false
+	}
+	for _, e := range probe.Environments {
+		if e.Connect != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadDir loads the endpoints, clients and environments in dir and checks
+// them together. A directory with none of them has nothing yet, which is not
+// an error; one that has only targets.yaml gets ErrLegacyTargetsFile, one in
+// the old connections shape ErrNeedsMigration.
 func LoadDir(dir string) (*Config, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
 	path := filepath.Join(dir, EnvironmentsFile)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		if _, err := os.Stat(filepath.Join(dir, legacyTargetsFile)); err == nil {
-			abs, err := filepath.Abs(dir)
-			if err != nil {
-				abs = dir
-			}
 			return nil, legacyTargetsError{dir: abs}
 		}
-		return &Config{}, nil
 	}
-	return Load(path)
-}
-
-// Load reads and validates an environment matrix configuration from the given YAML file path.
-func Load(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", msgReadFailed(path), err)
+	if NeedsMigration(dir) {
+		return nil, needsMigrationError{dir: abs}
 	}
 
 	var cfg Config
-	if err := goyaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("%s: %w", msgParseFailed(path), err)
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, fmt.Errorf("%s: %w", msgReadFailed(path), err)
+	default:
+		if err := goyaml.Unmarshal(data, &cfg); err != nil {
+			return nil, fmt.Errorf("%s: %w", msgParseFailed(path), err)
+		}
 	}
-
+	if cfg.Endpoints, err = LoadEndpoints(dir); err != nil {
+		return nil, err
+	}
+	if cfg.Clients, err = LoadClients(dir, cfg.Endpoints); err != nil {
+		return nil, err
+	}
 	if err := validate(&cfg); err != nil {
 		return nil, err
 	}
-	// 旧 tls 只为校验时能报出环境名而留；校验过了就不再有用，留着会让两份
-	// 内容相同的 ConnectParams 比较起来不等。
-	for i := range cfg.Environments {
-		cfg.Environments[i].Connect.legacyTLS = nil
-	}
-
 	return &cfg, nil
 }
 
@@ -227,6 +336,12 @@ func validate(cfg *Config) error {
 	if err := validateTopicFormats(cfg.TopicFormats); err != nil {
 		return err
 	}
+	if err := checkEndpoints(cfg.Endpoints); err != nil {
+		return err
+	}
+	if err := checkClients(cfg.Clients, cfg.Endpoints); err != nil {
+		return err
+	}
 	seen := make(map[string]bool, len(cfg.Environments))
 	names := make(map[string]bool, len(cfg.Environments))
 	for i, t := range cfg.Environments {
@@ -248,14 +363,21 @@ func validate(cfg *Config) error {
 		}
 		names[t.DisplayName()] = true
 
-		if t.Connect.legacyTLSConflict() {
-			return errors.New(msgLegacyTLSConflict(t.DisplayName(), t.Connect.Transport))
+		if t.Endpoint == "" {
+			return errors.New(msgEnvNoEndpoint(t.DisplayName()))
 		}
-		if !validProtocols[t.Connect.Protocol] {
-			return errors.New(msgInvalidProtocol(t.DisplayName(), t.Connect.Protocol))
+		ep, ok := cfg.Endpoint(t.Endpoint)
+		if !ok {
+			return errors.New(msgEnvUnknownEndpoint(t.DisplayName(), t.Endpoint))
 		}
-		if err := t.Connect.Validate(false); err != nil {
-			return errors.New(msgEnvConnect(t.DisplayName(), err))
+		if t.Client != "" {
+			cl, ok := cfg.Client(t.Client)
+			if !ok {
+				return errors.New(msgEnvUnknownClient(t.DisplayName(), t.Client))
+			}
+			if !cl.Allows(ep.ID) {
+				return errors.New(msgClientNotAllowed(cl.DisplayName(), ep.DisplayName(), msgWhereEnv(t.DisplayName())))
+			}
 		}
 	}
 	return nil

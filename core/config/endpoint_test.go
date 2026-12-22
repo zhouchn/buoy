@@ -79,7 +79,7 @@ func TestEndpointTags(t *testing.T) {
 
 func TestLoadEndpointsDuplicates(t *testing.T) {
 	for name, yaml := range map[string]string{
-		"id":  "endpoints:\n  - {id: ep-1, name: 甲, host: h, port: 1883}\n  - {id: ep-1, name: 乙, host: h, port: 1883}\n",
+		"id": "endpoints:\n  - {id: ep-1, name: 甲, host: h, port: 1883}\n  - {id: ep-1, name: 乙, host: h, port: 1883}\n",
 		"名字": "endpoints:\n  - {id: ep-1, name: 甲, host: h, port: 1883}\n  - {id: ep-2, name: 甲, host: h, port: 1883}\n",
 	} {
 		dir := t.TempDir()

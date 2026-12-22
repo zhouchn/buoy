@@ -25,10 +25,12 @@ func msgEndpointsRead(path string, err error) string {
 func msgEndpointsParse(path string, err error) string {
 	return fmt.Sprintf("解析接入点文件 %s 失败: %v", path, err)
 }
-func msgEndpointsSave(err error) string     { return fmt.Sprintf("保存接入点失败: %v", err) }
-func msgEndpointNoID(i int) string          { return fmt.Sprintf("第 %d 个接入点缺少 id", i) }
-func msgEndpointDupID(id string) string     { return fmt.Sprintf("接入点 id %q 重复了", id) }
-func msgEndpointDupName(name string) string { return fmt.Sprintf("有两个接入点都叫 %q，名字要能分开它们", name) }
+func msgEndpointsSave(err error) string { return fmt.Sprintf("保存接入点失败: %v", err) }
+func msgEndpointNoID(i int) string      { return fmt.Sprintf("第 %d 个接入点缺少 id", i) }
+func msgEndpointDupID(id string) string { return fmt.Sprintf("接入点 id %q 重复了", id) }
+func msgEndpointDupName(name string) string {
+	return fmt.Sprintf("有两个接入点都叫 %q，名字要能分开它们", name)
+}
 func msgEndpointBad(name string, err error) string {
 	return fmt.Sprintf("接入点 %s: %v", name, err)
 }

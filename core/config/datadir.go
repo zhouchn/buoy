@@ -31,7 +31,8 @@ const CredentialsFile = "credentials.yaml"
 // the same directory all the same: every file Buoy writes that is not part
 // of its installation goes in it.
 var dataEntries = []string{
-	EnvironmentsFile, legacyTargetsFile, "paramsets.yaml", "plans.yaml",
+	EnvironmentsFile, legacyTargetsFile, EndpointsFile, ClientsFile, WorkbenchFile,
+	"paramsets.yaml", "plans.yaml", "master.key", "connections.yaml",
 	CredentialsFile, "suites",
 }
 

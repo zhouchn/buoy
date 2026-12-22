@@ -9,50 +9,22 @@ import (
 )
 
 func TestLoadEnvironments(t *testing.T) {
-	c, err := Load("testdata/environments.yaml")
+	c, err := LoadDir("testdata/ws")
 	if err != nil {
-		t.Fatalf("Load returned unexpected error: %v", err)
+		t.Fatalf("LoadDir returned unexpected error: %v", err)
 	}
-	if len(c.Environments) != 2 {
-		t.Fatalf("expected 2 environments, got %d", len(c.Environments))
+	if c.DefaultTimeoutMS != 5000 || c.ClientIDPrefix != "buoy-test" {
+		t.Errorf("顶层设置: %+v", c)
 	}
-	if c.DefaultTimeoutMS != 5000 {
-		t.Errorf("expected DefaultTimeoutMS 5000, got %d", c.DefaultTimeoutMS)
-	}
-	if c.ClientIDPrefix != "buoy-test" {
-		t.Errorf("expected ClientIDPrefix %q, got %q", "buoy-test", c.ClientIDPrefix)
-	}
-
 	a := c.Environments[0]
-	if a.ID != "tgt-a" {
-		t.Errorf("first env ID = %q, want tgt-a", a.ID)
-	}
-	if a.Labels["region"] == "" || a.Labels["env"] == "" {
-		t.Error("tgt-a: region/env labels must not be empty")
-	}
-	want := ConnectParams{
-		Host: "broker-a.example.com", Port: 1883, Protocol: "5",
-		ClientID: "{{params.sn}}-buoy", CredentialRef: "{{params.account}}",
-	}
-	if a.Connect != want {
-		t.Errorf("tgt-a.Connect = %+v, want %+v", a.Connect, want)
+	if a.ID != "tgt-a" || a.Endpoint != "ep-cn" || a.Client != "device" {
+		t.Errorf("tgt-a = %+v", a)
 	}
 	if a.Params["topicPrefix"] != "cn" || a.Params["expected_ttl"] != "300" {
 		t.Errorf("tgt-a.Params = %v", a.Params)
 	}
-	if a.Protected || a.TimeoutMS != nil {
-		t.Errorf("tgt-a: protected=%v timeout=%v", a.Protected, a.TimeoutMS)
-	}
-
-	b := c.Environments[1]
-	if b.ID != "tgt-b" || !b.Protected {
-		t.Errorf("tgt-b: id=%q protected=%v", b.ID, b.Protected)
-	}
-	if b.TimeoutMS == nil || *b.TimeoutMS != 9000 {
-		t.Errorf("tgt-b: expected TimeoutMS=9000, got %v", b.TimeoutMS)
-	}
-	if b.Connect.CredentialRef != "cred-b" || !b.Connect.Secure() || b.Connect.Port != 8883 {
-		t.Errorf("tgt-b.Connect = %+v", b.Connect)
+	if c.EnvEndpoint(a).Tags["region"] != "中国" {
+		t.Errorf("tgt-a 的区域应来自接入点 tag")
 	}
 }
 
@@ -78,20 +50,10 @@ func TestLoadDirMissingIsEmpty(t *testing.T) {
 	}
 }
 
-func TestLoadDirReadsEnvironmentsFile(t *testing.T) {
-	cfg, err := LoadDir("testdata")
-	if err != nil {
-		t.Fatalf("LoadDir err = %v", err)
-	}
-	if len(cfg.Environments) != 2 {
-		t.Errorf("expected 2 environments, got %d", len(cfg.Environments))
-	}
-}
-
 func TestTimeoutOverride(t *testing.T) {
-	c, err := Load("testdata/environments.yaml")
+	c, err := LoadDir("testdata/ws")
 	if err != nil {
-		t.Fatalf("Load returned unexpected error: %v", err)
+		t.Fatalf("LoadDir returned unexpected error: %v", err)
 	}
 
 	a, _ := c.Environment("tgt-a")
@@ -108,28 +70,14 @@ func TestTimeoutOverride(t *testing.T) {
 }
 
 func TestUnknownTargetID(t *testing.T) {
-	c, err := Load("testdata/environments.yaml")
+	c, err := LoadDir("testdata/ws")
 	if err != nil {
-		t.Fatalf("Load returned unexpected error: %v", err)
+		t.Fatalf("LoadDir returned unexpected error: %v", err)
 	}
 
 	_, ok := c.Environment("nope")
 	if ok {
 		t.Error("expected ok=false for unknown target ID")
-	}
-}
-
-func TestRejectsInvalidProtocol(t *testing.T) {
-	_, err := Load("testdata/invalid_protocol.yaml")
-	if err == nil {
-		t.Fatal("expected error for invalid protocol, got nil")
-	}
-	errMsg := err.Error()
-	if !strings.Contains(errMsg, "protocol") {
-		t.Errorf("error should mention 'protocol', got: %s", errMsg)
-	}
-	if !strings.Contains(errMsg, "tgt-bad") {
-		t.Errorf("error should mention target ID 'tgt-bad', got: %s", errMsg)
 	}
 }
 
@@ -141,7 +89,9 @@ func TestRejectsInvalidProtocol(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestRejectsEmptyTargetID(t *testing.T) {
-	_, err := Load("testdata/empty_id.yaml")
+	cfg := refsCfg()
+	cfg.Environments[0].ID = ""
+	err := validate(cfg)
 	if err == nil {
 		t.Fatal("空的环境 ID 应当被拒绝")
 	}
@@ -151,7 +101,9 @@ func TestRejectsEmptyTargetID(t *testing.T) {
 }
 
 func TestRejectsDuplicateTargetID(t *testing.T) {
-	_, err := Load("testdata/duplicate_id.yaml")
+	cfg := refsCfg()
+	cfg.Environments[0].ID, cfg.Environments[1].ID = "dup", "dup"
+	err := validate(cfg)
 	if err == nil {
 		t.Fatal("重复的环境 ID 应当被拒绝")
 	}
@@ -162,7 +114,9 @@ func TestRejectsDuplicateTargetID(t *testing.T) {
 
 // 用户看到的错误必须是中文（Global Constraints: 面向非研发）。
 func TestConfigErrorsAreChinese(t *testing.T) {
-	_, err := Load("testdata/invalid_protocol.yaml")
+	cfg := refsCfg()
+	cfg.Environments[0].Endpoint = "nope"
+	err := validate(cfg)
 	if err == nil {
 		t.Fatal("期望报错")
 	}
@@ -198,7 +152,9 @@ func TestLegacyTargetsMessageNamesOldSyntax(t *testing.T) {
 
 // 界面上只认名字：两个环境同名，列头、报告、--env 都分不开它们。
 func TestRejectsDuplicateEnvName(t *testing.T) {
-	_, err := Load("testdata/duplicate_name.yaml")
+	cfg := refsCfg()
+	cfg.Environments[0].Name, cfg.Environments[1].Name = "美西预发", "美西预发"
+	err := validate(cfg)
 	if err == nil {
 		t.Fatal("同名的两个环境应当被拒绝")
 	}

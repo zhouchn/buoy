@@ -26,10 +26,12 @@ func msgClientsRead(path string, err error) string {
 func msgClientsParse(path string, err error) string {
 	return fmt.Sprintf("解析客户端文件 %s 失败: %v", path, err)
 }
-func msgClientsSave(err error) string     { return fmt.Sprintf("保存客户端失败: %v", err) }
-func msgClientNoID(i int) string          { return fmt.Sprintf("第 %d 个客户端缺少 id", i) }
-func msgClientDupID(id string) string     { return fmt.Sprintf("客户端 id %q 重复了", id) }
-func msgClientDupName(name string) string { return fmt.Sprintf("有两个客户端都叫 %q，名字要能分开它们", name) }
+func msgClientsSave(err error) string { return fmt.Sprintf("保存客户端失败: %v", err) }
+func msgClientNoID(i int) string      { return fmt.Sprintf("第 %d 个客户端缺少 id", i) }
+func msgClientDupID(id string) string { return fmt.Sprintf("客户端 id %q 重复了", id) }
+func msgClientDupName(name string) string {
+	return fmt.Sprintf("有两个客户端都叫 %q，名字要能分开它们", name)
+}
 func msgClientBad(name string, err error) string {
 	return fmt.Sprintf("客户端 %s: %v", name, err)
 }

@@ -1,0 +1,13 @@
+endpoints:
+  - id: ep-cn
+    name: 中国线上
+    host: broker-a.example.com
+    port: 1883
+    tags: {region: 中国, env: 线上}
+  - id: ep-eu
+    name: 欧洲线上
+    transport: mqtts
+    host: broker-b.example.com
+    port: 8883
+    protected: true
+    tags: {region: 欧洲, env: 线上}

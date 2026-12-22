@@ -1,0 +1,12 @@
+clients:
+  - id: device
+    name: 设备
+    protocol: "5"
+    clientId: "{{params.sn}}-buoy"
+    username: "{{params.account}}"
+    endpoints: [ep-cn]
+  - id: ops-eu
+    name: 欧洲运维
+    protocol: "5"
+    username: ops
+    endpoints: [ep-eu]
