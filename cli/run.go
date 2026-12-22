@@ -144,7 +144,6 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	tagFlag := fs.String("tag", "", "按标签过滤用例（逗号分隔）")
 	unlockFlag := fs.String("unlock", "", "允许执行的受保护环境，写名字或 id（逗号分隔，all 表示本次选中的全部）")
 	jsonFlag := fs.String("json", "", "JSON 报告输出路径")
-	credsFlag := fs.String("creds", "", "旧凭据别名的凭证文件路径")
 
 	var inputs paramList
 	fs.Var(&inputs, "param", "参数（key=value，可重复；盖过参数集里各环境同值的参数；参数集按环境给的值仍然优先）")
@@ -165,9 +164,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 
 	// Load config + creds.
 	cfgFile := configPath(*cfgPath, stderr)
-	cfg, credStore, ok := loadConfigAndCreds(cfgFile, *credsFlag, stderr)
+	cfg, code, ok := loadConfig(cfgFile, stderr)
 	if !ok {
-		return exitUsageError
+		return code
 	}
 
 	// Parse tags.
@@ -234,7 +233,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	opts.Unlock = parseUnlock(cfg, *unlockFlag, targets)
 
 	// 参数集里多半是拼错的地方：警告，不拦。
-	for _, w := range append(paramset.Check(finalSets, cfg.Environments), paramset.CheckKeys(finalSets, cfg.Environments, s.Cases)...) {
+	for _, w := range append(paramset.Check(finalSets, cfg.Environments), paramset.CheckKeys(cfg, finalSets, s.Cases)...) {
 		fmt.Fprintln(stderr, w)
 	}
 	for _, c := range cases {
@@ -258,11 +257,21 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 				}
 			}
 		}
-		// correlation 模式配 3.1.1 环境：和缺参数一样，此刻就能知道。
-		for _, t := range targets {
-			if err := engine.ProtocolPrecheck(c, t); err != nil {
-				fmt.Fprintln(stderr, err)
-				return exitUsageError
+		// correlation 模式配 3.1.1 客户端：和缺参数一样，此刻就能知道。协议
+		// 跟着这一格选中的客户端走，所以按「参数集 × 环境」逐格看。
+		for _, set := range finalSets {
+			for _, t := range targets {
+				if !set.Applies(t.ID) {
+					continue
+				}
+				protocol := "3.1.1"
+				if cl, ok := cfg.Client(paramset.Identify(cfg, t, set).ClientID); ok {
+					protocol = cl.Protocol
+				}
+				if err := engine.ProtocolPrecheck(c, t, protocol); err != nil {
+					fmt.Fprintln(stderr, err)
+					return exitUsageError
+				}
 			}
 		}
 	}
@@ -283,7 +292,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// Execute.
-	runner := &engine.Runner{Cfg: cfg, Creds: credStore, Passwords: passwordsFor(cfgFile)}
+	runner := &engine.Runner{Cfg: cfg, Passwords: &passwords{dir: filepath.Dir(cfgFile)}}
 	ctx, stop := newContext()
 	defer stop()
 	rep := runner.Run(ctx, s, opts)

@@ -38,7 +38,7 @@ func TestRunEnvFlag(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "env/req", "env/res")
 	dir := t.TempDir()
-	cfg := writeFile(t, dir, "environments.yaml", twoEnvYAML(host, port, false))
+	cfg := writeConfig(t, dir, twoEnvYAML(host, port, false))
 	suite := writeFile(t, dir, "suite.yaml", suiteYAML("env/req", "env/res"))
 
 	var stdout, stderr bytes.Buffer
@@ -54,7 +54,7 @@ func TestRunParamFlagOverridesShared(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "pf/req", "pf/res")
 	dir := t.TempDir()
-	cfg := writeFile(t, dir, "environments.yaml", twoEnvYAML(host, port, false))
+	cfg := writeConfig(t, dir, twoEnvYAML(host, port, false))
 	suite := writeFile(t, dir, "suite.yaml", fmt.Sprintf(`name: pf
 cases:
   - id: c
@@ -87,7 +87,7 @@ func TestRunUnlockList(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "ul/req", "ul/res")
 	dir := t.TempDir()
-	cfg := writeFile(t, dir, "environments.yaml", twoEnvYAML(host, port, true))
+	cfg := writeConfig(t, dir, twoEnvYAML(host, port, true))
 	suite := writeFile(t, dir, "suite.yaml", suiteYAML("ul/req", "ul/res"))
 
 	var stdout, stderr bytes.Buffer
@@ -105,7 +105,7 @@ func TestRunUnlockAll(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "ua/req", "ua/res")
 	dir := t.TempDir()
-	cfg := writeFile(t, dir, "environments.yaml", twoEnvYAML(host, port, true))
+	cfg := writeConfig(t, dir, twoEnvYAML(host, port, true))
 	suite := writeFile(t, dir, "suite.yaml", suiteYAML("ua/req", "ua/res"))
 
 	var stdout, stderr bytes.Buffer
@@ -119,7 +119,7 @@ func TestRunPrintsParamSetWarnings(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "pw/req", "pw/res")
 	dir := t.TempDir()
-	cfg := writeFile(t, dir, "environments.yaml", configYAML(host, port, "local"))
+	cfg := writeConfig(t, dir, configYAML(host, port, "local"))
 	suite := writeFile(t, dir, "suite.yaml", suiteWithInput("pw/req", "pw/res"))
 	writeFile(t, dir, "paramsets.yaml", "param_sets:\n  - id: s\n    params: {sn: X, SNN: typo}\n")
 
@@ -152,7 +152,7 @@ func TestRunHeaderCountsApplicableCells(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "hc/req", "hc/res")
 	dir := t.TempDir()
-	cfg := writeFile(t, dir, "environments.yaml", twoEnvYAML(host, port, false))
+	cfg := writeConfig(t, dir, twoEnvYAML(host, port, false))
 	suite := writeFile(t, dir, "suite.yaml", suiteWithInput("hc/req", "hc/res"))
 	writeFile(t, dir, "paramsets.yaml", "param_sets:\n  - id: s\n    environments:\n      a: {sn: X}\n")
 
@@ -169,7 +169,7 @@ func TestAnonymousPrecheckUsesEnvParams(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "ap/us/req", "ap/us/res")
 	dir := t.TempDir()
-	cfg := writeFile(t, dir, "environments.yaml", fmt.Sprintf(`defaultTimeoutMs: 3000
+	cfg := writeConfig(t, dir, fmt.Sprintf(`defaultTimeoutMs: 3000
 environments:
   - id: us
     params: {prefix: ap/us}
@@ -195,7 +195,7 @@ cases:
 func TestRunZeroCellsIsNotGreen(t *testing.T) {
 	host, port := testbroker.Start(t)
 	dir := t.TempDir()
-	cfg := writeFile(t, dir, "environments.yaml", twoEnvYAML(host, port, false))
+	cfg := writeConfig(t, dir, twoEnvYAML(host, port, false))
 	suite := writeFile(t, dir, "suite.yaml", suiteYAML("z/req", "z/res"))
 	writeFile(t, dir, "paramsets.yaml", "param_sets:\n  - id: s\n    environments:\n      b: {}\n")
 	var stdout, stderr bytes.Buffer
@@ -214,7 +214,7 @@ func TestRunDefaultsToDataDir(t *testing.T) {
 	startEcho(t, host, port, "dd/req", "dd/res")
 	data := t.TempDir()
 	t.Setenv("BUOY_DATA_DIR", data)
-	writeFile(t, data, "environments.yaml", twoEnvYAML(host, port, false))
+	writeConfig(t, data, twoEnvYAML(host, port, false))
 	suite := writeFile(t, t.TempDir(), "suite.yaml", suiteYAML("dd/req", "dd/res"))
 
 	var stdout, stderr bytes.Buffer
@@ -228,9 +228,9 @@ func TestRunDefaultsToDataDir(t *testing.T) {
 func TestRunHintsWhenCwdHasConfig(t *testing.T) {
 	data := t.TempDir()
 	t.Setenv("BUOY_DATA_DIR", data)
-	writeFile(t, data, "environments.yaml", "environments: []\n")
+	writeConfig(t, data, "environments: []\n")
 	cwd := t.TempDir()
-	writeFile(t, cwd, "environments.yaml", "environments: []\n")
+	writeConfig(t, cwd, "environments: []\n")
 	t.Chdir(cwd)
 
 	var stdout, stderr bytes.Buffer
@@ -246,7 +246,7 @@ func TestRunReadsParamSetsFromDataDir(t *testing.T) {
 	startEcho(t, host, port, "dp/req", "dp/res")
 	data := t.TempDir()
 	t.Setenv("BUOY_DATA_DIR", data)
-	writeFile(t, data, "environments.yaml", configYAML(host, port, "local"))
+	writeConfig(t, data, configYAML(host, port, "local"))
 	writeFile(t, data, "paramsets.yaml", "param_sets:\n  - id: s\n    params: {sn: X, SNN: typo}\n")
 	suite := writeFile(t, t.TempDir(), "suite.yaml", suiteWithInput("dp/req", "dp/res"))
 	t.Chdir(t.TempDir())

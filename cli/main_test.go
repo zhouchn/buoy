@@ -151,7 +151,7 @@ func TestRunExitsZeroOnSuccess(t *testing.T) {
 	startEcho(t, host, port, reqTopic, resTopic)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteYAML(reqTopic, resTopic))
 
 	var stdout, stderr bytes.Buffer
@@ -168,7 +168,7 @@ func TestRunExitsOneOnAssertionFailure(t *testing.T) {
 	startEcho(t, host, port, reqTopic, resTopic)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteYAMLFailing(reqTopic, resTopic))
 
 	var stdout, stderr bytes.Buffer
@@ -182,7 +182,7 @@ func TestRunExitsOneOnAssertionFailure(t *testing.T) {
 func TestRunExitsTwoOnConnectionError(t *testing.T) {
 	dir := t.TempDir()
 	// Point to a port that nothing is listening on.
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML("127.0.0.1", 19999, "dead"))
+	cfgPath := writeConfig(t, dir, configYAML("127.0.0.1", 19999, "dead"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteYAML("a", "b"))
 
 	var stdout, stderr bytes.Buffer
@@ -211,7 +211,7 @@ func TestParamFlagParsesKeyValue(t *testing.T) {
 	startEcho(t, host, port, reqTopic, resTopic)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput(reqTopic, resTopic))
 
 	var stdout, stderr bytes.Buffer
@@ -231,7 +231,7 @@ func TestMissingRequiredInputNamesLabel(t *testing.T) {
 	host, port := testbroker.Start(t)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput("a", "b"))
 
 	var stdout, stderr bytes.Buffer
@@ -257,7 +257,7 @@ func TestJSONFlagWritesReport(t *testing.T) {
 	startEcho(t, host, port, reqTopic, resTopic)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteYAML(reqTopic, resTopic))
 	jsonPath := filepath.Join(dir, "report.json")
 
@@ -313,7 +313,7 @@ environments:
       port: 19999
       protocol: "5"
 `, host, port)
-	cfgPath := writeFile(t, dir, "buoy.yaml", cfgContent)
+	cfgPath := writeConfig(t, dir, cfgContent)
 	suitePath := writeFile(t, dir, "suite.yaml", suiteYAMLFailing(reqTopic, resTopic))
 
 	var stdout, stderr bytes.Buffer
@@ -329,7 +329,7 @@ func TestCheckDoesNotPublish(t *testing.T) {
 	host, port, counter := testbroker.StartWithCounter(t)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"check", "--config", cfgPath, "--env", "local"}, &stdout, &stderr)
@@ -392,7 +392,7 @@ func TestCorrelationOn311TargetExitsThree(t *testing.T) {
 	host, port := testbroker.Start(t)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAMLProtocol(host, port, "legacy", "3.1.1"))
+	cfgPath := writeConfig(t, dir, configYAMLProtocol(host, port, "legacy", "3.1.1"))
 	suitePath := writeFile(t, dir, "suite.yaml", `name: cli-test-corr
 cases:
   - id: corr-case
@@ -441,7 +441,7 @@ func TestEnvFlagsAcceptNames(t *testing.T) {
 // TestCheckSaysWhatItSkips: 巡检的三条例外要说出来，不是静默忽略。
 func TestCheckSaysWhatItSkips(t *testing.T) {
 	host, port := testbroker.Start(t)
-	cfgPath := writeFile(t, t.TempDir(), "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, t.TempDir(), configYAML(host, port, "local"))
 	var stdout, stderr bytes.Buffer
 	run([]string{"check", "--config", cfgPath, "--env", "local"}, &stdout, &stderr)
 	for _, want := range []string{"随机 clientId", "clean 会话", "不带遗嘱"} {

@@ -22,7 +22,7 @@ func TestRunWithParamSetFlagSelectsOnlyThatSet(t *testing.T) {
 	startEcho(t, host, port, reqTopic, resTopic)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput(reqTopic, resTopic))
 	writeFile(t, dir, "paramsets.yaml", `param_sets:
   - id: set-a
@@ -66,7 +66,7 @@ func TestRunWithoutParamSetFlagUsesAll(t *testing.T) {
 	startEcho(t, host, port, reqTopic, resTopic)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput(reqTopic, resTopic))
 	writeFile(t, dir, "paramsets.yaml", `param_sets:
   - id: set-a
@@ -109,7 +109,7 @@ func TestParamFlagOverridesParamSetValue(t *testing.T) {
 	startEcho(t, host, port, reqTopic, resTopic)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	// Suite asserts body.sn == "OVERRIDE": param set has "ORIGINAL",
 	// so the assertion only passes if --param wins.
 	suitePath := writeFile(t, dir, "suite.yaml", fmt.Sprintf(`name: cli-test-override
@@ -162,7 +162,7 @@ func TestParamSetOutputShowsIDWhenNamed(t *testing.T) {
 	startEcho(t, host, port, reqTopic, resTopic)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput(reqTopic, resTopic))
 	writeFile(t, dir, "paramsets.yaml", `param_sets:
   - id: alpha
@@ -207,7 +207,7 @@ func TestAnonymousParamSetOutputUnchanged(t *testing.T) {
 	startEcho(t, host, port, reqTopic, resTopic)
 
 	dir := t.TempDir()
-	cfgPath := writeFile(t, dir, "buoy.yaml", configYAML(host, port, "local"))
+	cfgPath := writeConfig(t, dir, configYAML(host, port, "local"))
 	suitePath := writeFile(t, dir, "suite.yaml", suiteWithInput(reqTopic, resTopic))
 	// No paramsets.yaml — purely anonymous from --param.
 

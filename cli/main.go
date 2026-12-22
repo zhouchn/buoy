@@ -2,6 +2,7 @@
 //
 //	buoy run <suite.yaml> [flags]    执行测试用例
 //	buoy check [flags]               仅检查 broker 连通性
+//	buoy migrate [flags]             旧格式数据目录一次性转换
 package main
 
 import (
@@ -38,8 +39,9 @@ func msgUsage() string {
 	return `用法:
   buoy run <suite.yaml> [--config environments.yaml] [--env 名字,名字|--all] [--tag smoke]
                         [--param k=v ...] [--param-set id ...] [--unlock 名字,名字|all]
-                        [--json out.json] [--creds path]
-  buoy check [--config environments.yaml] [--env 名字,名字|--all] [--creds path]
+                        [--json out.json]
+  buoy check [--config environments.yaml] [--env 名字,名字|--all]
+  buoy migrate [--config environments.yaml] [--creds path]   把旧格式的数据目录转成接入点与客户端
 
 不给 --config 时读数据目录（$BUOY_DATA_DIR，否则 ~/.config/buoy）里的 environments.yaml，
 和桌面版是同一份。`
@@ -53,12 +55,12 @@ func msgConfigLoad(path string, err error) string {
 	return fmt.Sprintf("加载配置文件 %s 失败: %v", path, err)
 }
 
-func msgCwdConfigNotUsed(path string) string {
-	return fmt.Sprintf("提示：当前目录的 environments.yaml 没有被使用，读的是 %s；要用当前目录的请加 --config environments.yaml", path)
+func msgConfigNotEnvironments(path string) string {
+	return fmt.Sprintf("--config 要指向数据目录里的 environments.yaml（接入点、客户端在它旁边），给的是 %s", path)
 }
 
-func msgCredsLoad(path string, err error) string {
-	return fmt.Sprintf("加载凭证文件 %s 失败: %v", path, err)
+func msgCwdConfigNotUsed(path string) string {
+	return fmt.Sprintf("提示：当前目录的 environments.yaml 没有被使用，读的是 %s；要用当前目录的请加 --config environments.yaml", path)
 }
 
 // ---------------------------------------------------------------------------
@@ -114,6 +116,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdRun(args[1:], stdout, stderr)
 	case "check":
 		return cmdCheck(args[1:], stdout, stderr)
+	case "migrate":
+		return cmdMigrate(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, msgUnknownSubcommand(subcmd))
 		fmt.Fprintln(stderr, msgUsage())
@@ -145,47 +149,57 @@ func configPath(given string, stderr io.Writer) string {
 	return path
 }
 
-// passwordsFor is where the passwords that go with the environments file at
-// cfgPath are kept: credentials.yaml next to it, and the keychain the
-// desktop app writes (spec §7.12).
-func passwordsFor(cfgPath string) creds.Passwords {
-	return creds.Passwords{
-		File:     filepath.Join(filepath.Dir(cfgPath), config.CredentialsFile),
-		Keychain: creds.NewKeychainStore(creds.KeychainService),
-	}
+// needsMigrationMsg is what every command but migrate says about a data
+// directory still in the old shape.
+func msgNeedsMigration() string {
+	return "数据目录还是旧格式：用桌面端打开一次，或运行 buoy migrate"
 }
 
-// loadConfigAndCreds loads config and builds the credential chain.
-func loadConfigAndCreds(cfgPath, credsPath string, stderr io.Writer) (*config.Config, creds.Store, bool) {
-	cfg, err := loadConfig(cfgPath)
-	if err != nil {
+// passwords gives clients' passwords: BUOY_PASSWORD_<客户端 id> first (CI has
+// no master key), then the sealed value in clients.yaml, opened with this
+// installation's master key. The key is read only when a sealed password is
+// needed, so a run that has every password in the environment never touches
+// the keychain.
+type passwords struct {
+	dir string
+	key *creds.MasterKey
+	err error
+}
+
+func (p *passwords) Get(c config.Client) (string, error) {
+	if v, ok := os.LookupEnv(creds.PasswordEnvName(c.ID)); ok {
+		return v, nil
+	}
+	if c.Password == "" {
+		return creds.ClientPasswords{}.Get(c)
+	}
+	if p.key == nil && p.err == nil {
+		k, _, err := loadMasterKey(p.dir)
+		p.key, p.err = &k, err
+	}
+	if p.err != nil {
+		return "", p.err
+	}
+	return creds.ClientPasswords{Key: *p.key}.Get(c)
+}
+
+// loadConfig loads the data directory the environments file at cfgPath is
+// in. One in the old shape is exit code 2 with what to do about it.
+func loadConfig(cfgPath string, stderr io.Writer) (*config.Config, int, bool) {
+	if filepath.Base(cfgPath) != config.EnvironmentsFile {
+		fmt.Fprintln(stderr, msgConfigNotEnvironments(cfgPath))
+		return nil, exitUsageError, false
+	}
+	cfg, err := config.LoadDir(filepath.Dir(cfgPath))
+	switch {
+	case errors.Is(err, config.ErrNeedsMigration):
+		fmt.Fprintln(stderr, msgNeedsMigration())
+		return nil, exitError, false
+	case err != nil:
 		fmt.Fprintln(stderr, msgConfigLoad(cfgPath, err))
-		return nil, nil, false
+		return nil, exitUsageError, false
 	}
-
-	chain := creds.Chain{creds.NewEnvStore("BUOY_CRED")}
-	if credsPath != "" {
-		fs, err := creds.NewFileStore(credsPath)
-		if err != nil {
-			fmt.Fprintln(stderr, msgCredsLoad(credsPath, err))
-			return nil, nil, false
-		}
-		chain = append(chain, fs)
-	}
-
-	return cfg, chain, true
-}
-
-// loadConfig loads the environments file at path. When that file does not
-// exist but its directory still has the old targets.yaml, the error says the
-// file was renamed rather than just "not found".
-func loadConfig(path string) (*config.Config, error) {
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		if _, lerr := config.LoadDir(filepath.Dir(path)); errors.Is(lerr, config.ErrLegacyTargetsFile) {
-			return nil, lerr
-		}
-	}
-	return config.Load(path)
+	return cfg, exitOK, true
 }
 
 // parseEnvs turns --env, a comma-separated list of environments by name or

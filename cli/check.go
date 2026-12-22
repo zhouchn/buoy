@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 
 	"github.com/morn/buoy/core/engine"
 )
@@ -48,7 +49,6 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", "", "环境配置文件路径（默认是数据目录里的 environments.yaml）")
 	envFlag := fs.String("env", "", "环境，写名字或 id（逗号分隔）")
 	allFlag := fs.Bool("all", false, "检查所有环境")
-	credsFlag := fs.String("creds", "", "旧凭据别名的凭证文件路径")
 
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "用法: buoy check [--env 名字 | --all] [--config 文件]")
@@ -60,14 +60,14 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	}
 
 	cfgFile := configPath(*cfgPath, stderr)
-	cfg, credStore, ok := loadConfigAndCreds(cfgFile, *credsFlag, stderr)
+	cfg, code, ok := loadConfig(cfgFile, stderr)
 	if !ok {
-		return exitUsageError
+		return code
 	}
 
 	targetIDs := parseEnvs(cfg, *envFlag, *allFlag)
 
-	runner := &engine.Runner{Cfg: cfg, Creds: credStore, Passwords: passwordsFor(cfgFile)}
+	runner := &engine.Runner{Cfg: cfg, Passwords: &passwords{dir: filepath.Dir(cfgFile)}}
 	ctx, stop := newContext()
 	defer stop()
 	results := runner.Check(ctx, targetIDs)
