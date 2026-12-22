@@ -421,70 +421,142 @@ func (a *app) namingRow(c *ui.Context) {
 // subsPane is the subscriptions: each with its QoS and how many messages
 // it caught. Choosing one narrows the stream to it; choosing it again shows
 // everything.
+//
+// 订阅随连接保存，打开一条连接时表多半已经在那儿了，加订阅是少数时候的事：
+// 输入行平时收在标题旁的 + 里，表是空的才直接摊开。行上的 QoS 是个小块，
+// 点开就改——不用「点行展开编辑」，点行已经是筛选消息流。
 func (a *app) subsPane(c *ui.Context, up bool) {
 	t := c.Theme()
 	m := a.conn.cur()
+	var subs []session.SubRow
+	if m.stream != nil {
+		subs = m.stream.Subs()
+	}
+	adding := m.addingSub || len(subs) == 0
 	ui.Column(c).Width(220).Shrink(0).Gap(6).Children(func() {
-		ui.Text(c, "订阅").FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-		var subs []session.SubRow
-		if m.stream != nil {
-			subs = m.stream.Subs()
-		}
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "订阅").FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+			ui.Spacer(c)
+			if len(subs) > 0 && widget.IconButton(c.Key("mk-sub-add"), a.t(), msgAddSub(), widget.PlusIcon).MarginY(-3).Clicked() {
+				m.addingSub = !m.addingSub
+			}
+		})
 		for i, s := range subs {
-			s := s
-			row := ui.Row(c.Key(fmt.Sprintf("mk-sub-%d", i))).Gap(6).Padding(8).Radius(t.Radius).AlignItems(ui.Center)
-			if m.subFilter == s.Topic {
-				row.Background(a.t().Fill.Chosen)
-			} else {
-				row.Background(a.t().Panel)
+			a.subRow(c, m, i, s)
+		}
+		if adding {
+			a.addSubRow(c, m, len(subs) > 0)
+		}
+	})
+}
+
+// subRow is one subscription: its topic, its QoS chip and where it stands,
+// the bell that pauses it and the × that drops it. 铃铛、×、QoS 断开时也在：
+// 订阅表是连接的一部分，断开时也能整理，连上时按它订。
+func (a *app) subRow(c *ui.Context, m *connSession, i int, s session.SubRow) {
+	t := c.Theme()
+	paused := s.State == session.SubPaused
+	row := ui.Row(c.Key(fmt.Sprintf("mk-sub-%d", i))).Gap(6).Padding(8).Radius(t.Radius).AlignItems(ui.Center)
+	if m.subFilter == s.Topic {
+		row.Background(a.t().Fill.Chosen)
+	} else {
+		row.Background(a.t().Panel)
+	}
+	row.Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			topicText := ui.Text(c, s.Topic).FontSize(a.t().Text.Body).SingleLine()
+			if paused {
+				topicText.TextColor(t.TextMuted)
 			}
-			row.Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, s.Topic).FontSize(a.t().Text.Body).SingleLine()
-					switch s.State {
-					case session.SubPending:
-						ui.Textf(c, "QoS %d · %s", s.QoS, msgSubscribing()).
-							FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-					case session.SubDenied:
-						ui.Text(c, s.Reason).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
-					default:
-						ui.Textf(c, "QoS %d · %d 条", s.Granted, m.stream.SubCount(s.Topic)).
-							FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				topic := s.Topic
+				// 字和上面的主题对齐：小块的底色只在指着时出现，平时让它的
+				// 左内边距退到行外。
+				a.qosChip(c, fmt.Sprintf("mk-sub-qos-%d", i), int(s.QoS), func(q int) { a.setSubQoS(topic, byte(q)) }).
+					MarginStart(-a.t().Control.Chip.X)
+				meta := ""
+				switch s.State {
+				case session.SubPending:
+					meta = "· " + msgSubscribing()
+				case session.SubPaused:
+					meta = fmt.Sprintf("· %s · %d 条", msgSubPaused(), m.stream.SubCount(s.Topic))
+				case session.SubGranted:
+					meta = fmt.Sprintf("· %d 条", m.stream.SubCount(s.Topic))
+					if s.Granted != s.QoS {
+						meta = fmt.Sprintf("· %s · %d 条", msgGrantedQoS(s.Granted), m.stream.SubCount(s.Topic))
 					}
-				})
-				if up {
-					x := widget.IconButton(c.Key(fmt.Sprintf("mk-unsub-%d", i)), a.t(), "取消订阅 "+s.Topic, widget.CloseIcon)
-					if x.Clicked() {
-						a.unsubscribe(s.Topic)
-					}
+				}
+				if meta != "" {
+					ui.Text(c, meta).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 				}
 			})
-			if row.Clicked() {
-				if m.subFilter == s.Topic {
-					m.subFilter = ""
-				} else {
-					m.subFilter = s.Topic
-				}
+			if s.State == session.SubDenied {
+				ui.Text(c, s.Reason).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
 			}
+		})
+		bell, label := widget.BellIcon, msgSubOnHint()
+		if paused {
+			bell, label = widget.BellOffIcon, msgSubPausedHint()
 		}
-		if len(subs) == 0 {
-			ui.Text(c, "还没有订阅").FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+		if widget.ToggleIconButton(c.Key(fmt.Sprintf("mk-subtoggle-%d", i)), a.t(), label, bell, !paused).Clicked() {
+			a.toggleSub(s.Topic)
 		}
-		if up {
-			widget.TextInput(c.Key("mk-newsub"), a.t(), &m.newSub).FillWidth().Placeholder("devices/+/status")
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				a.qosPicker(c, "mk-newsub-qos", &m.newSubQoS)
-				if widget.Button(c.Key("mk-sub-go"), a.t(), "订阅").Disabled(strings.TrimSpace(m.newSub) == "").Clicked() {
-					a.subscribe()
-				}
-			})
+		if widget.IconButton(c.Key(fmt.Sprintf("mk-unsub-%d", i)), a.t(), "删除订阅 "+s.Topic, widget.CloseIcon).Clicked() {
+			a.removeSub(s.Topic)
 		}
+	})
+	if row.Clicked() {
+		if m.subFilter == s.Topic {
+			m.subFilter = ""
+		} else {
+			m.subFilter = s.Topic
+		}
+	}
+}
+
+// addSubRow is the line a subscription is added on: the topic, its QoS
+// chip; 回车订阅。closable (there are subscriptions already) lets Esc fold
+// it back into the +.
+func (a *app) addSubRow(c *ui.Context, m *connSession, closable bool) {
+	t := c.Theme()
+	defer func() {
+		if m.newSubErr != "" {
+			ui.Text(c, m.newSubErr).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
+		}
+	}()
+	box := ui.Row(c.Key("mk-newsub-box")).Gap(6).AlignItems(ui.Center).PaddingX(8).PaddingY(4).
+		Background(a.t().Panel).Radius(t.Radius).Border(1, t.Border)
+	switch {
+	case m.newSubErr != "":
+		box.BorderColor(t.Danger)
+	case box.FocusWithin():
+		box.BorderColor(t.Accent)
+	}
+	box.Children(func() {
+		in := widget.TextInput(c.Key("mk-newsub"), a.t(), &m.newSub).Grow(1).MinWidth(0).
+			Placeholder(msgNewSubHint()).Label("订阅主题").PaddingX(0).PaddingY(2).
+			Border(0, ui.Color{}).Background(ui.Color{})
+		if closable {
+			in.AutoFocus()
+		}
+		if in.Changed() {
+			m.newSubErr = ""
+		}
+		switch {
+		case in.Submitted():
+			if a.subscribe() {
+				m.addingSub = false
+			}
+		case closable && in.Shortcut(0, ui.KeyEscape):
+			m.addingSub, m.newSub, m.newSubErr = false, "", ""
+		}
+		a.qosChip(c, "mk-newsub-qos", m.newSubQoS, func(q int) { m.newSubQoS = q })
 	})
 }
 
 // qosPicker is a compact QoS 0 / 1 / 2 menu.
 func (a *app) qosPicker(c *ui.Context, key string, qos *int) {
-	widget.Dropdown(c, a.t(), &a.dropdownState, key, fmt.Sprintf("QoS %d", *qos), qosEntries(qos))
+	widget.Dropdown(c, a.t(), &a.dropdownState, key, fmt.Sprintf("QoS %d", *qos), qosEntries(*qos, func(q int) { *qos = q }))
 }
 
 // streamView is the messages, oldest first, sent and received together: the
@@ -533,12 +605,7 @@ func (a *app) streamView(c *ui.Context) {
 			}
 		})
 		if r.Clicked() {
-			if m.msgSel == msg.Seq {
-				m.msgSel = 0
-			} else {
-				m.msgSel = msg.Seq
-			}
-			m.saving = false
+			m.pickMsg(msg.Seq)
 		}
 	}).Grow(1).MinHeight(0)
 }
@@ -549,8 +616,16 @@ func (a *app) streamView(c *ui.Context) {
 func (a *app) messageDetail(c *ui.Context, msg session.Record, up bool) {
 	t := c.Theme()
 	m := a.conn.cur()
-	a.card(c, ui.Column(c).Gap(6).Padding(10)).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	// 正文先算好：标题行的「复制」要用它。换了一条或换了显示方式才重算。
+	if m.fullOf != m.stream || m.fullSeq != msg.Seq || m.fullAs != m.viewAs {
+		m.fullOf, m.fullSeq, m.fullAs = m.stream, msg.Seq, m.viewAs
+		m.fullText, m.fullErr = a.fullView(m, msg)
+		m.copied = false
+	}
+	// 详情和消息流平分这一栏，正文在卡片里滚：不设上限的话，一条长消息
+	// （比如带签名 URL 的）会把消息流挤到零高，再也点不回列表。
+	a.card(c, ui.Column(c).Gap(6).Padding(10).Grow(1).MinHeight(0)).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Text(c, dirLabel(msg.Dir)).Bold()
 			ui.Text(c, msg.Topic).Bold().SingleLine().Shrink(1).MinWidth(0)
 			meta := fmt.Sprintf("QoS %d · %s", msg.QoS, msg.At.Format("15:04:05.000"))
@@ -562,6 +637,7 @@ func (a *app) messageDetail(c *ui.Context, msg session.Record, up bool) {
 			}
 			ui.Text(c, meta).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine()
 			ui.Spacer(c)
+			a.viewAsChip(c, m, msg.Topic)
 			if msg.Dir == session.Sent {
 				_, ok := m.stream.ReplyTo(msg.Seq)
 				b := widget.Button(c.Key("mk-save-case"), a.t(), "存成用例").Disabled(!ok)
@@ -572,18 +648,41 @@ func (a *app) messageDetail(c *ui.Context, msg session.Record, up bool) {
 					m.saving = true
 				}
 			}
+			// 复制的是框里显示的那份（按「显示为」格式化过的），和看到的一致。
+			icon, label := widget.CopyIcon, "复制消息内容"
+			if m.copied {
+				icon, label = widget.CheckIcon, msgCopied()
+			}
+			if widget.IconButton(c.Key("mk-detail-copy"), a.t(), label, icon).Clicked() {
+				c.Services().WriteClipboard(m.fullText)
+				m.copied = true
+			}
+			if widget.IconButton(c.Key("mk-detail-close"), a.t(), "收起详情", widget.CloseIcon).Clicked() {
+				m.pickMsg(0)
+			}
 		})
+		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			a.messageBody(c, m, msg)
+		})
+	})
+}
+
+// messageBody is the scrolled part of the detail: properties, where the
+// view comes from, and the payload formatted.
+func (a *app) messageBody(c *ui.Context, m *connSession, msg session.Record) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		for _, k := range sortedKeys(msg.Props) {
 			ui.Textf(c, "%s: %s", k, msg.Props[k]).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Selectable()
 		}
 		if len(msg.CorrelationData) > 0 {
 			ui.Textf(c, "CorrelationData: %q", msg.CorrelationData).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Selectable()
 		}
-		if msg.View.Err != "" {
-			ui.Text(c, msg.View.Err).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap()
+		if src := a.viewSource(m, msg.Topic); src != "" {
+			ui.Text(c, src).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 		}
-		if m.fullOf != m.stream || m.fullSeq != msg.Seq {
-			m.fullOf, m.fullSeq, m.fullText = m.stream, msg.Seq, m.stream.Full(msg.Seq)
+		if m.fullErr != "" {
+			ui.Text(c, m.fullErr).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap()
 		}
 		ui.Text(c, m.fullText).Font("monospace").FontSize(a.t().Text.Meta).Selectable()
 	})
@@ -640,7 +739,8 @@ func (a *app) publishBox(c *ui.Context) {
 	t := c.Theme()
 	m := a.conn.cur()
 	locked := m.form.Protected && !m.unlocked
-	canSend := strings.TrimSpace(m.pubTopic) != "" && !locked
+	_, encErr := a.encodePub(m)
+	canSend := strings.TrimSpace(m.pubTopic) != "" && !locked && encErr == nil
 	send := func() {
 		if canSend {
 			a.publish(time.Now())
@@ -668,9 +768,13 @@ func (a *app) publishBox(c *ui.Context) {
 		if body.Shortcut(ui.Cmd, ui.KeyEnter) {
 			send()
 		}
+		if encErr != nil {
+			ui.Text(c, encErr.Error()).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap().PaddingX(12).PaddingY(2)
+		}
 		ui.Row(c).Gap(6).AlignItems(ui.Center).PaddingX(8).PaddingY(6).Children(func() {
-			a.qosChip(c, "mk-pub-qos", &m.pubQoS)
+			a.qosChip(c, "mk-pub-qos", m.pubQoS, func(q int) { m.pubQoS = q })
 			a.flagChip(c, "mk-pub-retain", &m.pubRetain, "retain")
+			a.pubFormatChip(c, m)
 			ui.Spacer(c)
 			if m.form.Protected {
 				ui.Checkbox(c.Key("mk-unlock"), &m.unlocked, msgUnlockThisRun()).Tooltip(msgUnlockHint())
@@ -683,22 +787,26 @@ func (a *app) publishBox(c *ui.Context) {
 	})
 }
 
-// qosChip is the QoS menu as a chip of the composer.
-func (a *app) qosChip(c *ui.Context, key string, qos *int) {
-	b := widget.ChipButton(c.Key(key), a.t(), fmt.Sprintf("QoS %d", *qos))
+// qosChip is a QoS menu as a chip: of the composer, of a subscription
+// row, of the line a subscription is added on. cur is the QoS shown, choose
+// is told the one picked. It returns the chip, for the caller to place.
+func (a *app) qosChip(c *ui.Context, key string, cur int, choose func(int)) ui.Element {
+	b := widget.ChipButton(c.Key(key), a.t(), fmt.Sprintf("QoS %d", cur))
 	b.Children(func() {
-		ui.Textf(c, "QoS %d", *qos).FontSize(a.t().Text.Meta).SingleLine()
+		ui.Textf(c, "QoS %d", cur).FontSize(a.t().Text.Meta).SingleLine()
 		ui.Icon(c, widget.ChevronIcon).Size(10, 10)
 	})
-	widget.MenuButton(c, a.t(), &a.dropdownState, key, b, widget.MenuSpec{Title: "QoS", KeyPrefix: key + "-item-", Items: qosEntries(qos)})
+	widget.MenuButton(c, a.t(), &a.dropdownState, key, b, widget.MenuSpec{Title: "QoS", KeyPrefix: key + "-item-", Items: qosEntries(cur, choose)})
+	return b
 }
 
-// qosEntries are the items of a QoS menu, choosing into *qos.
-func qosEntries(qos *int) []widget.MenuItem {
+// qosEntries are the items of a QoS menu, cur checked, telling choose the
+// one picked.
+func qosEntries(cur int, choose func(int)) []widget.MenuItem {
 	entries := make([]widget.MenuItem, 3)
 	for q := range entries {
 		label := fmt.Sprintf("QoS %d", q)
-		entries[q] = widget.MenuItem{Key: label, Label: label, Checked: *qos == q, Do: func() { *qos = q }}
+		entries[q] = widget.MenuItem{Key: label, Label: label, Checked: cur == q, Do: func() { choose(q) }}
 	}
 	return entries
 }

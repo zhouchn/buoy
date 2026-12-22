@@ -1,8 +1,10 @@
-package mqttx
+// Package topic is MQTT topic filter matching, with no dependencies: the
+// verifier, the message stream and the topic format rules all match on it.
+package topic
 
 import "strings"
 
-// TopicMatch reports whether a received topic matches an MQTT topic filter.
+// Match reports whether a received topic matches an MQTT topic filter.
 //
 // MQTT 通配语义：
 //   - "+" 匹配恰好一层（可以是空串那一层）
@@ -13,7 +15,7 @@ import "strings"
 //
 // 这里不引入第三方依赖：规则只有三条，自己写一份带测试的小函数比拉一个
 // 库更便宜，也更容易在报告里解释。
-func TopicMatch(filter, topic string) bool {
+func Match(filter, topic string) bool {
 	if filter == "" {
 		return true
 	}
@@ -40,4 +42,25 @@ func TopicMatch(filter, topic string) bool {
 		}
 	}
 	return len(f) == len(t)
+}
+
+// ValidFilter reports whether filter is a well-formed MQTT topic filter:
+// not empty, "+" and "#" only as whole levels, "#" only as the last one.
+func ValidFilter(filter string) bool {
+	if filter == "" {
+		return false
+	}
+	levels := strings.Split(filter, "/")
+	for i, l := range levels {
+		switch {
+		case l == "#":
+			if i != len(levels)-1 {
+				return false
+			}
+		case l == "+":
+		case strings.ContainsAny(l, "+#"):
+			return false
+		}
+	}
+	return true
 }

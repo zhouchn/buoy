@@ -3,7 +3,6 @@ package verify
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -418,7 +417,7 @@ func (rot13Codec) Decode(raw []byte) (any, error) {
 	}
 	return map[string]any{"text": string(out)}, nil
 }
-func (rot13Codec) Encode(v any) ([]byte, error) { return []byte(fmt.Sprint(v)), nil }
+func (rot13Codec) Encode(text string) ([]byte, error) { return []byte(text), nil }
 
 func TestWaitCodecDecodesResponse(t *testing.T) {
 	codec.Register(rot13Codec{})

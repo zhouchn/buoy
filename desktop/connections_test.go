@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
+	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/core/session"
 )
 
 // connLibApp is the 连接 page with a data directory open: saved connections
@@ -330,5 +333,228 @@ func TestSwitchDirKeepsDrafts(t *testing.T) {
 		if c.Name == "A 的连接" {
 			t.Error("上一个目录保存的连接跟过来了")
 		}
+	}
+}
+
+// savedOnBroker saves a new connection to an in-process broker, connects
+// it and returns its session.
+func savedOnBroker(t *testing.T, a *app, tt *ui.Tester) *connSession {
+	t.Helper()
+	host, port := testbroker.Start(t)
+	s := saveNew(t, a, tt, "订阅存档", func(cn *connParams) {
+		cn.transport, cn.host, cn.port = transMQTT, host, strconv.Itoa(port)
+	})
+	connectNow(t, a, tt)
+	return s
+}
+
+func fileSubs(t *testing.T, a *app) []config.Subscription {
+	t.Helper()
+	conns, err := config.LoadConnections(a.lib.Dir)
+	if err != nil || len(conns) != 1 {
+		t.Fatalf("connections.yaml = %+v, %v", conns, err)
+	}
+	return conns[0].Subscriptions
+}
+
+// 订阅随连接保存：订、暂停当场落盘；暂停的真的向 broker 退订了，行和条数
+// 还在；重开应用后订阅表回来，连上时只订没暂停的。
+func TestSubscriptionsSaveWithConnection(t *testing.T) {
+	a, tt := connLibApp(t)
+	s := savedOnBroker(t, a, tt)
+	subscribeNow(t, a, tt, "a/#")
+	subscribeNow(t, a, tt, "b/#")
+	if got := fileSubs(t, a); len(got) != 2 || got[0].Topic != "a/#" || got[1].Paused {
+		t.Fatalf("订阅没落盘: %+v", got)
+	}
+
+	a.toggleSub("b/#")
+	tt.Frame()
+	if got := fileSubs(t, a); !got[1].Paused || got[0].Paused {
+		t.Fatalf("暂停没落盘: %+v", got)
+	}
+	if st := s.stream.Subs()[1].State; st != session.SubPaused {
+		t.Fatalf("暂停后状态 %v", st)
+	}
+	if !tt.HasText(msgSubPaused()) {
+		t.Errorf("暂停的行应写「已暂停」; texts %q", tt.Texts())
+	}
+	before := recordCount(s)
+	publishNow(t, a, tt, "b/x")
+	time.Sleep(200 * time.Millisecond)
+	tt.Frame()
+	if n := recordCount(s) - before; n != 1 {
+		t.Errorf("暂停的订阅还在收：多了 %d 条（只该有发出的那条）", n)
+	}
+
+	b := &app{lib: a.lib, section: "connect"}
+	b.mock = newMockState()
+	b.conn = testConnState(t)
+	ui.NewTester(b.view, 1100, 900)
+	s2 := b.conn.session(s.id)
+	if len(s2.wantSubs) != 2 || !s2.wantSubs[1].Paused {
+		t.Fatalf("重开后订阅表 = %+v", s2.wantSubs)
+	}
+	s2.liveForm = s2.form // 按「连接」时才定下来的那份
+	o, err := b.conn.sessionOptions(s2)
+	if err != nil || len(o.Subs) != 1 || o.Subs[0].Topic != "a/#" {
+		t.Errorf("连上时应只订没暂停的: %+v %v", o.Subs, err)
+	}
+}
+
+// 断开后铃铛和 × 还在：订阅表断开时也能整理，改动照样落盘。
+func TestSubscriptionsEditableWhileDisconnected(t *testing.T) {
+	a, tt := connLibApp(t)
+	s := savedOnBroker(t, a, tt)
+	subscribeNow(t, a, tt, "a/#")
+	subscribeNow(t, a, tt, "b/#")
+	a.disconnect()
+	waitUntil(t, tt, func() bool { return s.phase != connConnected })
+	if err := tt.Click(msgSubOnHint()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := fileSubs(t, a); !got[0].Paused {
+		t.Errorf("断开时暂停没落盘: %+v", got)
+	}
+	if err := tt.Click("删除订阅 b/#"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := fileSubs(t, a); len(got) != 1 || got[0].Topic != "a/#" {
+		t.Errorf("断开时删除没落盘: %+v", got)
+	}
+}
+
+// 改连接参数再保存不能把存着的订阅冲掉。
+func TestEditingConnectionKeepsSubscriptions(t *testing.T) {
+	a, tt := connLibApp(t)
+	s := savedOnBroker(t, a, tt)
+	subscribeNow(t, a, tt, "a/#")
+	s.form.username = "someone"
+	a.saveConn()
+	if s.formErr != "" {
+		t.Fatal(s.formErr)
+	}
+	if got := fileSubs(t, a); len(got) != 1 {
+		t.Errorf("保存参数冲掉了订阅: %+v", got)
+	}
+}
+
+// 没保存的连接上订的，在「保存连接」时随连接一起存下来。
+func TestFirstSaveTakesTheSessionsSubscriptions(t *testing.T) {
+	a, tt := connLibApp(t)
+	host, port := testbroker.Start(t)
+	a.newConn()
+	s := a.conn.cur()
+	s.form.host, s.form.port = host, strconv.Itoa(port)
+	connectNow(t, a, tt)
+	subscribeNow(t, a, tt, "a/#")
+	s.namingDraft = "后来才存"
+	a.commitNaming()
+	if s.namingErr != "" {
+		t.Fatal(s.namingErr)
+	}
+	if got := fileSubs(t, a); len(got) != 1 || got[0].Topic != "a/#" {
+		t.Errorf("首次保存没带上订阅: %+v", got)
+	}
+}
+
+// 写不进文件：会话里的暂停照样生效，顶栏说一声，文件里还是原来那份。
+func TestSubscriptionSaveFailureIsSaid(t *testing.T) {
+	a, tt := connLibApp(t)
+	s := savedOnBroker(t, a, tt)
+	subscribeNow(t, a, tt, "a/#")
+	if err := os.Chmod(a.lib.Dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(a.lib.Dir, 0o755) })
+	a.toggleSub("a/#")
+	tt.Frame()
+	if s.stream.Subs()[0].State != session.SubPaused {
+		t.Error("写盘失败不该挡住会话里的暂停")
+	}
+	if !strings.HasPrefix(s.note, msgSubsNotSavedPrefix) || !tt.HasText(msgSubsNotSavedPrefix) {
+		t.Errorf("应在顶栏说没存进去: note %q", s.note)
+	}
+	os.Chmod(a.lib.Dir, 0o755)
+	if got := fileSubs(t, a); got[0].Paused {
+		t.Errorf("没写成，文件却变了: %+v", got)
+	}
+}
+
+// 输入行平时收在 + 里，表是空的才摊开；回车订上并收起，Esc 收起。
+func TestAddSubscriptionLineFoldsIntoPlus(t *testing.T) {
+	a, tt := connLibApp(t)
+	s := savedOnBroker(t, a, tt)
+	if _, ok := tt.Find("订阅主题"); !ok {
+		t.Fatal("没有订阅时输入行应直接摊开")
+	}
+	subscribeNow(t, a, tt, "a/#")
+	tt.Frame()
+	if _, ok := tt.Find("订阅主题"); ok {
+		t.Fatal("有订阅后输入行应收进 +")
+	}
+	if err := tt.Click(msgAddSub()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("订阅主题"); !ok {
+		t.Fatal("点 + 没摊开输入行")
+	}
+	s.newSub = "b/#"
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	waitUntil(t, tt, func() bool { return len(s.stream.Subs()) == 2 })
+	if s.addingSub {
+		t.Error("回车订上后输入行应收起")
+	}
+	if got := fileSubs(t, a); len(got) != 2 {
+		t.Errorf("新订阅没落盘: %+v", got)
+	}
+	a.conn.cur().addingSub = true
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if s.addingSub {
+		t.Error("Esc 没收起输入行")
+	}
+}
+
+// 不合法的过滤器不收：存进去连接文件就读不回来了。
+func TestBadFilterIsNotSubscribed(t *testing.T) {
+	a, tt := connLibApp(t)
+	s := savedOnBroker(t, a, tt)
+	s.newSub = "a/#/b"
+	if a.subscribe() {
+		t.Fatal("不合法的过滤器被订上了")
+	}
+	tt.Frame()
+	if !tt.HasText(msgBadFilter()) || len(s.stream.Subs()) != 0 {
+		t.Errorf("应说明为什么不收; subs %+v", s.stream.Subs())
+	}
+}
+
+// 改 QoS：订着的按新 QoS 重订并落盘；暂停的只改存档，仍暂停。
+func TestChangeSubscriptionQoS(t *testing.T) {
+	a, tt := connLibApp(t)
+	s := savedOnBroker(t, a, tt)
+	s.newSubQoS = 0
+	subscribeNow(t, a, tt, "a/#")
+	a.setSubQoS("a/#", 2)
+	waitUntil(t, tt, func() bool { return s.stream.Subs()[0].State == session.SubGranted })
+	if r := s.stream.Subs()[0]; r.QoS != 2 || r.Granted != 2 {
+		t.Errorf("没按新 QoS 重订: %+v", r)
+	}
+	if got := fileSubs(t, a); got[0].QoS != 2 {
+		t.Errorf("新 QoS 没落盘: %+v", got)
+	}
+	a.toggleSub("a/#")
+	a.setSubQoS("a/#", 1)
+	if r := s.stream.Subs()[0]; r.State != session.SubPaused || r.QoS != 1 {
+		t.Errorf("暂停的改 QoS 后 = %+v", r)
+	}
+	if got := fileSubs(t, a); got[0].QoS != 1 || !got[0].Paused {
+		t.Errorf("暂停的新 QoS 没落盘: %+v", got)
 	}
 }

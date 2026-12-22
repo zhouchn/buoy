@@ -99,6 +99,8 @@ type Config struct {
 	// ConnectTimeoutMS 是连接（含握手）的期限，两种协议共用。
 	// 零值交给 mqttx 的默认值。
 	ConnectTimeoutMS int `yaml:"connectTimeoutMs,omitempty"`
+	// TopicFormats 是各主题的负载格式，按顺序先匹配的生效（formats.go）。
+	TopicFormats []TopicFormat `yaml:"topicFormats,omitempty"`
 }
 
 // DefaultStepTimeoutMS is how long a waiting step waits when neither the
@@ -222,6 +224,9 @@ func (c *Config) Lookup(ref string) (Environment, bool) {
 }
 
 func validate(cfg *Config) error {
+	if err := validateTopicFormats(cfg.TopicFormats); err != nil {
+		return err
+	}
 	seen := make(map[string]bool, len(cfg.Environments))
 	names := make(map[string]bool, len(cfg.Environments))
 	for i, t := range cfg.Environments {

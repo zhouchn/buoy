@@ -8,6 +8,7 @@ import (
 	"github.com/morn/buoy/core/codec"
 	"github.com/morn/buoy/core/message"
 	"github.com/morn/buoy/core/mqttx"
+	"github.com/morn/buoy/core/topic"
 )
 
 // DefaultLimit 是一条连接保留的消息条数。
@@ -37,6 +38,9 @@ const (
 	SubPending SubState = iota
 	SubGranted
 	SubDenied
+	// SubPaused 是用户暂停的：行留着（主题、QoS、条数），但没向 broker 订。
+	// 它是用户的意图，不是 broker 的结果——迟到的 SubAck 不改它。
+	SubPaused
 )
 
 // Record 是消息流里的一条。
@@ -150,7 +154,7 @@ func (st *Stream) Apply(ev Event) {
 		}
 	case EvSubAck:
 		for i := range st.subs {
-			if st.subs[i].Topic != ev.Topic {
+			if st.subs[i].Topic != ev.Topic || st.subs[i].State == SubPaused {
 				continue
 			}
 			if ev.Err != nil {
@@ -177,6 +181,48 @@ func (st *Stream) AddSub(topic string, qos byte) bool {
 	}
 	st.subs = append(st.subs, SubRow{Topic: topic, QoS: qos})
 	return true
+}
+
+// PauseSub 暂停 topic 那条订阅：行留着，状态记成 SubPaused。没有这条
+// 或已暂停的返回 false。退订由调用方对会话发。
+func (st *Stream) PauseSub(topic string) bool {
+	for i := range st.subs {
+		if st.subs[i].Topic == topic && st.subs[i].State != SubPaused {
+			st.subs[i].State, st.subs[i].Granted, st.subs[i].Reason = SubPaused, 0, ""
+			return true
+		}
+	}
+	return false
+}
+
+// ResumeSub 恢复一条暂停的订阅：回到订阅中，等 SubAck。不是暂停着的返回
+// false。订阅由调用方对会话发。
+func (st *Stream) ResumeSub(topic string) bool {
+	for i := range st.subs {
+		if st.subs[i].Topic == topic && st.subs[i].State == SubPaused {
+			st.subs[i].State = SubPending
+			return true
+		}
+	}
+	return false
+}
+
+// SetSubQoS 改一条订阅要的 QoS。订着的回到订阅中、等新的 SubAck（MQTT 对
+// 同一主题再 SUBSCRIBE 一次就是替换）；暂停的只改记录，恢复时按新的订。
+// 没有这条或 QoS 没变返回 false。订阅由调用方对会话发。
+func (st *Stream) SetSubQoS(topic string, qos byte) bool {
+	for i := range st.subs {
+		s := &st.subs[i]
+		if s.Topic != topic || s.QoS == qos {
+			continue
+		}
+		s.QoS = qos
+		if s.State != SubPaused {
+			s.State, s.Granted, s.Reason = SubPending, 0, ""
+		}
+		return true
+	}
+	return false
 }
 
 // RemoveSub 去掉一条订阅。
@@ -233,7 +279,7 @@ func (st *Stream) PendingPubs() []uint64 {
 func (st *Stream) SubCount(filter string) int {
 	n := 0
 	for _, r := range st.recs {
-		if r.Dir == Received && mqttx.TopicMatch(filter, r.Topic) {
+		if r.Dir == Received && topic.Match(filter, r.Topic) {
 			n++
 		}
 	}

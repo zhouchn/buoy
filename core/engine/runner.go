@@ -454,6 +454,31 @@ func generateCorrelation() ([]byte, error) {
 	return b, nil
 }
 
+// publishCodec is the codec name a publish to topic is encoded with: the
+// step's own, else the topic's format, else "" (sent as written).
+func (r *Runner) publishCodec(stepCodec, topic string) string {
+	if stepCodec != "" {
+		return stepCodec
+	}
+	return r.Cfg.CodecFor(topic)
+}
+
+// waitDecoder is how the wait decodes each message it sees: the step's codec
+// for all of them when it names one, else each message's topic format, else
+// json. 回包这一侧的兜底仍是 json，不是自动识别：断言按结构写，同一主题树上
+// 别的用例留下的非 JSON 消息要被跳过（SkippedUndecodable），不能被认领成一段
+// 文字。按消息的实际主题选，不按 wait.topic：它可以是带通配的过滤。
+func (r *Runner) waitDecoder(stepCodec string) (func(topic string) (codec.Codec, error), error) {
+	if stepCodec != "" {
+		c, err := codec.Get(stepCodec)
+		if err != nil {
+			return nil, err
+		}
+		return func(string) (codec.Codec, error) { return c, nil }, nil
+	}
+	return func(t string) (codec.Codec, error) { return codec.Get(r.Cfg.CodecFor(t)) }, nil
+}
+
 // executeStep runs one publish-wait-assert cycle.
 func (r *Runner) executeStep(
 	ctx context.Context,
@@ -502,20 +527,22 @@ func (r *Runner) executeStep(
 		return sr
 	}
 
-	// 发布的 codec 留空就是原样发送（和工作台一样），不是 json：
-	// 见 message.Encode。
-	var enc codec.Codec
-	if step.Publish.Codec != "" {
-		enc, err = codec.Get(step.Publish.Codec)
-		if err != nil {
+	// 发布的格式：用例写了就用用例的，否则按配置里的主题格式，都没有就原样
+	// 发送（和工作台一样）。
+	var payloadBytes []byte
+	if name := r.publishCodec(step.Publish.Codec, topic); name == "" {
+		payloadBytes = []byte(payloadStr)
+	} else {
+		enc, gerr := codec.Get(name)
+		if gerr != nil {
 			sr.Status = Error
 			sr.Error = msgGetCodec(c.ID, step.Name)
-			sr.Detail = err.Error()
+			sr.Detail = gerr.Error()
 			sr.Elapsed = time.Since(stepStart)
 			return sr
 		}
+		payloadBytes, err = enc.Encode(payloadStr)
 	}
-	payloadBytes, err := message.Encode(payloadStr, enc)
 	if err != nil {
 		sr.Status = Error
 		sr.Error = msgEncode(c.ID, step.Name)
@@ -583,9 +610,18 @@ func (r *Runner) executeStep(
 	}
 
 	timeout := resolveTimeout(wait, t, defaultTimeout)
+	decoder, err := r.waitDecoder(wait.Codec)
+	if err != nil {
+		sr.Status = Error
+		sr.Error = msgVerify(c.ID, step.Name)
+		sr.Detail = err.Error()
+		sr.Elapsed = time.Since(stepStart)
+		return sr
+	}
 	outcome, err := v.Verify(ctx, verify.Request{
 		Client:      client,
 		Wait:        wait,
+		Decoder:     decoder,
 		Correlation: correlation,
 		Scope:       *scope,
 		Timeout:     timeout,

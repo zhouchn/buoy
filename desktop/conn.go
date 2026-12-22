@@ -14,14 +14,25 @@ import (
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/session"
+	"github.com/morn/buoy/core/topic"
 	"github.com/morn/buoy/desktop/widget"
 )
 
 func msgNoCredRefInConnection() string {
 	return "连接不用 credentialRef：在连接里直接填用户名和密码"
 }
-func msgPubCanceled() string          { return "已断开" }
-func msgSubscribing() string          { return "订阅中" }
+func msgPubCanceled() string { return "已断开" }
+func msgSubscribing() string { return "订阅中" }
+func msgSubPaused() string   { return "已暂停" }
+func msgBadFilter() string {
+	return "不是合法的主题：+ 和 # 只能独占一层，# 只能在最后"
+}
+func msgDupSub() string               { return "已经订阅了这个主题" }
+func msgAddSub() string               { return "添加订阅" }
+func msgNewSubHint() string           { return "主题，回车订阅" }
+func msgGrantedQoS(q byte) string     { return fmt.Sprintf("授予 %d", q) }
+func msgSubOnHint() string            { return "在收，点击暂停（保留这条订阅）" }
+func msgSubPausedHint() string        { return "已暂停，点击恢复" }
 func msgSending() string              { return "发送中" }
 func msgSent() string                 { return "已发出" }
 func msgAcked() string                { return "已确认" }
@@ -175,6 +186,10 @@ type connState struct {
 	// rt is the sessions' pool, shared by every copy of this connState.
 	rt    *connRuntime
 	saved []connParams // 保存的连接，带 ID，侧栏上的顺序
+	// savedSubs is each saved connection's subscriptions as saved, by ID.
+	// 不放进 connParams：那是表单，靠 == 比较「改没改过」，订阅也不是表单
+	// 编辑的东西。会话里的订阅表一变就写回这里并落盘（keepSubs）。
+	savedSubs map[string][]config.Subscription
 	// unsaved is the IDs of the connections not saved yet, in the order they
 	// were made: they are in the sidebar too, below the saved ones.
 	unsaved  []string
@@ -283,9 +298,10 @@ type connSession struct {
 	// stream is the messages and subscriptions since the first connect to
 	// this address: nil until then (hasSession).
 	stream *session.Stream
-	// wantSubs are subscriptions to make on the first connect, before there
-	// is a stream to hold them (在工作台复现预填的那条).
-	wantSubs []session.Sub
+	// wantSubs is the subscription table before there is a stream to hold
+	// it: the saved connection's, plus the one 在工作台复现 prefills. 首次连上
+	// 时搬进 stream（暂停的照样搬，只是不订）。
+	wantSubs []config.Subscription
 	// attempt is the reconnect under way (0 = the first connect); retryAt is
 	// when the next one starts after a failed one, zero when none waits.
 	attempt int
@@ -294,6 +310,10 @@ type connSession struct {
 	subFilter string // the subscription the stream is narrowed to; "" = all
 	newSub    string
 	newSubQoS int
+	// addingSub is the add line unfolded from the subscriptions' +. 表是空的
+	// 时它总是摊开，不看这个。
+	addingSub bool
+	newSubErr string // why the add line's topic was not taken
 
 	msgSel  uint64 // the selected record's seq; 0 = none
 	msgList ui.ListState
@@ -301,11 +321,22 @@ type connSession struct {
 	// is worked out once on selecting, not every frame (review I3).
 	fullOf   *session.Stream
 	fullSeq  uint64
+	fullAs   string
 	fullText string
+	fullErr  string
+	// copied is fullText having gone to the clipboard: the detail's copy
+	// button shows ✓ until the text changes (another message, 显示为).
+	copied bool
+	// viewAs is the codec the selected message is shown in, chosen in its
+	// detail: "" is by the topic's rule (else auto). 只管这一条，选别的就回到 ""。
+	viewAs string
 
 	pubTopic, pubBody string
 	pubQoS            int
 	pubRetain         bool
+	// pubFormat is the codec chosen in the composer for topic pubFormatFor;
+	// it lapses when the topic changes, back to the topic's rule (formats.go).
+	pubFormat, pubFormatFor string
 	// unlocked lets a protected connection publish, for this session only
 	// (设计文档 §5.1 执行锁)。
 	unlocked bool
@@ -393,6 +424,7 @@ func (m *connState) session(id string) *connSession {
 	if i := m.savedIndex(id); i >= 0 {
 		s := newConnSession(id, m.saved[i])
 		_, s.passKept = m.secret(id)
+		s.wantSubs = slices.Clone(m.savedSubs[id])
 		m.sessions[id] = s
 		return s
 	}
@@ -489,6 +521,7 @@ func (m *connState) remove(id string) {
 	}
 	delete(m.sessions, id)
 	if wasSaved {
+		delete(m.savedSubs, id)
 		m.dropSecret(id)
 		m.saveErr = ""
 	}
@@ -536,6 +569,10 @@ func (m *connState) keep(id string, cn connParams) (cleared int, _ error) {
 		// 第一次保存才拿到真正的 ID。草稿 ID 每次启动都从头编，落了盘就会
 		// 被下一次启动的草稿撞上，保存或删除它时连带毁掉那条连接和它的密码。
 		id = m.rekey(id, config.NewConnectionID(m.isSaved))
+		// 没保存时订的那些随连接一起存下来（设计：订阅随连接保存）。
+		if s := m.sessions[id]; s != nil {
+			m.setSavedSubs(id, s.subTable())
+		}
 	}
 	conn.ID = id
 	cn = connParamsOf(conn)
@@ -629,6 +666,8 @@ func (a *app) connectStart(s *connSession, now time.Time) {
 	// 上一个 broker 的消息摆在这一条的流里只会冒充它的回包。在按下的这一刻
 	// 就清，而不是等连上：连接中的那段时间里，旧消息摆在新地址底下同样是冒充。
 	if !s.keepsStream() {
+		// 消息从头开始，订阅表不：它是这条连接的，不是上一个地址的。
+		s.wantSubs = s.subTable()
 		s.stream = nil
 		s.msgSel = 0
 		s.subFilter = ""
@@ -667,10 +706,9 @@ func (m *connState) sessionOptions(s *connSession) (session.Options, error) {
 	if s.passKept {
 		pw, _ = m.secret(s.id)
 	}
-	subs := s.wantSubs
-	if s.stream != nil {
-		subs = nil
-		for _, r := range s.stream.Subs() {
+	var subs []session.Sub
+	for _, r := range s.subTable() {
+		if !r.Paused {
 			subs = append(subs, session.Sub{Topic: r.Topic, QoS: r.QoS})
 		}
 	}
@@ -722,7 +760,12 @@ func (a *app) drainConn() {
 		select {
 		case ev := <-m.rt.pool.Events():
 			if s := m.sessionOf(ev.S); s != nil {
+				before := s.stream
 				s.apply(ev)
+				// 新开的消息流按主题格式显示（formats.go）。
+				if s.stream != nil && s.stream != before {
+					a.attachDecoder(s.stream)
+				}
 			}
 		default:
 			return
@@ -754,6 +797,9 @@ func (s *connSession) apply(ev session.Event) {
 			s.stream = session.NewStream(session.DefaultLimit)
 			for _, sub := range s.wantSubs {
 				s.stream.AddSub(sub.Topic, sub.QoS)
+				if sub.Paused {
+					s.stream.PauseSub(sub.Topic)
+				}
 			}
 		}
 		s.wantSubs = nil
@@ -1079,23 +1125,38 @@ func (a *app) commitNaming() {
 	s.cancelNaming()
 }
 
-func (a *app) subscribe() {
-	s := a.conn.cur()
-	topic := strings.TrimSpace(s.newSub)
-	if topic == "" || s.stream == nil {
-		return
+// subscribe adds the add line's topic to the subscriptions, and reports
+// whether it did: an empty or already-there topic is not added.
+func (a *app) subscribe() bool {
+	m := &a.conn
+	s := m.cur()
+	name := strings.TrimSpace(s.newSub)
+	if name == "" || s.stream == nil {
+		return false
 	}
-	if !s.stream.AddSub(topic, byte(s.newSubQoS)) {
-		return
+	// 订阅要随连接存下来：不合法的过滤器存进去，连接文件就读不回来了。
+	if !topic.ValidFilter(name) {
+		s.newSubErr = msgBadFilter()
+		return false
 	}
+	if !s.stream.AddSub(name, byte(s.newSubQoS)) {
+		s.newSubErr = msgDupSub()
+		return false
+	}
+	s.newSubErr = ""
 	if s.live != nil {
-		s.live.Subscribe(topic, byte(s.newSubQoS))
+		s.live.Subscribe(name, byte(s.newSubQoS))
 	}
 	s.newSub = ""
+	m.keepSubs(s)
+	return true
 }
 
-func (a *app) unsubscribe(topic string) {
-	s := a.conn.cur()
+// removeSub drops a subscription for good: off the broker, out of the
+// table, out of the saved connection. 暂时不要的用 toggleSub。
+func (a *app) removeSub(topic string) {
+	m := &a.conn
+	s := m.cur()
 	if s.stream == nil {
 		return
 	}
@@ -1106,7 +1167,98 @@ func (a *app) unsubscribe(topic string) {
 	if s.subFilter == topic {
 		s.subFilter = ""
 	}
+	m.keepSubs(s)
 }
+
+// toggleSub pauses a subscription, or resumes a paused one: the row and
+// its count stay, only the broker hears of it. 断开时也能切，连上时按它订。
+func (a *app) toggleSub(topic string) {
+	m := &a.conn
+	s := m.cur()
+	if s.stream == nil {
+		return
+	}
+	switch {
+	case s.stream.PauseSub(topic):
+		if s.live != nil {
+			s.live.Unsubscribe(topic)
+		}
+	case s.stream.ResumeSub(topic):
+		for _, r := range s.stream.Subs() {
+			if r.Topic == topic && s.live != nil {
+				s.live.Subscribe(topic, r.QoS)
+			}
+		}
+	default:
+		return
+	}
+	m.keepSubs(s)
+}
+
+// setSubQoS changes the QoS a subscription asks for: a live one is
+// subscribed again with it (the broker replaces the old), a paused one
+// keeps it for when it resumes. Saved at once, like every change here.
+func (a *app) setSubQoS(topic string, qos byte) {
+	m := &a.conn
+	s := m.cur()
+	if s.stream == nil || !s.stream.SetSubQoS(topic, qos) {
+		return
+	}
+	for _, r := range s.stream.Subs() {
+		if r.Topic == topic && r.State != session.SubPaused && s.live != nil {
+			s.live.Subscribe(topic, qos)
+		}
+	}
+	m.keepSubs(s)
+}
+
+// subTable is s's subscriptions as a connection saves them: the stream's
+// once there is one, before that wantSubs.
+func (s *connSession) subTable() []config.Subscription {
+	if s.stream == nil {
+		return slices.Clone(s.wantSubs)
+	}
+	var out []config.Subscription
+	for _, r := range s.stream.Subs() {
+		out = append(out, config.Subscription{Topic: r.Topic, QoS: r.QoS, Paused: r.State == session.SubPaused})
+	}
+	return out
+}
+
+// setSavedSubs records id's saved subscriptions (nil for none).
+func (m *connState) setSavedSubs(id string, subs []config.Subscription) {
+	if m.savedSubs == nil {
+		m.savedSubs = map[string][]config.Subscription{}
+	}
+	if len(subs) == 0 {
+		delete(m.savedSubs, id)
+		return
+	}
+	m.savedSubs[id] = subs
+}
+
+// keepSubs writes s's subscription table into its saved connection, if it
+// is one. 写不进去：会话里的改动留着（broker 那边已经生效了），顶栏说一声；
+// 存档里还是原来那份。
+func (m *connState) keepSubs(s *connSession) {
+	if !m.isSaved(s.id) {
+		return
+	}
+	prev := m.savedSubs[s.id]
+	m.setSavedSubs(s.id, s.subTable())
+	if err := m.persist(); err != nil {
+		m.setSavedSubs(s.id, prev)
+		s.note = msgSubsNotSaved(err)
+		return
+	}
+	if strings.HasPrefix(s.note, msgSubsNotSavedPrefix) {
+		s.note = ""
+	}
+}
+
+const msgSubsNotSavedPrefix = "订阅没存进连接文件"
+
+func msgSubsNotSaved(err error) string { return fmt.Sprintf("%s：%v", msgSubsNotSavedPrefix, err) }
 
 // publish sends the composer's message on the connection shown: it goes
 // into the stream at once as 发送中, and the session's PubAck settles it.
@@ -1119,9 +1271,13 @@ func (a *app) publish(now time.Time) {
 	if s.live == nil || s.stream == nil || s.phase != connConnected {
 		return
 	}
-	// 原样发送，即 message.Encode(body, nil)：用例里 codec 留空的发布发的是同一份
-	// 字节。工作台加了选 codec 的地方时改走 message.Encode，并把错误显示出来。
-	msg := mqttx.PublishMsg{Topic: topic, Payload: []byte(s.pubBody), QoS: byte(s.pubQoS), Retain: s.pubRetain}
+	// 按发送框的格式编码（formats.go），和用例发布同一套规则。编不出来的
+	// 不发：发送按钮此时是灰的，原因写在框里。
+	payload, err := a.encodePub(s)
+	if err != nil {
+		return
+	}
+	msg := mqttx.PublishMsg{Topic: topic, Payload: payload, QoS: byte(s.pubQoS), Retain: s.pubRetain}
 	s.live.Publish(s.stream.AddSent(msg, now), msg)
 }
 
@@ -1139,11 +1295,24 @@ func (s *connSession) shownMessages() []session.Record {
 	}
 	var out []session.Record
 	for _, r := range recs {
-		if r.Dir == session.Sent || mqttx.TopicMatch(s.subFilter, r.Topic) {
+		if r.Dir == session.Sent || topic.Match(s.subFilter, r.Topic) {
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// pickMsg selects the record seq in the stream — or, seq being the one
+// already selected or 0, clears the selection. Either way 「显示为」 and
+// 「存成用例」 belonged to the old selection and are dropped.
+func (s *connSession) pickMsg(seq uint64) {
+	if s.msgSel == seq {
+		seq = 0
+	}
+	s.msgSel = seq
+	s.viewAs = ""
+	s.copied = false
+	s.saving = false
 }
 
 // selected is the record chosen in the stream, if it is still kept.
@@ -1225,6 +1394,7 @@ func (a *app) attachConnStore() {
 	m.store = &connStore{dir: a.lib.Dir, pw: func() connPasswords { return a.passwords() }}
 	for _, c := range conns {
 		m.saved = append(m.saved, connParamsOf(c))
+		m.setSavedSubs(c.ID, c.Subscriptions)
 	}
 	if len(m.saved) > 0 {
 		m.sel = m.saved[0].ID
@@ -1254,6 +1424,7 @@ func (m *connState) persist() error {
 		if err != nil {
 			return err
 		}
+		c.Subscriptions = m.savedSubs[cn.ID]
 		conns = append(conns, c)
 	}
 	return config.SaveConnections(m.store.dir, conns)

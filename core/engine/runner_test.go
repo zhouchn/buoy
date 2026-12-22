@@ -363,6 +363,71 @@ func TestPublishSendsPayloadBytesAsWritten(t *testing.T) {
 	}
 }
 
+// 用例没写 codec 时按配置里的主题格式：请求主题是 hex，发出去的是解析后的
+// 字节；回包主题是 text，断言拿到的 body 是那段文字。
+func TestTopicFormatsApplyWhenCaseLeavesCodecOut(t *testing.T) {
+	host, port := testbroker.Start(t)
+	reqTopic, resTopic := "test/fmt/req", "test/fmt/res"
+	startEchoResponder(t, host, port, reqTopic, resTopic, "5")
+
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test", TopicFormats: []config.TopicFormat{
+		{Topic: "test/fmt/req", Codec: "hex"},
+		{Topic: "test/fmt/+", Codec: "text"},
+	}}
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID: "fmt-rules",
+		Steps: []suite.Step{{
+			Name:    "ping",
+			Publish: suite.Publish{Topic: reqTopic, Payload: "70 6f 6e 67"},
+			Wait:    suite.Wait{Mode: "subscribe", Topic: resTopic, TimeoutMS: intPtr(3000)},
+			Assertions: []assert.Assertion{
+				{Path: "body", Kind: assert.Equals, Expected: "pong"},
+			},
+		}},
+	}
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+	if result.Status != Pass {
+		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
+			result.Connection.Error, stepErrors(result.Steps))
+	}
+	if got := string(result.Steps[0].Sent.Raw); got != "pong" {
+		t.Errorf("sent %q, want the hex decoded: pong", got)
+	}
+}
+
+// 用例明确写了 codec 就以用例为准，规则不管。
+func TestCaseCodecOverridesTopicFormat(t *testing.T) {
+	host, port := testbroker.Start(t)
+	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test", TopicFormats: []config.TopicFormat{
+		{Topic: "#", Codec: "hex"},
+	}}
+	target := config.Environment{
+		ID:      "local",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
+	}
+	tc := suite.Case{
+		ID: "fmt-override",
+		Steps: []suite.Step{{
+			Name:    "send",
+			Publish: suite.Publish{Topic: "test/fmt/override", Payload: "hello", Codec: "text"},
+			Wait:    suite.Wait{Mode: "subscribe", Topic: "test/fmt/override/none", TimeoutMS: intPtr(200), ExpectNone: true},
+		}},
+	}
+	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	result := runner.RunCase(context.Background(), target, tc, nil)
+	if len(result.Steps) == 0 || result.Steps[0].Sent == nil {
+		t.Fatalf("nothing sent: %v", stepErrors(result.Steps))
+	}
+	if got := string(result.Steps[0].Sent.Raw); got != "hello" {
+		t.Errorf("sent %q, want hello", got)
+	}
+}
+
 func TestPublishJSONCodecRejectsNonJSON(t *testing.T) {
 	host, port := testbroker.Start(t)
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}

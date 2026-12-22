@@ -2,12 +2,15 @@ package codec
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
 func init() {
 	Register(jsonCodec{})
 }
+
+func msgNotJSON() string { return "消息内容不是合法的 JSON" }
 
 type jsonCodec struct{}
 
@@ -21,10 +24,11 @@ func (jsonCodec) Decode(raw []byte) (any, error) {
 	return v, nil
 }
 
-func (jsonCodec) Encode(v any) ([]byte, error) {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, fmt.Errorf("JSON encode failed: %w", err)
+// Encode 只校验不重编：解析再序列化会重排字段、让超出 float64 的整数丢精度，
+// 发出去的就不是用户写的了。
+func (jsonCodec) Encode(text string) ([]byte, error) {
+	if !json.Valid([]byte(text)) {
+		return nil, errors.New(msgNotJSON())
 	}
-	return b, nil
+	return []byte(text), nil
 }

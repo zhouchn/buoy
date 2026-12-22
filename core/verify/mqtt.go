@@ -9,7 +9,7 @@ import (
 	"github.com/morn/buoy/core/assert"
 	"github.com/morn/buoy/core/codec"
 	"github.com/morn/buoy/core/message"
-	"github.com/morn/buoy/core/mqttx"
+	"github.com/morn/buoy/core/topic"
 )
 
 func init() {
@@ -33,12 +33,16 @@ func (m *MQTT) Name() string { return "mqtt" }
 // arrives, it is returned (Message != nil) so the upper layer can judge failure.
 // If nothing arrives, Message is nil and TimedOut is false.
 func (m *MQTT) Verify(ctx context.Context, r Request) (Outcome, error) {
-	// Resolve codec upfront so we fail fast on a misconfigured codec.
-	// 空值视为 json。编解码插槽必须两侧都接上：只接请求侧的话，注册一个
-	// protobuf 编解码器能编请求、却永远解不了响应。
-	c, err := codec.Get(r.Wait.Codec)
-	if err != nil {
-		return Outcome{}, fmt.Errorf("%s: %w", msgCodecNotFound(r.Wait.Codec), err)
+	// 编解码插槽必须两侧都接上：只接请求侧的话，注册一个 protobuf 编解码器
+	// 能编请求、却永远解不了响应。没给 Decoder 时按 Wait.Codec（空值即
+	// json），先取一次，配错了马上报。
+	decoder := r.Decoder
+	if decoder == nil {
+		c, err := codec.Get(r.Wait.Codec)
+		if err != nil {
+			return Outcome{}, fmt.Errorf("%s: %w", msgCodecNotFound(r.Wait.Codec), err)
+		}
+		decoder = func(string) (codec.Codec, error) { return c, nil }
 	}
 
 	start := time.Now()
@@ -87,7 +91,11 @@ func (m *MQTT) Verify(ctx context.Context, r Request) (Outcome, error) {
 			}
 
 			// Decode the payload into Body. mqttx delivers Raw only.
-			if err := decodeBody(msg, c); err != nil {
+			c, err := decoder(msg.Topic)
+			if err == nil {
+				err = decodeBody(msg, c)
+			}
+			if err != nil {
 				// Decode failure → skip this message, continue waiting.
 				// This is intentional: a malformed payload from another
 				// test case sharing the same topic tree must not crash
@@ -140,7 +148,7 @@ func matches(r Request, msg *message.Message) bool {
 		// wait topic 都订阅到同一条连接上，所有消息汇入同一个通道；不比
 		// topic 的话，一个没有 match 条件的步骤会认领任意一个 topic 上的
 		// 第一条消息——步骤之间互相串台，而且报告会把失败归到错的 topic 上。
-		if !mqttx.TopicMatch(r.Wait.Topic, msg.Topic) {
+		if !topic.Match(r.Wait.Topic, msg.Topic) {
 			return false
 		}
 		return matchAllAssertions(r, msg)

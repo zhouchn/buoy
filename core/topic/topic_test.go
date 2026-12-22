@@ -1,4 +1,4 @@
-package mqttx
+package topic
 
 import "testing"
 
@@ -6,7 +6,7 @@ import "testing"
 // 所有消息汇入同一个 Incoming() 通道。验证器必须按 topic 分辨消息，
 // 否则步骤 1 会认领步骤 2 的响应，而步骤 3（expectNone）会认领上一步的
 // 残留消息并报出一个归错 topic 的失败。
-func TestTopicMatch(t *testing.T) {
+func TestMatch(t *testing.T) {
 	cases := []struct {
 		filter, topic string
 		want          bool
@@ -46,8 +46,21 @@ func TestTopicMatch(t *testing.T) {
 		{"a/#/b", "a/x/b", false},
 	}
 	for _, c := range cases {
-		if got := TopicMatch(c.filter, c.topic); got != c.want {
-			t.Errorf("TopicMatch(%q, %q) = %v, 期望 %v", c.filter, c.topic, got, c.want)
+		if got := Match(c.filter, c.topic); got != c.want {
+			t.Errorf("Match(%q, %q) = %v, 期望 %v", c.filter, c.topic, got, c.want)
+		}
+	}
+}
+
+func TestValidFilter(t *testing.T) {
+	for _, f := range []string{"a", "a/b", "a/+/c", "+", "#", "a/#", "+/+/#", "a//b"} {
+		if !ValidFilter(f) {
+			t.Errorf("ValidFilter(%q) = false, want true", f)
+		}
+	}
+	for _, f := range []string{"", "a/#/b", "a/b#", "a+/b", "a/+b"} {
+		if ValidFilter(f) {
+			t.Errorf("ValidFilter(%q) = true, want false", f)
 		}
 	}
 }

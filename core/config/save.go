@@ -38,12 +38,13 @@ func (c *Config) CheckEnvName(name, except string) error {
 	return nil
 }
 
-// Clone is a copy of c whose environment slice can be changed without
-// touching c. 运行在开始时拿走了 *Config：界面改环境时换一份新的，不改它
+// Clone is a copy of c whose environment and topic format slices can be
+// changed without touching c. 运行在开始时拿走了 *Config：界面改环境时换一份新的，不改它
 // 手里那份。
 func (c *Config) Clone() *Config {
 	out := *c
 	out.Environments = append([]Environment(nil), c.Environments...)
+	out.TopicFormats = append([]TopicFormat(nil), c.TopicFormats...)
 	return &out
 }
 

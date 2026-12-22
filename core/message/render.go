@@ -31,12 +31,15 @@ const (
 
 // Render 渲染 raw 的列表一行。c 为 nil 表示「自动」：能解析成 JSON 走 json，
 // 否则合法 UTF-8 走 text，否则 hex。c 非 nil 时先用它解码，失败退回自动并
-// 写 Err。
+// 写 Err；解出字符串（字节类 codec）原样显示，其他按 JSON。
 //
 // 名为 json 的 codec 与自动里的 JSON 走同一条路：直接压缩原始字节，字段顺序
 // 不变（解码成 map 再序列化会打乱）。其他 codec 解出的结构按 JSON 的样子渲染。
 func Render(raw []byte, c codec.Codec) Rendered {
 	if v, ok, err := decode(raw, c); ok {
+		if str, isStr := v.(string); isStr {
+			return Rendered{Line: oneLine(str), As: c.Name()}
+		}
 		line, merr := json.Marshal(v)
 		if merr == nil {
 			return Rendered{Line: oneLine(string(line)), As: c.Name()}
@@ -56,6 +59,9 @@ func Render(raw []byte, c codec.Codec) Rendered {
 // c 的含义同 Render。
 func Full(raw []byte, c codec.Codec) string {
 	if v, ok, _ := decode(raw, c); ok {
+		if str, isStr := v.(string); isStr {
+			return str
+		}
 		if full, err := json.MarshalIndent(v, "", "  "); err == nil {
 			return string(full)
 		}
@@ -73,9 +79,19 @@ func Full(raw []byte, c codec.Codec) string {
 
 // decode runs c on raw when c is a codec other than json: ok is whether it
 // gave a value; err is why it did not.
+//
+// json 不走 c：合法的 JSON 交给自动那条路原样压缩（保字段顺序）；不合法的
+// 要报出来，否则按 json 显示一段文字会悄悄退回自动，看不出规则没对上。
 func decode(raw []byte, c codec.Codec) (v any, ok bool, err error) {
-	if c == nil || c.Name() == "json" {
+	if c == nil {
 		return nil, false, nil
+	}
+	if c.Name() == "json" {
+		if json.Valid(raw) {
+			return nil, false, nil
+		}
+		_, err = c.Decode(raw)
+		return nil, false, err
 	}
 	v, err = c.Decode(raw)
 	return v, err == nil, err

@@ -12,6 +12,7 @@ import (
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/session"
+	"github.com/morn/buoy/core/topic"
 )
 
 // connectApp is the 连接 page with a seeded connection chosen (their IDs
@@ -152,7 +153,7 @@ func TestSubscriptionFilterKeepsTheSends(t *testing.T) {
 	m.subFilter = "devices/+/ota/ack"
 	sends := 0
 	for _, r := range m.shownMessages() {
-		if r.Dir == session.Received && !mqttx.TopicMatch("devices/+/ota/ack", r.Topic) {
+		if r.Dir == session.Received && !topic.Match("devices/+/ota/ack", r.Topic) {
 			t.Errorf("过滤之后还有别的订阅收到的 %q", r.Topic)
 		}
 		if r.Dir == session.Sent {
@@ -1534,5 +1535,75 @@ func TestConnNumberFieldsTakeDigitsOnly(t *testing.T) {
 	tt.Frame()
 	if f.keepAlive != "90" {
 		t.Errorf("Keep Alive 应只认数字 90，得到 %q", f.keepAlive)
+	}
+}
+
+// 一条很长的消息选中后，详情只占这一栏的一部分、正文在里面滚：消息流还
+// 看得见、点得到，详情也能用 × 收起。原来详情不设上限，长消息把消息流挤到
+// 零高，再也回不到列表。
+func TestLongMessageDetailKeepsTheStreamReachable(t *testing.T) {
+	a, tt := connectApp(t, "预发 欧洲")
+	connectNow(t, a, tt)
+	m := a.conn.cur()
+	subscribeNow(t, a, tt, "devices/#")
+	m.pubBody = `{"url": "` + strings.Repeat("https://example.com/very/long/presigned/url?X-Amz-Security-Token=abc ", 200) + `"}`
+	long := publishNow(t, a, tt, "devices/SN1/long")
+	m.pubBody = ""
+	other := publishNow(t, a, tt, "devices/SN1/other")
+	waitUntil(t, tt, func() bool { return recordCount(m) == 4 })
+
+	m.pickMsg(long)
+	tt.Frame()
+	r, ok := tt.Find("devices/SN1/other")
+	if !ok || r.H <= 0 {
+		t.Fatalf("选中长消息后消息流里的其他行不见了: %+v %v", r, ok)
+	}
+	if err := tt.Click("devices/SN1/other"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if m.msgSel != other {
+		t.Fatalf("点消息流里的另一条没有选中它: msgSel=%d want %d", m.msgSel, other)
+	}
+	if err := tt.Click("收起详情"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if m.msgSel != 0 {
+		t.Errorf("点 × 没有收起详情: msgSel=%d", m.msgSel)
+	}
+}
+
+// 详情标题行的「复制」把框里显示的正文放进剪贴板，按钮变成 ✓「已复制」；
+// 换一条消息后回到「复制」。
+func TestMessageDetailCopiesShownText(t *testing.T) {
+	a, tt := connectApp(t, "预发 欧洲")
+	connectNow(t, a, tt)
+	m := a.conn.cur()
+	subscribeNow(t, a, tt, "devices/#")
+	m.pubBody = `{"a":1}`
+	first := publishNow(t, a, tt, "devices/SN1/a")
+	second := publishNow(t, a, tt, "devices/SN1/b")
+	waitUntil(t, tt, func() bool { return recordCount(m) == 4 })
+
+	m.pickMsg(first)
+	tt.Frame()
+	if err := tt.Click("复制消息内容"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); got == "" || got != m.fullText {
+		t.Errorf("剪贴板 %q，详情显示的是 %q", got, m.fullText)
+	}
+	if !strings.Contains(tt.Clipboard(), `"a"`) {
+		t.Errorf("剪贴板里没有消息正文: %q", tt.Clipboard())
+	}
+	if _, ok := tt.Find(msgCopied()); !ok {
+		t.Error("复制后按钮没变成「已复制」")
+	}
+	m.pickMsg(second)
+	tt.Frame()
+	if _, ok := tt.Find("复制消息内容"); !ok {
+		t.Error("换一条消息后复制按钮没复原")
 	}
 }

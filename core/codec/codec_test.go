@@ -1,38 +1,38 @@
 package codec_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/morn/buoy/core/codec"
 )
 
-func TestJSONRoundTrip(t *testing.T) {
+// json 的 Encode 只校验：发出去的字节就是写的那段，字段顺序、空白、大整数
+// 都不动。
+func TestJSONEncodeKeepsText(t *testing.T) {
 	c, err := codec.Get("json")
 	if err != nil {
 		t.Fatalf("Get(\"json\"): %v", err)
 	}
-
-	original := map[string]any{"key": "value", "num": float64(42)}
-	encoded, err := c.Encode(original)
+	text := "{\"b\": 1,\n \"a\": 12345678901234567890}"
+	got, err := c.Encode(text)
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
+	if string(got) != text {
+		t.Errorf("Encode = %q, want %q", got, text)
+	}
+	if _, err := c.Encode("hello"); err == nil {
+		t.Error("Encode(hello) should fail: it is not JSON")
+	}
 
-	decoded, err := c.Decode(encoded)
+	decoded, err := c.Decode(got)
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-
-	m, ok := decoded.(map[string]any)
-	if !ok {
-		t.Fatalf("expected map[string]any, got %T", decoded)
-	}
-	if m["key"] != "value" {
-		t.Errorf("key: got %v, want \"value\"", m["key"])
-	}
-	if m["num"] != float64(42) {
-		t.Errorf("num: got %v, want 42", m["num"])
+	if m, ok := decoded.(map[string]any); !ok || m["b"] != float64(1) {
+		t.Errorf("Decode = %#v", decoded)
 	}
 }
 
@@ -109,6 +109,16 @@ func TestUnknownCodecErrorListsNamesSortedAndInChinese(t *testing.T) {
 
 type stubCodec struct{ name string }
 
-func (c stubCodec) Name() string                 { return c.name }
-func (c stubCodec) Decode(_ []byte) (any, error) { return nil, nil }
-func (c stubCodec) Encode(_ any) ([]byte, error) { return nil, nil }
+func (c stubCodec) Name() string                  { return c.name }
+func (c stubCodec) Decode(_ []byte) (any, error)  { return nil, nil }
+func (c stubCodec) Encode(string) ([]byte, error) { return nil, nil }
+
+func TestNamesListBuiltinsPlainestFirst(t *testing.T) {
+	names := codec.Names()
+	if !slices.Equal(names[:4], []string{"text", "hex", "base64", "json"}) {
+		t.Errorf("Names() = %v, want text, hex, base64, json first", names)
+	}
+	if !slices.IsSorted(names[4:]) {
+		t.Errorf("Names() = %v, want the rest sorted", names)
+	}
+}

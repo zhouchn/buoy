@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -8,7 +9,6 @@ import (
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/paramset"
-	"github.com/morn/buoy/core/session"
 	"github.com/morn/buoy/core/suite"
 	"github.com/morn/buoy/core/vars"
 	"github.com/morn/buoy/desktop/widget"
@@ -336,7 +336,9 @@ func (a *app) reproduce(rep reportView, k cellKey) (blocked string) {
 		s.addNote(msgTopicUnrendered(tmpl))
 		return ""
 	}
-	s.wantSubs = []session.Sub{{Topic: topic, QoS: 1}}
+	if !slices.ContainsFunc(s.wantSubs, func(w config.Subscription) bool { return w.Topic == topic }) {
+		s.wantSubs = append(s.wantSubs, config.Subscription{Topic: topic, QoS: 1})
+	}
 	return ""
 }
 

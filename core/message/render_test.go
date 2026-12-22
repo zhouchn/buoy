@@ -2,6 +2,7 @@ package message
 
 import (
 	"errors"
+	"github.com/morn/buoy/core/codec"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -58,7 +59,7 @@ type fakeCodec struct {
 
 func (f fakeCodec) Name() string                   { return f.name }
 func (f fakeCodec) Decode(raw []byte) (any, error) { return f.v, f.err }
-func (f fakeCodec) Encode(v any) ([]byte, error)   { return nil, nil }
+func (f fakeCodec) Encode(string) ([]byte, error)  { return nil, nil }
 
 func TestRenderWithCodecFallsBack(t *testing.T) {
 	r := Render([]byte("plain"), fakeCodec{name: "proto", err: errors.New("boom")})
@@ -71,6 +72,25 @@ func TestRenderWithCodecFallsBack(t *testing.T) {
 		t.Errorf("codec 解出的结构: %+v", r)
 	}
 	if full := Full([]byte{1, 2}, fakeCodec{name: "fake", v: map[string]any{"k": "v"}}); full != "{\n  \"k\": \"v\"\n}" {
+		t.Errorf("Full = %q", full)
+	}
+}
+
+// 指定 json 而内容不是 JSON：退回自动显示，但要说出来。
+func TestRenderJSONCodecOnNonJSONSaysSo(t *testing.T) {
+	c, _ := codec.Get("json")
+	if r := Render([]byte("plain"), c); r.Line != "plain" || r.Err == "" {
+		t.Errorf("Render = %+v, want plain with an Err", r)
+	}
+}
+
+// 字节类 codec（hex、base64、text）解出的是字符串：原样显示，不加 JSON 引号。
+func TestRenderStringValueAsIs(t *testing.T) {
+	c := fakeCodec{name: "hex", v: "01 a4 ff"}
+	if r := Render([]byte{1, 0xa4, 0xff}, c); r.Line != "01 a4 ff" || r.As != "hex" || r.Err != "" {
+		t.Errorf("Render = %+v", r)
+	}
+	if full := Full([]byte{1, 0xa4, 0xff}, c); full != "01 a4 ff" {
 		t.Errorf("Full = %q", full)
 	}
 }

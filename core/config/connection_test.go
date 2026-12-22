@@ -18,7 +18,8 @@ func TestConnectionsMissingFileIsEmpty(t *testing.T) {
 func TestConnectionsRoundTrip(t *testing.T) {
 	in := []Connection{
 		{ID: "c-1", Name: "本机", AutoReconnect: true,
-			Connect: ConnectParams{Transport: TransportWS, Host: "localhost", Port: 8083, Protocol: "5", Username: "dev"}},
+			Connect:       ConnectParams{Transport: TransportWS, Host: "localhost", Port: 8083, Protocol: "5", Username: "dev"},
+			Subscriptions: []Subscription{{Topic: "devices/+/status"}, {Topic: "devices/#", QoS: 1, Paused: true}}},
 		{ID: "c-2", Name: "生产调试", Protected: true, FromEnv: "us-prod",
 			Connect: ConnectParams{Transport: TransportMQTTS, Host: "b", Port: 8883, Protocol: "3.1.1", ClientID: "SN1-buoy"}},
 	}
@@ -63,5 +64,19 @@ func TestNewConnectionID(t *testing.T) {
 	id := NewConnectionID(func(string) bool { return false })
 	if !strings.HasPrefix(id, "c-") || len(id) <= 2 {
 		t.Errorf("ID %q 应以 c- 开头", id)
+	}
+}
+
+func TestConnectionsRejectBadSubscriptions(t *testing.T) {
+	for name, subs := range map[string]string{
+		"坏主题":   "[{topic: \"a/#/b\"}]",
+		"空主题":   "[{topic: \"\"}]",
+		"QoS 3": "[{topic: a, qos: 3}]",
+		"重复":    "[{topic: a}, {topic: a, paused: true}]",
+	} {
+		dir := writeConnections(t, "connections:\n  - id: c-1\n    name: 甲\n    connect: {host: h, port: 1, protocol: \"5\"}\n    subscriptions: "+subs+"\n")
+		if _, err := LoadConnections(dir); err == nil || !strings.Contains(err.Error(), "甲") {
+			t.Errorf("%s: 想要点名连接的报错，得到 %v", name, err)
+		}
 	}
 }

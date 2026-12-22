@@ -137,9 +137,9 @@ func TestSubRows(t *testing.T) {
 
 type failing struct{}
 
-func (failing) Name() string               { return "proto" }
-func (failing) Decode([]byte) (any, error) { return nil, errors.New("boom") }
-func (failing) Encode(any) ([]byte, error) { return nil, nil }
+func (failing) Name() string                  { return "proto" }
+func (failing) Decode([]byte) (any, error)    { return nil, errors.New("boom") }
+func (failing) Encode(string) ([]byte, error) { return nil, nil }
 
 func TestRedecodeUsesDecoder(t *testing.T) {
 	st := NewStream(DefaultLimit)
@@ -162,5 +162,52 @@ func TestStreamFull(t *testing.T) {
 	}
 	if got := st.Full(99); got != "" {
 		t.Errorf("不存在的 seq 的 Full = %q", got)
+	}
+}
+
+func TestSubPauseResume(t *testing.T) {
+	st := NewStream(DefaultLimit)
+	st.AddSub("a/#", 1)
+	st.Apply(Event{Kind: EvSubAck, Topic: "a/#", Granted: 1})
+	st.Apply(recv("a/x", "1"))
+	if !st.PauseSub("a/#") || st.PauseSub("a/#") || st.PauseSub("none") {
+		t.Fatal("PauseSub 应只对订阅中的那条生效一次")
+	}
+	if s := st.Subs()[0]; s.State != SubPaused || s.QoS != 1 {
+		t.Fatalf("暂停后 = %+v", s)
+	}
+	if st.SubCount("a/#") != 1 {
+		t.Error("暂停不该丢掉已收的条数")
+	}
+	// 暂停前发出的订阅迟到的 SubAck 不能把它改回订阅中。
+	st.Apply(Event{Kind: EvSubAck, Topic: "a/#", Granted: 1})
+	if st.Subs()[0].State != SubPaused {
+		t.Error("迟到的 SubAck 改掉了暂停")
+	}
+	if !st.ResumeSub("a/#") || st.ResumeSub("a/#") {
+		t.Fatal("ResumeSub 应只对暂停的那条生效一次")
+	}
+	if st.Subs()[0].State != SubPending {
+		t.Errorf("恢复后应等 SubAck: %+v", st.Subs()[0])
+	}
+}
+
+func TestSubSetQoS(t *testing.T) {
+	st := NewStream(DefaultLimit)
+	st.AddSub("a", 0)
+	st.Apply(Event{Kind: EvSubAck, Topic: "a", Granted: 0})
+	if st.SetSubQoS("a", 0) || st.SetSubQoS("none", 1) {
+		t.Fatal("QoS 没变或没有这条时不该改")
+	}
+	if !st.SetSubQoS("a", 2) {
+		t.Fatal("SetSubQoS 没生效")
+	}
+	if s := st.Subs()[0]; s.QoS != 2 || s.State != SubPending {
+		t.Errorf("订着的改 QoS 应回到订阅中: %+v", s)
+	}
+	st.PauseSub("a")
+	st.SetSubQoS("a", 1)
+	if s := st.Subs()[0]; s.QoS != 1 || s.State != SubPaused {
+		t.Errorf("暂停的改 QoS 应仍暂停: %+v", s)
 	}
 }

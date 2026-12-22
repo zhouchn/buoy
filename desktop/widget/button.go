@@ -57,6 +57,26 @@ func IconButton(c *ui.Context, tok *theme.Tokens, label string, icon *ui.SVG) ui
 	return b
 }
 
+// ToggleIconButton is an IconButton that is on or off, as 订阅行的铃铛: on,
+// the icon is the accent; off, muted like any IconButton. Assistive
+// technology hears it as a toggle button that is (not) checked. The caller
+// passes the icon for each state — 铃铛 / 带斜杠的铃铛 — and a label that
+// says what a click does.
+func ToggleIconButton(c *ui.Context, tok *theme.Tokens, label string, icon *ui.SVG, on bool) ui.Element {
+	t := tok.UI
+	b := QuietButton(c, tok, label).Padding(0).Size(tok.Control.Icon, tok.Control.Icon).
+		Shrink(0).Center().Tooltip(label).Checked(on)
+	col := t.TextMuted
+	switch {
+	case on:
+		col = t.Accent
+	case b.Hovered():
+		col = t.Text
+	}
+	b.Children(func() { ui.Icon(c, icon).Size(tok.Control.IconGlyph, tok.Control.IconGlyph).TextColor(col) })
+	return b
+}
+
 // MoreButton is a row's 「⋯」, keyed key and labeled label, toggling row
 // id's menu in m, tinted while the menu shows. 菜单本身由调用方用
 // MenuPopover 画：右键也开同一份。

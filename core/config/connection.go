@@ -11,6 +11,7 @@ import (
 	goyaml "github.com/goccy/go-yaml"
 
 	"github.com/morn/buoy/core/fsutil"
+	"github.com/morn/buoy/core/topic"
 )
 
 // ---------------------------------------------------------------------------
@@ -31,6 +32,13 @@ func msgConnectionBad(name string, err error) string {
 	return fmt.Sprintf("连接 %s: %v", name, err)
 }
 func msgConnectionsSave(err error) string { return fmt.Sprintf("保存连接失败: %v", err) }
+func msgSubBadTopic(t string) string {
+	return fmt.Sprintf("订阅主题 %q 不是合法的主题过滤器", t)
+}
+func msgSubBadQoS(t string, q byte) string {
+	return fmt.Sprintf("订阅 %s 的 QoS %d 不在 0–2", t, q)
+}
+func msgSubDup(t string) string { return fmt.Sprintf("订阅主题 %s 重复了", t) }
 
 // ConnectionsFile is where the connections saved on the 连接 page are kept,
 // in the data directory next to EnvironmentsFile.
@@ -58,6 +66,18 @@ type Connection struct {
 	// shown as 来自 …, never used to resolve anything.
 	FromEnv string        `yaml:"fromEnv,omitempty"`
 	Connect ConnectParams `yaml:"connect"`
+	// Subscriptions are what the 连接 page subscribes to on connecting, in
+	// the order shown. 和 AutoReconnect 一样是工作台的状态，不进
+	// ConnectParams：用例不读它。
+	Subscriptions []Subscription `yaml:"subscriptions,omitempty"`
+}
+
+// Subscription is one row of a connection's subscriptions. A paused one is
+// kept — topic, QoS and all — but not subscribed to: 暂时不收，以后还要。
+type Subscription struct {
+	Topic  string `yaml:"topic"`
+	QoS    byte   `yaml:"qos"`
+	Paused bool   `yaml:"paused,omitempty"`
 }
 
 // DisplayName is the connection's name, or its ID when it has none.
@@ -128,6 +148,25 @@ func checkConnections(conns []Connection) error {
 		if err := c.Connect.Validate(true); err != nil {
 			return errors.New(msgConnectionBad(c.DisplayName(), err))
 		}
+		if err := checkSubscriptions(c.Subscriptions); err != nil {
+			return errors.New(msgConnectionBad(c.DisplayName(), err))
+		}
+	}
+	return nil
+}
+
+func checkSubscriptions(subs []Subscription) error {
+	seen := make(map[string]bool, len(subs))
+	for _, s := range subs {
+		switch {
+		case !topic.ValidFilter(s.Topic):
+			return errors.New(msgSubBadTopic(s.Topic))
+		case s.QoS > 2:
+			return errors.New(msgSubBadQoS(s.Topic, s.QoS))
+		case seen[s.Topic]:
+			return errors.New(msgSubDup(s.Topic))
+		}
+		seen[s.Topic] = true
 	}
 	return nil
 }

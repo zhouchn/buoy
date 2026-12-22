@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/morn/buoy/core/codec"
 	"github.com/morn/buoy/core/message"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/suite"
@@ -34,8 +35,11 @@ func msgCodecNotFound(name string) string {
 
 // Request carries everything a Verifier needs to claim a response message.
 type Request struct {
-	Client      mqttx.Client
-	Wait        suite.Wait
+	Client mqttx.Client
+	Wait   suite.Wait
+	// Decoder picks the codec for a message by its topic. Nil decodes all
+	// as Wait.Codec ("" 即 json)：调用方（runner）按用例和主题格式给它。
+	Decoder     func(topic string) (codec.Codec, error)
 	Correlation []byte // correlation 模式下本步使用的 correlation-data
 	Scope       vars.Scope
 	Timeout     time.Duration

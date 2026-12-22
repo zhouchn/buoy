@@ -86,7 +86,8 @@ func Chip(tok *theme.Tokens, b ui.Element, on bool) ui.Element {
 
 // ChevronIcon is the small 「⌄」 of a dropdown; CheckIcon the ✓ of a
 // checked menu item; CloseIcon the × that removes or closes; MoreIcon the
-// 「⋯」 of a row's menu; PlusIcon the + that adds.
+// 「⋯」 of a row's menu; PlusIcon the + that adds; CopyIcon the two sheets
+// of 复制; BellIcon / BellOffIcon a subscription on / paused.
 var (
 	ChevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10">
 <path d="M2 3.5 L5 6.5 L8 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
@@ -104,5 +105,18 @@ var (
 </svg>`))
 	PlusIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
 <path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+</svg>`))
+	BellIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<path d="M4 11.5V7.2a4 4 0 0 1 8 0v4.3l1 1H3l1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M6.6 14a1.5 1.5 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+</svg>`))
+	BellOffIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<path d="M4 11.5V7.2a4 4 0 0 1 8 0v4.3l1 1H3l1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+<path d="M6.6 14a1.5 1.5 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+<path d="M2.5 2.5l11 11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+</svg>`))
+	CopyIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>
+<path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5" fill="none" stroke="currentColor" stroke-width="1.3"/>
 </svg>`))
 )
