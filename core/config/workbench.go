@@ -1,9 +1,16 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
+	goyaml "github.com/goccy/go-yaml"
+
+	"github.com/morn/buoy/core/fsutil"
 	"github.com/morn/buoy/core/topic"
 )
 
@@ -18,6 +25,23 @@ func msgSubBadQoS(t string, q byte) string {
 	return fmt.Sprintf("订阅 %s 的 QoS %d 不在 0–2", t, q)
 }
 func msgSubDup(t string) string { return fmt.Sprintf("订阅主题 %s 重复了", t) }
+func msgWorkbenchRead(path string, err error) string {
+	return fmt.Sprintf("读取工作台连接文件 %s 失败: %v", path, err)
+}
+func msgWorkbenchParse(path string, err error) string {
+	return fmt.Sprintf("解析工作台连接文件 %s 失败: %v", path, err)
+}
+func msgWorkbenchSave(err error) string { return fmt.Sprintf("保存工作台连接失败: %v", err) }
+func msgWorkbenchNoID(i int) string     { return fmt.Sprintf("第 %d 条工作台连接缺少 id", i) }
+func msgWorkbenchDupID(id string) string {
+	return fmt.Sprintf("工作台连接 id %q 重复了", id)
+}
+func msgWorkbenchBad(name string, err error) string {
+	return fmt.Sprintf("工作台连接 %s: %v", name, err)
+}
+func msgUnknownClient(id string) string   { return fmt.Sprintf("客户端 %s 不存在", id) }
+func msgUnknownEndpoint(id string) string { return fmt.Sprintf("接入点 %s 不存在", id) }
+func msgWhereWorkbench() string           { return "工作台连接" }
 
 // WorkbenchFile is where the 工作台's saved connections are kept.
 const WorkbenchFile = "workbench.yaml"
@@ -87,4 +111,88 @@ func (w WorkbenchConn) Title(c *Config) string {
 		ep = x.DisplayName()
 	}
 	return cl + " @ " + ep
+}
+
+type workbenchFile struct {
+	Connections []WorkbenchConn `yaml:"connections"`
+}
+
+// LoadWorkbench reads dir/workbench.yaml, checking its references against
+// cfg. No file is no connections.
+func LoadWorkbench(dir string, cfg *Config) ([]WorkbenchConn, error) {
+	path := filepath.Join(dir, WorkbenchFile)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.New(msgWorkbenchRead(path, err))
+	}
+	var f workbenchFile
+	if err := goyaml.Unmarshal(data, &f); err != nil {
+		return nil, errors.New(msgWorkbenchParse(path, err))
+	}
+	if err := checkWorkbench(f.Connections, cfg); err != nil {
+		return nil, err
+	}
+	return f.Connections, nil
+}
+
+// SaveWorkbench checks ws against cfg and writes them to dir/workbench.yaml
+// whole.
+func SaveWorkbench(dir string, cfg *Config, ws []WorkbenchConn) error {
+	if err := checkWorkbench(ws, cfg); err != nil {
+		return err
+	}
+	data, err := goyaml.Marshal(workbenchFile{Connections: ws})
+	if err != nil {
+		return errors.New(msgWorkbenchSave(err))
+	}
+	if err := fsutil.WriteAtomic(filepath.Join(dir, WorkbenchFile), data, 0o644); err != nil {
+		return errors.New(msgWorkbenchSave(err))
+	}
+	return nil
+}
+
+func checkWorkbench(ws []WorkbenchConn, cfg *Config) error {
+	seen := make(map[string]bool, len(ws))
+	for i, w := range ws {
+		if w.ID == "" {
+			return errors.New(msgWorkbenchNoID(i + 1))
+		}
+		if seen[w.ID] {
+			return errors.New(msgWorkbenchDupID(w.ID))
+		}
+		seen[w.ID] = true
+		if err := w.check(cfg); err != nil {
+			return errors.New(msgWorkbenchBad(w.Title(cfg), err))
+		}
+	}
+	return nil
+}
+
+func (w WorkbenchConn) check(cfg *Config) error {
+	cl, ok := cfg.Client(w.Client)
+	if !ok {
+		return errors.New(msgUnknownClient(w.Client))
+	}
+	ep, ok := cfg.Endpoint(w.Endpoint)
+	if !ok {
+		return errors.New(msgUnknownEndpoint(w.Endpoint))
+	}
+	if !cl.Allows(ep.ID) {
+		return errors.New(msgClientNotAllowed(cl.DisplayName(), ep.DisplayName(), msgWhereWorkbench()))
+	}
+	return checkSubscriptions(w.Subscriptions)
+}
+
+// NewWorkbenchID is a fresh workbench connection ID that taken says is free.
+func NewWorkbenchID(taken func(string) bool) string {
+	for {
+		b := make([]byte, 3)
+		rand.Read(b)
+		if id := "w-" + hex.EncodeToString(b); !taken(id) {
+			return id
+		}
+	}
 }
