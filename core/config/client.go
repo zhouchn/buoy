@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,12 @@ func msgClientsParse(path string, err error) string {
 }
 func msgClientsSave(err error) string { return fmt.Sprintf("保存客户端失败: %v", err) }
 func msgClientNoID(i int) string      { return fmt.Sprintf("第 %d 个客户端缺少 id", i) }
+func msgClientBadID(id string) string {
+	return fmt.Sprintf("客户端 id %q 只能用小写字母、数字和 -（CI 里按它找密码变量）", id)
+}
+func msgClientCertPlainEndpoint(ep string) string {
+	return fmt.Sprintf("带双向 TLS 证书的客户端不能允许明文接入点 %s：证书在那里用不上", ep)
+}
 func msgClientDupID(id string) string { return fmt.Sprintf("客户端 id %q 重复了", id) }
 func msgClientDupName(name string) string {
 	return fmt.Sprintf("有两个客户端都叫 %q，名字要能分开它们", name)
@@ -108,8 +115,13 @@ func (c Client) Validate(endpoints []Endpoint) error {
 		return fieldErr("endpoints", msgClientNoEndpoints())
 	}
 	for _, id := range c.Endpoints {
-		if !slices.ContainsFunc(endpoints, func(e Endpoint) bool { return e.ID == id }) {
+		i := slices.IndexFunc(endpoints, func(e Endpoint) bool { return e.ID == id })
+		if i < 0 {
 			return fieldErr("endpoints", msgClientUnknownEndpoint(id))
+		}
+		// 证书只在 TLS 上用得上：明文接入点会把它悄悄丢掉、匿名连上去。
+		if c.TLS != nil && !endpoints[i].params().Secure() {
+			return fieldErr("endpoints", msgClientCertPlainEndpoint(endpoints[i].DisplayName()))
 		}
 	}
 	return c.Tags.validate()
@@ -155,12 +167,19 @@ func SaveClients(dir string, cs []Client, endpoints []Endpoint) error {
 	return nil
 }
 
+// clientIDRe is what a client ID may be: it names the client's password in
+// CI (BUOY_PASSWORD_<ID>, - as _), so two IDs must never give one name.
+var clientIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
 func checkClients(cs []Client, endpoints []Endpoint) error {
 	ids := make(map[string]bool, len(cs))
 	names := make(map[string]bool, len(cs))
 	for i, c := range cs {
 		if c.ID == "" {
 			return errors.New(msgClientNoID(i + 1))
+		}
+		if !clientIDRe.MatchString(c.ID) {
+			return errors.New(msgClientBadID(c.ID))
 		}
 		if ids[c.ID] {
 			return errors.New(msgClientDupID(c.ID))

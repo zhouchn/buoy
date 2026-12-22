@@ -132,3 +132,21 @@ func TestClientDeleteBlockedWhenUsed(t *testing.T) {
 		t.Errorf("表单顶部应写使用情况: %q", tt.Texts())
 	}
 }
+
+// 中文名得到的随机 ID：表单里显示的就是保存下来的，一帧一帧不变（review I1）。
+func TestNewClientIDStableForChineseName(t *testing.T) {
+	a := catalogApp(t, clientCfg())
+	a.newClient()
+	a.catalog.cl.name = "生产设备"
+	a.catalog.cl.allowed = map[string]bool{"ep-us": true}
+	shown := a.clientID()
+	if shown == "" || a.clientID() != shown {
+		t.Fatalf("ID 每次不一样: %q %q", shown, a.clientID())
+	}
+	if !a.saveClient() {
+		t.Fatal(a.catalog.cl.err)
+	}
+	if _, ok := a.lib.Cfg.Client(shown); !ok {
+		t.Errorf("存下的 ID 不是显示的 %q: %+v", shown, a.lib.Cfg.Clients)
+	}
+}

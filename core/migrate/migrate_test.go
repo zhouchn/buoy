@@ -281,6 +281,12 @@ func TestMigrateCredRefUnresolved(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Lost") {
 		t.Fatalf("err = %v，应点名环境 Lost", err)
 	}
+	// 卡住的人要知道怎么过去：给别名的环境变量，或带着凭据文件跑 buoy migrate（review I7）。
+	for _, hint := range []string{"BUOY_CRED_NOPE_USERNAME", "buoy migrate --creds"} {
+		if !strings.Contains(err.Error(), hint) {
+			t.Errorf("err = %v，应提到 %s", err, hint)
+		}
+	}
 	after := hashDir(t, dir)
 	if len(before) != len(after) {
 		t.Fatalf("目录变了: %v → %v", before, after)

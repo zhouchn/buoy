@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,5 +135,19 @@ func TestNewEndpointInGroupTakesItsTag(t *testing.T) {
 	a.newEndpoint(&config.TagCount{Value: "us"})
 	if len(a.catalog.ep.tags) != 1 || a.catalog.ep.tags[0] != (tagRow{"region", "us"}) {
 		t.Errorf("tags = %+v", a.catalog.ep.tags)
+	}
+}
+
+// 参数集或工作台文件读不出来时，看不见它们的引用：删接入点、删客户端、缩
+// 允许名单都可能留下悬空引用，一律不做，说明原因（review I3）。
+func TestDeleteRefusedWhenRefsUnknown(t *testing.T) {
+	a := catalogApp(t, taggedCfg())
+	a.lib.WorkbenchErr = errors.New("workbench.yaml 坏了")
+	a.deleteEndpoint("ep-3")
+	if _, ok := a.lib.Cfg.Endpoint("ep-3"); !ok {
+		t.Error("引用看不全时不该删接入点")
+	}
+	if !strings.Contains(a.catalog.ep.err, "workbench.yaml 坏了") {
+		t.Errorf("应说明原因: %q", a.catalog.ep.err)
 	}
 }

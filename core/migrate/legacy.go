@@ -21,8 +21,9 @@ func msgOldRead(path string, err error) string { return fmt.Sprintf("读取 %s �
 func msgAliasHalfSet(alias, name string) string {
 	return fmt.Sprintf("凭据别名 %s 只设了一半：缺环境变量 %s", alias, name)
 }
-func msgAliasNotFound(alias string) string {
-	return fmt.Sprintf("凭据别名 %s 在哪里都找不到", alias)
+func msgAliasNotFound(alias, key string) string {
+	return fmt.Sprintf("凭据别名 %s 在哪里都找不到：设好 BUOY_CRED_%s_USERNAME 和 BUOY_CRED_%s_PASSWORD 再打开，"+
+		"或在终端运行 buoy migrate --creds <凭据文件>", alias, key, key)
 }
 func msgAliasRender(alias string) string {
 	return fmt.Sprintf("凭据别名 %s 渲染不出来", alias)
@@ -285,7 +286,7 @@ func (m *migration) resolveAlias(alias string) (creds.Credential, error) {
 			return creds.Credential{}, err
 		}
 	}
-	return creds.Credential{}, errors.New(msgAliasNotFound(alias))
+	return creds.Credential{}, errors.New(msgAliasNotFound(alias, key))
 }
 
 // renderAlias renders an old credentialRef the way the runner did; "" with

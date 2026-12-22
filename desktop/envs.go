@@ -246,6 +246,11 @@ func (a *app) saveEnvs(cfg *config.Config) error {
 	if err := cfg.ValidateRefs(a.setRefs(), a.lib.Workbench); err != nil {
 		return err
 	}
+	// 参数集或工作台文件读不出来：它们的引用看不见，上面的检查放过的删除和
+	// 允许名单收窄可能留下悬空引用。这类改动等文件修好再做（review I3）。
+	if err := a.refsUnknown(); err != nil && dropsRefs(a.lib.Cfg, cfg) {
+		return errors.New(msgRefsUnknown(err))
+	}
 	if err := config.Save(a.lib.Dir, cfg); err != nil {
 		return err
 	}
@@ -687,4 +692,40 @@ func (a *app) envParamsRows(c *ui.Context, envID string, writable bool) {
 			}
 		})
 	})
+}
+
+func msgRefsUnknown(err error) string {
+	return "参数集或工作台连接的文件读不出来，看不全谁在用它们，先不删、不收窄允许名单：" + err.Error()
+}
+
+// refsUnknown is why some references into the config cannot be seen: the
+// parameter sets' or the workbench's file failed to load.
+func (a *app) refsUnknown() error {
+	if a.lib.ParamSetsErr != nil {
+		return a.lib.ParamSetsErr
+	}
+	return a.lib.WorkbenchErr
+}
+
+// dropsRefs reports whether next takes away something old has that
+// something outside it could refer to: an endpoint, a client, or an
+// endpoint from a client's allowed list.
+func dropsRefs(old, next *config.Config) bool {
+	for _, ep := range old.Endpoints {
+		if _, ok := next.Endpoint(ep.ID); !ok {
+			return true
+		}
+	}
+	for _, cl := range old.Clients {
+		n, ok := next.Client(cl.ID)
+		if !ok {
+			return true
+		}
+		for _, id := range cl.Endpoints {
+			if !n.Allows(id) {
+				return true
+			}
+		}
+	}
+	return false
 }

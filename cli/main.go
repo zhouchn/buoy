@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/morn/buoy/core/config"
@@ -160,10 +161,14 @@ func msgNeedsMigration() string {
 // installation's master key. The key is read only when a sealed password is
 // needed, so a run that has every password in the environment never touches
 // the keychain.
+//
+// 每个环境一个协程同时来要：读主密钥只做一次（sync.Once），不然会并发去
+// 读钥匙串、甚至各自生成一把（review I4）。
 type passwords struct {
-	dir string
-	key *creds.MasterKey
-	err error
+	dir  string
+	once sync.Once
+	key  creds.MasterKey
+	err  error
 }
 
 func (p *passwords) Get(c config.Client) (string, error) {
@@ -173,14 +178,11 @@ func (p *passwords) Get(c config.Client) (string, error) {
 	if c.Password == "" {
 		return creds.ClientPasswords{}.Get(c)
 	}
-	if p.key == nil && p.err == nil {
-		k, _, err := loadMasterKey(p.dir)
-		p.key, p.err = &k, err
-	}
+	p.once.Do(func() { p.key, _, p.err = loadMasterKey(p.dir) })
 	if p.err != nil {
 		return "", p.err
 	}
-	return creds.ClientPasswords{Key: *p.key}.Get(c)
+	return creds.ClientPasswords{Key: p.key}.Get(c)
 }
 
 // loadConfig loads the data directory the environments file at cfgPath is

@@ -80,3 +80,32 @@ func TestPasswordStateUnreadable(t *testing.T) {
 		t.Errorf("文案 = %q", pwUnreadable.String())
 	}
 }
+
+// 转换失败（或载入失败）时什么都没载入：不能当成「空的、可写的」——新建
+// 参数集、存计划、存工作台都会拿空内容去盖还没转换的旧文件（review Critical）。
+func TestFailedLoadLeavesOldFilesWritableNowhere(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BUOY_DATA_DIR", dir)
+	env := `environments:
+  - id: e1
+    name: Lost
+    connect: { host: b.example.com, port: 1883, protocol: "3.1.1", credentialRef: nope }
+`
+	sets := "param_sets:\n  - id: s1\n    connect: { username: bob }\n"
+	if err := os.WriteFile(filepath.Join(dir, config.EnvironmentsFile), []byte(env), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setsPath := filepath.Join(dir, "paramsets.yaml")
+	if err := os.WriteFile(setsPath, []byte(sets), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{}
+	a.reload()
+	if a.paramSetsWritable() || a.plansWritable() || a.envsWritable() {
+		t.Error("载入失败后不该可写")
+	}
+	a.newParamSet()
+	if got, _ := os.ReadFile(setsPath); string(got) != sets {
+		t.Errorf("新建参数集盖掉了旧文件: %s", got)
+	}
+}

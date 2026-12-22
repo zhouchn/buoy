@@ -192,7 +192,9 @@ func (a *app) reload() {
 	if err != nil {
 		// Total failure (e.g. environments.yaml unreadable): enter the interface
 		// with the error shown as a warning, not a blank screen.
-		lib = &Library{Dir: dir}
+		// 什么都没载入：每一份文件都当「读不出来」，哪一页都不许写——拿空
+		// 内容去存，会盖掉还没转换的旧文件（review Critical）。
+		lib = &Library{Dir: dir, ParamSetsErr: err, PlansErr: err, WorkbenchErr: err}
 		warnings = []string{err.Error()}
 	}
 	warnings = append(notes, warnings...)

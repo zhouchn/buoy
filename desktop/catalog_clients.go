@@ -48,8 +48,10 @@ type clientEditing struct {
 	// (idEdited), fixed once saved.
 	id       string
 	idEdited bool
-	d        connDraft
-	groups   connGroups
+	// autoID is the ID made from autoFor, the name it was made from.
+	autoID, autoFor string
+	d               connDraft
+	groups          connGroups
 	// pw is a new password typed in; "" keeps the one there. clearPW
 	// takes the one there away.
 	pw      string
@@ -144,7 +146,13 @@ func (a *app) clientID() string {
 	if e.of != "" || e.idEdited {
 		return e.id
 	}
-	return config.NewClientID(e.name, func(id string) bool { _, ok := a.lib.Cfg.Client(id); return ok })
+	// 名字没变就用上次算的：中文名得到的是随机 ID，每帧重算就每帧一个样，
+	// 存下的也不是显示的那个（review I1）。
+	if e.autoID == "" || e.autoFor != e.name {
+		e.autoID = config.NewClientID(e.name, func(id string) bool { _, ok := a.lib.Cfg.Client(id); return ok })
+		e.autoFor = e.name
+	}
+	return e.autoID
 }
 
 // clientPage is the client form, its buttons, who uses it.

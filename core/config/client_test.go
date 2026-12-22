@@ -10,8 +10,10 @@ import (
 
 func testEndpoints() []Endpoint {
 	return []Endpoint{
-		{ID: "ep-us", Name: "美国", Host: "us", Port: 1883},
-		{ID: "ep-eu", Name: "欧洲", Host: "eu", Port: 1883},
+		// 美国走 TLS：带证书的客户端只能允许 TLS 接入点。
+		{ID: "ep-us", Name: "美国", Transport: TransportMQTTS, Host: "us", Port: 8883},
+		{ID: "ep-eu", Name: "欧洲", Transport: TransportWSS, Host: "eu", Port: 443},
+		{ID: "ep-plain", Name: "明文", Host: "p", Port: 1883},
 	}
 }
 
@@ -114,5 +116,36 @@ func TestClientRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(in, out) {
 		t.Errorf("往返后不等:\n%+v\n%+v", in, out)
+	}
+}
+
+// ID 就是 CI 里密码变量名的来源：只许小写字母、数字和 -，否则「生产」「测试」
+// 都成了 BUOY_PASSWORD___，fw-21 与 fw_21 撞成一个（review I2）。
+func TestClientIDMustBeCISafe(t *testing.T) {
+	eps := []Endpoint{{ID: "ep", Host: "h", Port: 1883}}
+	for _, id := range []string{"生产", "fw_21", "FW21", "-x", "a b"} {
+		cs := []Client{{ID: id, Protocol: "5", Endpoints: []string{"ep"}}}
+		if err := checkClients(cs, eps); err == nil {
+			t.Errorf("ID %q 应被拒", id)
+		}
+	}
+	for _, id := range []string{"fw-21", "cl-3fa1c2", "dev"} {
+		cs := []Client{{ID: id, Protocol: "5", Endpoints: []string{"ep"}}}
+		if err := checkClients(cs, eps); err != nil {
+			t.Errorf("ID %q 应可用: %v", id, err)
+		}
+	}
+}
+
+// 双向 TLS 证书在明文接入点上用不上：不能悄悄按匿名明文连上去报绿（review I5）。
+func TestClientCertNeedsSecureEndpoints(t *testing.T) {
+	eps := []Endpoint{{ID: "plain", Host: "h", Port: 1883}, {ID: "tls", Transport: TransportMQTTS, Host: "h", Port: 8883}}
+	cl := Client{ID: "dev", Protocol: "5", TLS: &ClientTLS{CertFile: "/c.pem", KeyFile: "/k.pem"}, Endpoints: []string{"tls"}}
+	if err := cl.Validate(eps); err != nil {
+		t.Errorf("只允许 TLS 接入点应可用: %v", err)
+	}
+	cl.Endpoints = []string{"tls", "plain"}
+	if err := cl.Validate(eps); err == nil {
+		t.Error("带证书的客户端允许明文接入点应报错")
 	}
 }
