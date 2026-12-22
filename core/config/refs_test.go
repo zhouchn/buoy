@@ -102,7 +102,7 @@ func TestLoadDirNeedsMigration(t *testing.T) {
 func TestValidateClientNotAllowed(t *testing.T) {
 	cfg := refsCfg()
 	sets := []SetRefs{{ID: "fw21", Name: "fw21", ByEnv: map[string]string{"us-prod": "dev-a"}}}
-	err := cfg.ValidateRefs(sets)
+	err := cfg.ValidateRefs(sets, nil)
 	if err == nil {
 		t.Fatal("应报错")
 	}
@@ -113,13 +113,13 @@ func TestValidateClientNotAllowed(t *testing.T) {
 	}
 	// 所有环境那一层：受保护的 x 上不生效，us-prod 上不允许 → 报错；
 	// 只跑 us-dev 时合法。
-	if err := cfg.ValidateRefs([]SetRefs{{ID: "s", Client: "dev-a"}}); err == nil {
+	if err := cfg.ValidateRefs([]SetRefs{{ID: "s", Client: "dev-a"}}, nil); err == nil {
 		t.Error("dev-a 在所有环境上，us-prod 不允许，应报错")
 	}
-	if err := cfg.ValidateRefs([]SetRefs{{ID: "s", Client: "dev-a", Envs: []string{"us-dev"}}}); err != nil {
+	if err := cfg.ValidateRefs([]SetRefs{{ID: "s", Client: "dev-a", Envs: []string{"us-dev"}}}, nil); err != nil {
 		t.Errorf("只跑 us-dev 应合法: %v", err)
 	}
-	if err := cfg.ValidateRefs([]SetRefs{{ID: "s", Client: "ops"}}); err != nil {
+	if err := cfg.ValidateRefs([]SetRefs{{ID: "s", Client: "ops"}}, nil); err != nil {
 		t.Errorf("ops 全允许: %v", err)
 	}
 }
@@ -163,5 +163,18 @@ func TestTagValues(t *testing.T) {
 func TestGroupByDefault(t *testing.T) {
 	if (&Config{}).GroupBy() != "region" || (&Config{MatrixGroupBy: "biz"}).GroupBy() != "biz" {
 		t.Error("GroupBy 不对")
+	}
+}
+
+// 工作台连接也引用客户端与接入点：去掉允许名单里它在用的接入点同样要拦。
+func TestValidateRefsWorkbench(t *testing.T) {
+	cfg := refsCfg()
+	ok := []WorkbenchConn{{ID: "w1", Client: "ops", Endpoint: "ep-us"}}
+	if err := cfg.ValidateRefs(nil, ok); err != nil {
+		t.Errorf("合法的工作台连接报错: %v", err)
+	}
+	bad := []WorkbenchConn{{ID: "w1", Client: "dev-a", Endpoint: "ep-x"}}
+	if err := cfg.ValidateRefs(nil, bad); err == nil {
+		t.Error("dev-a 不允许 ep-x，应报错")
 	}
 }

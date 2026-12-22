@@ -184,7 +184,7 @@ func LoadLibrary(dir string) (*Library, []string, error) {
 	for i, s := range lib.ParamSets {
 		refs[i] = s.Refs()
 	}
-	if err := cfg.ValidateRefs(refs); err != nil {
+	if err := cfg.ValidateRefs(refs, wb); err != nil {
 		warnings = append(warnings, err.Error())
 	}
 	return lib, warnings, nil

@@ -142,11 +142,16 @@ func (c *Config) TagKeys() []string {
 	return sortedKeys(seen)
 }
 
-// ValidateRefs checks the clients the parameter sets pick: each exists and
-// allows the endpoint of every environment it is picked for. A set's
-// every-environment client is not checked on a protected environment (it
-// does not apply there) or where the set names one for that environment.
-func (c *Config) ValidateRefs(sets []SetRefs) error {
+// ValidateRefs checks what refers into c from outside environments.yaml:
+// the clients the parameter sets pick — each exists and allows the endpoint
+// of every environment it is picked for — and the workbench connections'
+// client and endpoint. A set's every-environment client is not checked on a
+// protected environment (it does not apply there) or where the set names
+// one for that environment.
+func (c *Config) ValidateRefs(sets []SetRefs, wb []WorkbenchConn) error {
+	if err := checkWorkbench(wb, c); err != nil {
+		return err
+	}
 	for _, s := range sets {
 		check := func(clientID string, e Environment) error {
 			cl, ok := c.Client(clientID)

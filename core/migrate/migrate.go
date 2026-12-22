@@ -576,11 +576,11 @@ func (m *migration) selfCheck(dir string, cells []*cell) error {
 	for i, s := range sets {
 		refs[i] = s.Refs()
 	}
-	if err := cfg.ValidateRefs(refs); err != nil {
-		return err
-	}
 	wb, err := config.LoadWorkbench(dir, cfg)
 	if err != nil {
+		return err
+	}
+	if err := cfg.ValidateRefs(refs, wb); err != nil {
 		return err
 	}
 	for _, c := range cells {

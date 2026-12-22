@@ -286,6 +286,11 @@ func (a *app) envsWritable() bool {
 //
 // 换一份新的 *Config，不改原来那份：正在跑的那一轮手里拿着原来那份。
 func (a *app) saveEnvs(cfg *config.Config) error {
+	// 参数集和工作台连接也引用客户端与接入点：改了允许名单、删了东西，它们
+	// 不能悄悄指向不存在或不被允许的地方。
+	if err := cfg.ValidateRefs(a.setRefs(), a.lib.Workbench); err != nil {
+		return err
+	}
 	if err := config.Save(a.lib.Dir, cfg); err != nil {
 		return err
 	}
