@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 )
 
@@ -79,11 +78,7 @@ func (a *app) startHealthCheck(ids []string, now time.Time) {
 	if len(ask) == 0 {
 		return
 	}
-	var store creds.Store = creds.Chain{}
-	if a.api != nil && a.api.creds != nil {
-		store = a.api.creds
-	}
-	r := &engine.Runner{Cfg: a.lib.Cfg, Creds: store, Passwords: a.passwords()}
+	r := &engine.Runner{Cfg: a.lib.Cfg, Passwords: a.lib.Passwords}
 	// 拷出来再进 goroutine：那边读 a.services 会和下一帧抢。
 	svc, ch, ctx := a.services, a.healthCh, a.healthCtx
 	go func() {
@@ -147,16 +142,25 @@ func (a *app) forgetHealth(ids ...string) {
 	}
 }
 
-// connectChanged is the environments of next whose connect params differ
-// from prev's — the ones whose last check no longer says anything.
+// connectChanged is the environments of next whose connection differs from
+// prev's — another endpoint or default client, or one of those edited: the
+// ones whose last check no longer says anything.
 func connectChanged(prev, next *config.Config) []string {
 	var out []string
 	for _, e := range next.Environments {
-		if p, ok := prev.Environment(e.ID); !ok || !reflect.DeepEqual(p.Connect, e.Connect) {
+		p, ok := prev.Environment(e.ID)
+		if !ok || !reflect.DeepEqual(envConnection(prev, p), envConnection(next, e)) {
 			out = append(out, e.ID)
 		}
 	}
 	return out
+}
+
+// envConnection is what e's health check connects with: its endpoint and
+// its default client, as they are.
+func envConnection(c *config.Config, e config.Environment) [2]any {
+	cl, _ := c.Client(e.Client)
+	return [2]any{c.EnvEndpoint(e), cl}
 }
 
 // healthStale is those of ids never checked, or checked longer ago than

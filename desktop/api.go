@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sync"
 
-	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/report"
@@ -40,11 +38,10 @@ type runSink struct {
 // API owns the runs: the one in flight, its cancel, the generation that
 // silences a superseded one, and the last report the detail panel renders.
 type API struct {
-	mu    sync.Mutex
-	lib   *Library
-	creds creds.Store
-	// keychain is the login keychain, where passwords for protected
-	// environments are kept (spec §7.12); nil in tests that need none.
+	mu  sync.Mutex
+	lib *Library
+	// keychain is the login keychain, which the one-time conversion reads
+	// old passwords from; nil in tests that need none.
 	keychain creds.Store
 
 	// cancel and runID are the run-in-progress state, guarded by mu.
@@ -119,20 +116,13 @@ func (a *API) launch(s *suite.Suite, opts engine.RunOptions, sink runSink) error
 	// 上一轮的报告在这一刻作废。详情面板在运行途中就能打开，若把它留着，
 	// 「复制报告」会悄悄交出上一次运行的时间戳、报文和归因结论。
 	a.lastReport, a.lastDivs = nil, nil
-	store, passwords := a.creds, a.passwordsIn(lib.Dir)
 	// Add 和 runID 的自增必须在同一个临界区里：WaitGroup.Add 与正在进行的
 	// Wait 并发是文档明令的误用，会 panic，而绑定层里的 panic 会带走整个应用。
 	a.running.Add(1)
 	a.mu.Unlock()
 
-	go a.execute(ctx, cancel, id, sink, &engine.Runner{Cfg: lib.Cfg, Creds: store, Passwords: passwords}, s, opts)
+	go a.execute(ctx, cancel, id, sink, &engine.Runner{Cfg: lib.Cfg, Passwords: lib.Passwords}, s, opts)
 	return nil
-}
-
-// passwordsIn is where the passwords of the library in dir are kept: its
-// credentials.yaml and the keychain.
-func (a *API) passwordsIn(dir string) creds.Passwords {
-	return creds.Passwords{File: filepath.Join(dir, config.CredentialsFile), Keychain: a.keychain}
 }
 
 // Cancel stops the run in progress. Calling it when nothing is running, or

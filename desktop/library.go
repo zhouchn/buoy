@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/core/suite"
@@ -57,6 +58,17 @@ type Library struct {
 	// is missing. While it is set the plans are read-only: saving would
 	// replace the file the user has with what little was loaded.
 	PlansErr error
+	// Workbench is the 工作台's saved connections (workbench.yaml).
+	Workbench []config.WorkbenchConn
+	// WorkbenchErr is why workbench.yaml could not be loaded; while it is
+	// set the 工作台 does not save over it.
+	WorkbenchErr error
+	// Passwords opens and seals clients' passwords with this installation's
+	// master key.
+	Passwords creds.ClientPasswords
+	// KeyProtected is false when the master key sits in the data directory
+	// rather than the system keychain.
+	KeyProtected bool
 }
 
 // HasCase returns true if any loaded suite contains a case with the given ID.
@@ -149,11 +161,32 @@ func LoadLibrary(dir string) (*Library, []string, error) {
 		warnings = append(warnings, plansErr.Error())
 	}
 
+	wb, wbErr := config.LoadWorkbench(dir, cfg)
+	if wbErr != nil {
+		warnings = append(warnings, wbErr.Error())
+	}
+
+	key, protected, err := loadMasterKey(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !protected {
+		warnings = append(warnings, msgKeyNotProtected())
+	}
+
 	lib := &Library{Dir: dir, Cfg: cfg, Suites: suites, ParamSets: paramSets, ParamSetsErr: psErr,
-		Plans: plans, PlansErr: plansErr}
+		Plans: plans, PlansErr: plansErr, Workbench: wb, WorkbenchErr: wbErr,
+		Passwords: creds.ClientPasswords{Key: key}, KeyProtected: protected}
 	warnings = append(warnings, lib.checkPlans(plans)...)
 	// 没用到的键不在这里报：参数视图逐行实时标出（paramRow）。
 	warnings = append(warnings, paramset.Check(lib.ParamSets, cfg.Environments)...)
+	refs := make([]config.SetRefs, len(lib.ParamSets))
+	for i, s := range lib.ParamSets {
+		refs[i] = s.Refs()
+	}
+	if err := cfg.ValidateRefs(refs); err != nil {
+		warnings = append(warnings, err.Error())
+	}
 	return lib, warnings, nil
 }
 

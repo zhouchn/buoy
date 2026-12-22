@@ -11,8 +11,7 @@ import (
 )
 
 func main() {
-	ks := creds.NewKeychainStore(creds.KeychainService)
-	api := &API{creds: creds.Chain{ks}, keychain: ks}
+	api := &API{keychain: creds.NewKeychainStore(creds.KeychainService)}
 
 	a := &app{section: "reports", api: api, mock: newMockState(), conn: newConnState()}
 	a.reload()

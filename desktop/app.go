@@ -22,9 +22,6 @@ type app struct {
 	// lib is the library loaded from the data directory: its targets,
 	// suites, param sets and plans.
 	lib *Library
-	// pwKnown caches which password keys have a password (hasPassword).
-	// It is not carried across a reload: the files may have changed.
-	pwKnown map[string]bool
 	// section is the sidebar item chosen, one of the IDs in sidebarItems.
 	section string
 	// health is the last check of each environment, by ID (health.go);
@@ -129,6 +126,9 @@ type app struct {
 	envEdit envEditing
 	// delAsk is the delete waiting for a yes, whichever page asked it.
 	delAsk deleteAsk
+	// notice is what the window says once and waits for 知道了 on — the
+	// report of converting old connection settings.
+	notice noticeDialog
 
 	// tok is this frame's resolved visual decisions: the type scale, the
 	// panel color and the verdict colors. view installs it before building

@@ -108,6 +108,7 @@ func (a *app) view(c *ui.Context) {
 		a.sidebarToggle(c)
 	})
 	a.deleteAskDialog(c)
+	a.noticeDialogView(c)
 }
 
 // card gives an element the look of a block laid on the page: 卡片的面、
@@ -181,7 +182,12 @@ func (a *app) windowControlsBand(c *ui.Context) {
 func (a *app) reload() {
 	// 每次载入都走一遍：搬过之后新目录有数据，再走就什么都不做。
 	dir, notes := config.OpenDataDir()
-	lib, warnings, err := LoadLibrary(dir)
+	notice, err := a.migrateOnStart(dir)
+	var lib *Library
+	var warnings []string
+	if err == nil {
+		lib, warnings, err = LoadLibrary(dir)
+	}
 	if err != nil {
 		// Total failure (e.g. environments.yaml unreadable): enter the interface
 		// with the error shown as a warning, not a blank screen.
@@ -230,6 +236,9 @@ func (a *app) reload() {
 		sidebarWidth:  a.sidebarWidth,
 		// unlocked 刻意不带过去：受保护环境的解锁不持久化，重新载入之后
 		// 环境可能已经换了内容，旧的解锁不该替新的环境作数。
+	}
+	if notice != nil {
+		a.notice = *notice
 	}
 }
 
