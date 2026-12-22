@@ -39,9 +39,6 @@ func msgNoTemplate(field string) string {
 func msgBadTemplate(field, value string) string {
 	return fmt.Sprintf("connect.%s %q 的 {{…}} 没写对：要成对、里面不能空", field, value)
 }
-func msgNoCredRefInConnection() string {
-	return "连接不用 credentialRef：在连接里直接填用户名和密码"
-}
 func msgConcreteOnly(field string) string {
 	return fmt.Sprintf("connect.%s 要写具体值，连接不能引用参数", field)
 }
@@ -72,7 +69,7 @@ func (p ConnectParams) Validate(concrete bool) error {
 	}
 
 	// 模板：只有身份与遗嘱的 topic/payload 可以读参数。
-	templated := map[string]string{"clientId": p.ClientID, "username": p.Username, "credentialRef": p.CredentialRef}
+	templated := map[string]string{"clientId": p.ClientID, "username": p.Username}
 	fixed := map[string]string{"transport": p.Transport, "host": p.Host, "path": p.Path, "protocol": p.Protocol}
 	if p.TLS != nil {
 		fixed["tlsOptions.caFile"] = p.TLS.CAFile
@@ -101,9 +98,6 @@ func (p ConnectParams) Validate(concrete bool) error {
 		}
 	}
 	if concrete {
-		if p.CredentialRef != "" {
-			return fieldErr("credentialRef", msgNoCredRefInConnection())
-		}
 		for _, f := range sortedFields(templated) {
 			if strings.Contains(templated[f], "{{") {
 				return fieldErr(f, msgConcreteOnly(f))

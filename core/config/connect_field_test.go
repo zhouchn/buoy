@@ -46,13 +46,3 @@ func TestValidateErrorsNameTheField(t *testing.T) {
 }
 
 // 保存的连接只有具体值：旧的凭据别名不该随连接存下来。
-func TestConcreteRejectsCredentialRef(t *testing.T) {
-	p := ConnectParams{Host: "h", Port: 1883, Protocol: "5", CredentialRef: "ops"}
-	var fe *FieldError
-	if err := p.Validate(true); !errors.As(err, &fe) || fe.Field != "credentialRef" {
-		t.Errorf("连接带 credentialRef 应报 credentialRef: %v", err)
-	}
-	if err := p.Validate(false); err != nil {
-		t.Errorf("环境的 credentialRef 照旧放过: %v", err)
-	}
-}

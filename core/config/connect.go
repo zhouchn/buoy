@@ -48,13 +48,9 @@ type ConnectParams struct {
 	Protocol string `yaml:"protocol"`
 	// ClientID 为空时由引擎按 clientIdPrefix 生成一个唯一 ID。
 	ClientID string `yaml:"clientId,omitempty"`
-	// Username 是这个环境默认的连接用户名，可以写 {{params.x}}；为空且没有旧的
-	// CredentialRef 表示匿名。对应的密码不在这里，按键存在 credentials.yaml 或
-	// 钥匙串（spec §7.12）。
+	// Username 是连接用户名，可以写 {{params.x}}；为空表示匿名。密码不在这里：
+	// 跟着客户端加密存在 clients.yaml（2026-12-22 spec）。
 	Username string `yaml:"username,omitempty"`
-	// CredentialRef 是旧的凭据别名（2026-11-25 废弃，见 spec §7.12）：仍照旧
-	// 解析，只在三层身份都没给用户名时用。
-	CredentialRef string `yaml:"credentialRef,omitempty"`
 
 	// TLS 的键是 tlsOptions，不是 tls：旧文件里的 tls 是布尔开关（见
 	// UnmarshalYAML），两者不能同名。

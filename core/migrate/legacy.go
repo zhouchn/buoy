@@ -38,6 +38,9 @@ type oldEnv struct {
 	Connect   config.ConnectParams `yaml:"connect"`
 	Protected bool                 `yaml:"protected,omitempty"`
 	TimeoutMS *int                 `yaml:"timeoutMs,omitempty"`
+	// credRef is connect.credentialRef, the old credential alias: no longer
+	// a field of ConnectParams, read on its own (readOld).
+	credRef string
 }
 
 func (e oldEnv) displayName() string {
@@ -139,6 +142,21 @@ func readOld(dir string) (old, error) {
 	}
 	o.cfg.Environments = nil
 	o.envs = envFile.Environments
+	var aliases struct {
+		Environments []struct {
+			Connect struct {
+				CredentialRef string `yaml:"credentialRef"`
+			} `yaml:"connect"`
+		} `yaml:"environments"`
+	}
+	if _, err := read(config.EnvironmentsFile, &aliases); err != nil {
+		return o, err
+	}
+	for i := range o.envs {
+		if i < len(aliases.Environments) {
+			o.envs[i].credRef = aliases.Environments[i].Connect.CredentialRef
+		}
+	}
 
 	var setFile struct {
 		ParamSets []oldSet `yaml:"param_sets"`

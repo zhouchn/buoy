@@ -217,9 +217,9 @@ func TestConnectParamsIgnoreCaseDefaults(t *testing.T) {
 	}
 }
 
-// 健康检查没有参数集，渲染不了带参数的凭据别名：匿名探连通，而不是拿模板原文
-// 当别名去查、必然报「凭证未找到」。
-func TestCheckTemplatedCredentialRefDialsAnonymously(t *testing.T) {
+// 健康检查没有参数集，渲染不了带参数的用户名：匿名探连通，而不是拿模板原文
+// 当用户名去连。
+func TestCheckTemplatedUsernameDialsAnonymously(t *testing.T) {
 	host, port := testbroker.Start(t)
 	cfg := tcfg(config.Config{DefaultTimeoutMS: 1000}, tenv{ID: "e",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5", Username: "{{params.account}}"}})

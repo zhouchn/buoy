@@ -205,7 +205,7 @@ const DefaultConnectTimeout = 10 * time.Second
 
 // Options 配置一个 MQTT 连接。连接参数就是 config.ConnectParams 本身——不在
 // 这里另列一份字段（统一连接参数结构 spec 的反目标）。内嵌的字段必须已经是
-// 具体值：模板由引擎渲染，CredentialRef 由引擎解析，这里一概不看。
+// 具体值：模板由引擎渲染，这里一概不看。
 type Options struct {
 	config.ConnectParams
 	Password string

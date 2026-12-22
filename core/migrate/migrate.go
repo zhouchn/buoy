@@ -192,17 +192,17 @@ func (m *migration) cell(e *oldEnv, s *oldSet, setsOn bool) (*cell, error) {
 	c := &cell{where: where, env: e, set: s, protected: e.Protected, scope: vars.Scope{Params: params, SysEnv: m.sysenv}}
 	w := identify(*e, set)
 	p := e.Connect
-	p.ClientID, p.Username, p.CredentialRef = w.clientID, w.username, ""
+	p.ClientID, p.Username = w.clientID, w.username
 	c.passwordKey = w.passwordKey
-	if w.username == "" && e.Connect.CredentialRef != "" {
-		alias, ok := renderAlias(e.Connect.CredentialRef, c.scope)
+	if w.username == "" && e.credRef != "" {
+		alias, ok := renderAlias(e.credRef, c.scope)
 		if !ok && s == nil && setsOn {
 			c.exempt = true
 			c.params = normalize(p)
 			return c, nil
 		}
 		if !ok {
-			return nil, fmt.Errorf("%s: %s", where, msgAliasRender(e.Connect.CredentialRef))
+			return nil, fmt.Errorf("%s: %s", where, msgAliasRender(e.credRef))
 		}
 		cred, err := m.resolveAlias(alias)
 		if err != nil {

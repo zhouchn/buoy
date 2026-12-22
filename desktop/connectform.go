@@ -63,7 +63,6 @@ type connDraft struct {
 	transport, protocol int // indexes into connTransports, envProtocols
 	host, port, path    string
 	clientID, username  string
-	cred                string // 旧凭据别名：表单不显示，原样带回
 
 	caFile, certFile, keyFile string
 	insecure                  bool
@@ -93,7 +92,7 @@ func draftOfConnect(p config.ConnectParams) connDraft {
 		return strconv.Itoa(n)
 	}
 	d := connDraft{
-		host: p.Host, path: p.Path, clientID: p.ClientID, username: p.Username, cred: p.CredentialRef,
+		host: p.Host, path: p.Path, clientID: p.ClientID, username: p.Username,
 		clean: p.CleanStart(), reqProblem: true,
 	}
 	for i, t := range connTransports {
@@ -152,7 +151,7 @@ func draftOfEndpoint(ep config.Endpoint) connDraft {
 // endpoint is ep with d's address: the address checked as a concrete one
 // (an endpoint never reads a parameter).
 func (d connDraft) endpoint(ep config.Endpoint) (config.Endpoint, error) {
-	d.protocol, d.clientID, d.username, d.cred = 0, "", "", "" // 0 是 3.1.1：没有 v5 字段可校验
+	d.protocol, d.clientID, d.username = 0, "", "" // 0 是 3.1.1：没有 v5 字段可校验
 	d.certFile, d.keyFile = "", ""
 	d.keepAlive, d.clean, d.expiry, d.receiveMax, d.maxPacket, d.topicAliasMax = "", true, "", "", "", ""
 	d.reqResponse, d.reqProblem = false, true
@@ -192,7 +191,7 @@ func (d connDraft) client(cl config.Client) (config.Client, int, error) {
 			d.transport = i
 		}
 	}
-	d.host, d.port, d.path, d.caFile, d.insecure, d.cred = "x", "1", "", "", false, ""
+	d.host, d.port, d.path, d.caFile, d.insecure = "x", "1", "", "", false
 	p, cleared, err := d.apply(formTemplates)
 	if err != nil {
 		return cl, 0, err
@@ -233,10 +232,9 @@ func (d connDraft) apply(mode connFormMode) (config.ConnectParams, int, error) {
 	}
 	p := config.ConnectParams{
 		Host: strings.TrimSpace(d.host), Port: port,
-		Protocol:      envProtocols[d.protocol],
-		ClientID:      strings.TrimSpace(d.clientID),
-		Username:      strings.TrimSpace(d.username),
-		CredentialRef: strings.TrimSpace(d.cred),
+		Protocol: envProtocols[d.protocol],
+		ClientID: strings.TrimSpace(d.clientID),
+		Username: strings.TrimSpace(d.username),
 	}
 	if t := connTransports[d.transport]; t != config.TransportMQTT {
 		p.Transport = t

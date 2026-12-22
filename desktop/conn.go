@@ -20,9 +20,6 @@ import (
 	"github.com/morn/buoy/desktop/widget"
 )
 
-func msgNoCredRefInConnection() string {
-	return "连接不用 credentialRef：在连接里直接填用户名和密码"
-}
 func msgPubCanceled() string { return "已断开" }
 func msgSubscribing() string { return "订阅中" }
 func msgSubPaused() string   { return "已暂停" }
