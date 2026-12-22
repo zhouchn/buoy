@@ -213,9 +213,9 @@ func (s Set) WithoutEnv(envID string) Set {
 	}
 	s = s.clone()
 	delete(s.Environments, envID)
-	delete(s.ConnectByEnv, envID)
-	if len(s.ConnectByEnv) == 0 {
-		s.ConnectByEnv = nil
+	delete(s.ClientsByEnv, envID)
+	if len(s.ClientsByEnv) == 0 {
+		s.ClientsByEnv = nil
 	}
 	return s
 }
@@ -239,11 +239,11 @@ func (s Set) clone() Set {
 			out.Environments[e] = cp
 		}
 	}
-	out.Connect = s.Connect
-	if s.ConnectByEnv != nil {
-		out.ConnectByEnv = make(map[string]Identity, len(s.ConnectByEnv))
-		for e, id := range s.ConnectByEnv {
-			out.ConnectByEnv[e] = id
+	out.Client = s.Client
+	if s.ClientsByEnv != nil {
+		out.ClientsByEnv = make(map[string]string, len(s.ClientsByEnv))
+		for e, id := range s.ClientsByEnv {
+			out.ClientsByEnv[e] = id
 		}
 	}
 	return out
@@ -296,61 +296,4 @@ func Save(dir string, sets []Set) error {
 		return errors.New(msgSaveFailed(err))
 	}
 	return nil
-}
-
-// IdentityField is one field of an Identity, for editing it by name.
-type IdentityField int
-
-const (
-	ClientIDField IdentityField = iota
-	UsernameField
-)
-
-func (id Identity) get(f IdentityField) string {
-	if f == UsernameField {
-		return id.Username
-	}
-	return id.ClientID
-}
-
-func (id Identity) with(f IdentityField, v string) Identity {
-	if f == UsernameField {
-		id.Username = v
-	} else {
-		id.ClientID = v
-	}
-	return id
-}
-
-// IdentityValue is what the set itself gives field f on envID, or on every
-// environment when envID is "": "" when it gives nothing there.
-func (s Set) IdentityValue(f IdentityField, envID string) string {
-	if envID == "" {
-		return s.Connect.get(f)
-	}
-	return s.ConnectByEnv[envID].get(f)
-}
-
-// WithIdentity gives field f the value v on envID, or on every environment
-// when envID is "". An empty v gives nothing there; an environment left
-// giving nothing at all is dropped rather than kept as {}.
-func (s Set) WithIdentity(f IdentityField, envID, v string) Set {
-	s = s.clone()
-	if envID == "" {
-		s.Connect = s.Connect.with(f, v)
-		return s
-	}
-	id := s.ConnectByEnv[envID].with(f, v)
-	if id == (Identity{}) {
-		delete(s.ConnectByEnv, envID)
-		if len(s.ConnectByEnv) == 0 {
-			s.ConnectByEnv = nil
-		}
-		return s
-	}
-	if s.ConnectByEnv == nil {
-		s.ConnectByEnv = map[string]Identity{}
-	}
-	s.ConnectByEnv[envID] = id
-	return s
 }

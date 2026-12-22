@@ -65,11 +65,12 @@ type Set struct {
 	Name         string                       `yaml:"name,omitempty"`
 	Params       map[string]string            `yaml:"params,omitempty"`
 	Environments map[string]map[string]string `yaml:"environments,omitempty"`
-	// Connect is who the set connects as on every environment, and
-	// ConnectByEnv on one (see Identify). 身份单独成块、不塞进 Environments：
-	// 后者的键就是「在哪些环境上跑」，混进去会让一个身份值改变适用范围。
-	Connect      Identity            `yaml:"connect,omitempty"`
-	ConnectByEnv map[string]Identity `yaml:"connect_by_env,omitempty"`
+	// Client is the ID of the client the set connects as on every
+	// environment, and ClientsByEnv on one (see Identify). 单独成块、不塞进
+	// Environments：后者的键就是「在哪些环境上跑」，混进去会让选客户端改变
+	// 适用范围。
+	Client       string            `yaml:"client,omitempty"`
+	ClientsByEnv map[string]string `yaml:"clientsByEnv,omitempty"`
 }
 
 // Applies reports whether the set runs on the environment envID.
@@ -202,7 +203,7 @@ type Need struct {
 // 哪个键算没用到，都从这里来。
 //
 // 环境 params 给的键不在里面：环境给了值不等于有人读它。
-func Needs(envs []config.Environment, cases []suite.Case, s Set) map[string]Need {
+func Needs(cfg *config.Config, envs []config.Environment, cases []suite.Case, s Set) map[string]Need {
 	out := map[string]Need{}
 	for _, c := range cases {
 		declared := map[string]bool{}
@@ -236,12 +237,12 @@ func Needs(envs []config.Environment, cases []suite.Case, s Set) map[string]Need
 		if !s.Applies(e.ID) {
 			continue
 		}
-		who := Identify(e, s)
-		tmpls := []string{who.ClientID, who.Username}
-		if who.Username == "" {
-			tmpls = append(tmpls, e.Connect.CredentialRef) // 旧的凭据别名，见 spec §7.12
+		cl, ok := cfg.Client(Identify(cfg, e, s).ClientID)
+		if !ok {
+			continue
 		}
-		if w := e.Connect.Will; w != nil {
+		tmpls := []string{cl.ClientID, cl.Username}
+		if w := cl.Will; w != nil {
 			tmpls = append(tmpls, w.Topic, w.Payload) // 遗嘱常带设备 SN
 		}
 		for _, tmpl := range tmpls {
@@ -281,10 +282,10 @@ func UnusedKeys(s Set, needs map[string]Need) []string {
 
 // CheckKeys is UnusedKeys of every set as warnings, for the command line,
 // where the files are written by hand and a typo is likely.
-func CheckKeys(sets []Set, envs []config.Environment, cases []suite.Case) []string {
+func CheckKeys(cfg *config.Config, sets []Set, cases []suite.Case) []string {
 	var warnings []string
 	for _, s := range sets {
-		for _, k := range UnusedKeys(s, Needs(envs, cases, s)) {
+		for _, k := range UnusedKeys(s, Needs(cfg, cfg.Environments, cases, s)) {
 			warnings = append(warnings, msgUnusedKey(s.ID, k))
 		}
 	}

@@ -70,16 +70,16 @@ func TestLoadDuplicateIDWarns(t *testing.T) {
 func TestCheckUnknownKey(t *testing.T) {
 	cases := []suite.Case{{ID: "c1", Inputs: []suite.Input{{Name: "sn"}}}}
 	sets := []Set{{ID: "s1", Params: map[string]string{"SN": "x"}}}
-	w := CheckKeys(sets, nil, cases)
+	w := CheckKeys(&config.Config{}, sets, cases)
 	if len(w) != 1 || !strings.Contains(w[0], "SN") || !strings.Contains(w[0], "s1") {
 		t.Errorf("warnings = %v", w)
 	}
 }
 
 func TestCheckKeyUsedOnlyByConnect(t *testing.T) {
-	envs := []config.Environment{{ID: "us", Connect: config.ConnectParams{CredentialRef: "{{params.account}}"}}}
-	sets := []Set{{ID: "s1", Environments: map[string]map[string]string{"us": {"account": "a"}}}}
-	if w := CheckKeys(sets, envs, nil); len(w) != 0 {
+	cfg := idCfg()
+	sets := []Set{{ID: "s1", Client: "qa", Environments: map[string]map[string]string{"us": {"account": "a"}}}}
+	if w := CheckKeys(cfg, sets, nil); len(w) != 0 {
 		t.Errorf("warnings = %v", w)
 	}
 }
@@ -87,7 +87,7 @@ func TestCheckKeyUsedOnlyByConnect(t *testing.T) {
 func TestCheckKeyUsedOnlyInCaseTemplate(t *testing.T) {
 	cases := []suite.Case{{ID: "c1", Steps: []suite.Step{{Publish: suite.Publish{Topic: "{{params.topicPrefix}}/x"}}}}}
 	sets := []Set{{ID: "s1", Params: map[string]string{"topicPrefix": "cn"}}}
-	if w := CheckKeys(sets, nil, cases); len(w) != 0 {
+	if w := CheckKeys(&config.Config{}, sets, cases); len(w) != 0 {
 		t.Errorf("warnings = %v", w)
 	}
 }
@@ -179,11 +179,11 @@ func TestNeedsCoversInputsStepTemplatesAndConnect(t *testing.T) {
 			Steps: []suite.Step{{Publish: suite.Publish{Topic: "{{params.topicPrefix}}/{{params.sn}}"}}}},
 		{ID: "c2", Steps: []suite.Step{{Publish: suite.Publish{Payload: "{{params.topicPrefix.x}}"}}}},
 	}
-	envs := []config.Environment{{ID: "us", Connect: config.ConnectParams{CredentialRef: "{{params.account}}"}}}
-	n := Needs(envs, cases, Set{})
+	cfg := idCfg()
+	n := Needs(cfg, cfg.Environments[:1], cases, Set{Client: "qa"})
 
-	if len(n) != 4 {
-		t.Fatalf("want fw sn topicPrefix account, got %v", n)
+	if len(n) != 5 {
+		t.Fatalf("want fw sn topicPrefix account region, got %v", n)
 	}
 	if n["fw"].Default != "2.0" || n["fw"].About != "固件" || n["fw"].Required {
 		t.Errorf("fw = %+v", n["fw"])
@@ -202,19 +202,10 @@ func TestNeedsCoversInputsStepTemplatesAndConnect(t *testing.T) {
 
 // 一个只有环境 params 给、没有用例或连接读的键，参数集再给它也没人用。
 func TestCheckKeyGivenOnlyByEnvParamsIsUnused(t *testing.T) {
-	envs := []config.Environment{{ID: "us", Params: map[string]string{"region": "n"}}}
+	cfg := &config.Config{Environments: []config.Environment{{ID: "us", Params: map[string]string{"region": "n"}}}}
 	cases := []suite.Case{{ID: "c1"}}
 	sets := []Set{{ID: "s1", Params: map[string]string{"region": "s"}}}
-	if w := CheckKeys(sets, envs, cases); len(w) != 1 {
+	if w := CheckKeys(cfg, sets, cases); len(w) != 1 {
 		t.Errorf("warnings = %v", w)
-	}
-}
-
-func TestNeedsCoversWillTemplates(t *testing.T) {
-	env := config.Environment{ID: "e1", Connect: config.ConnectParams{Host: "h", Port: 1, Protocol: "5",
-		Will: &config.WillParams{Topic: "d/{{params.region}}", Payload: "{{params.sn}}"}}}
-	n := Needs([]config.Environment{env}, nil, Set{ID: "s"})
-	if !n["sn"].Connects["e1"] || !n["region"].Connects["e1"] {
-		t.Errorf("遗嘱里引用的参数应算连接需要: %+v", n)
 	}
 }
