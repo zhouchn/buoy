@@ -135,6 +135,76 @@ func draftOfConnect(p config.ConnectParams) connDraft {
 	return d
 }
 
+// draftOfEndpoint is the form for ep's address: transport, host, port,
+// path and how the broker is verified.
+func draftOfEndpoint(ep config.Endpoint) connDraft {
+	p := config.ConnectParams{Transport: ep.Transport, Host: ep.Host, Port: ep.Port, Path: ep.Path, Protocol: "3.1.1"}
+	if ep.TLS != nil {
+		p.TLS = &config.TLSParams{CAFile: ep.TLS.CAFile, Insecure: ep.TLS.Insecure}
+	}
+	d := draftOfConnect(p)
+	if ep.Host == "" {
+		d.port = connDefaultPorts[d.transport]
+	}
+	return d
+}
+
+// endpoint is ep with d's address: the address checked as a concrete one
+// (an endpoint never reads a parameter).
+func (d connDraft) endpoint(ep config.Endpoint) (config.Endpoint, error) {
+	d.protocol, d.clientID, d.username, d.cred = 0, "", "", "" // 0 是 3.1.1：没有 v5 字段可校验
+	d.certFile, d.keyFile = "", ""
+	d.keepAlive, d.clean, d.expiry, d.receiveMax, d.maxPacket, d.topicAliasMax = "", true, "", "", "", ""
+	d.reqResponse, d.reqProblem = false, true
+	d.willTopic, d.willPayload, d.userProps = "", "", ""
+	p, _, err := d.apply(formConcrete)
+	if err != nil {
+		return ep, err
+	}
+	ep.Transport, ep.Host, ep.Port, ep.Path, ep.TLS = p.Transport, p.Host, p.Port, p.Path, nil
+	if t := p.TLS; t != nil && (t.CAFile != "" || t.Insecure) {
+		ep.TLS = &config.ServerTLS{CAFile: t.CAFile, Insecure: t.Insecure}
+	}
+	return ep, nil
+}
+
+// draftOfClient is the form for cl's identity: protocol, client ID, user
+// name, certificate pair, session, will and MQTT 5 properties.
+func draftOfClient(cl config.Client) connDraft {
+	p := config.ConnectParams{Transport: config.TransportMQTTS, Host: "x", Port: 1, Protocol: cl.Protocol,
+		ClientID: cl.ClientID, Username: cl.Username, Session: cl.Session, Will: cl.Will, V5: cl.V5}
+	if p.Protocol == "" {
+		p.Protocol = "5"
+	}
+	if cl.TLS != nil {
+		p.TLS = &config.TLSParams{CertFile: cl.TLS.CertFile, KeyFile: cl.TLS.KeyFile}
+	}
+	d := draftOfConnect(p)
+	d.host, d.port = "", ""
+	return d
+}
+
+// client is cl with d's identity, and how many MQTT 5 fields were cleared
+// because the protocol is 3.1.1.
+func (d connDraft) client(cl config.Client) (config.Client, int, error) {
+	for i, t := range connTransports {
+		if t == config.TransportMQTTS {
+			d.transport = i
+		}
+	}
+	d.host, d.port, d.path, d.caFile, d.insecure, d.cred = "x", "1", "", "", false, ""
+	p, cleared, err := d.apply(formTemplates)
+	if err != nil {
+		return cl, 0, err
+	}
+	cl.Protocol, cl.ClientID, cl.Username = p.Protocol, p.ClientID, p.Username
+	cl.Session, cl.Will, cl.V5, cl.TLS = p.Session, p.Will, p.V5, nil
+	if t := p.TLS; t != nil && (t.CertFile != "" || t.KeyFile != "") {
+		cl.TLS = &config.ClientTLS{CertFile: t.CertFile, KeyFile: t.KeyFile}
+	}
+	return cl, cleared, nil
+}
+
 // apply is d as config.ConnectParams, how many MQTT 5 fields were cleared
 // because the protocol is 3.1.1, or a fieldError naming what cannot be
 // taken — by its YAML path (config.FieldError's), the key the form outlines.
@@ -293,16 +363,16 @@ const (
 )
 
 // connectForm starts the connect params form over d, in mode; errField is
-// the field to outline red. The caller draws its basic rows, then its own
-// (the password), then its advanced groups.
+// the field to outline red. An endpoint's form draws address; a client's
+// draws identity, then its own rows (the password), then advanced.
 func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGroups, mode connFormMode, disabled bool, errField string) connectForm {
 	return connectForm{a: a, c: c, key: key, d: d, open: open, mode: mode, disabled: disabled, errField: errField}
 }
 
-// connectForm is one connect form being drawn, in two parts the caller puts
-// its own rows between: basic, the rows always shown, and advanced, the
-// folded groups. 密码由调用方放在两段之间、紧跟用户名：环境和连接把密码存在
-// 不同的键下，表单不管；原来它挂在整张表单最后，和用户名隔着三个折叠组。
+// connectForm is one connect form being drawn: an endpoint's address, or a
+// client's identity and advanced groups with the caller's own rows between.
+// 密码由调用方放在两段之间、紧跟用户名：原来它挂在整张表单最后，和用户名
+// 隔着三个折叠组。
 type connectForm struct {
 	a        *app
 	c        *ui.Context
@@ -338,15 +408,14 @@ func (f connectForm) rows() formRows {
 	return formRows{a: f.a, c: f.c, disabled: f.disabled, outline: f.outline}
 }
 
-// basic draws the rows always shown: protocol, transport, address, path
-// (ws), client ID, user name.
-func (f connectForm) basic() {
-	a, c, d, k, outline, disabled, mode := f.a, f.c, f.d, f.k, f.outline, f.disabled, f.mode
+// address draws an endpoint's rows: transport, address, path (ws), and for
+// mqtts and wss how the broker is verified.
+func (f connectForm) address() {
+	a, c, d, k, outline, disabled := f.a, f.c, f.d, f.k, f.outline, f.disabled
 	t := c.Theme()
+	rows := f.rows()
 	ws := connTransports[d.transport] == config.TransportWS || connTransports[d.transport] == config.TransportWSS
-	a.connRow(c, msgEnvProtocol(), func() {
-		widget.Segmented(k("proto"), a.t(), &d.protocol, "MQTT 3.1.1", "MQTT 5").Label(msgEnvProtocol()).Disabled(disabled)
-	})
+	secure := connTransports[d.transport] == config.TransportMQTTS || connTransports[d.transport] == config.TransportWSS
 	a.connRow(c, "传输", func() {
 		old := d.transport
 		widget.Segmented(k("trans"), a.t(), &d.transport, connTransports...).Label("传输").Disabled(disabled)
@@ -372,6 +441,21 @@ func (f connectForm) basic() {
 			outline(widget.TextInput(k("path"), a.t(), &d.path).Grow(1).MinWidth(0).Placeholder(config.DefaultWSPath).Label("路径").Disabled(disabled), "path")
 		})
 	}
+	if secure {
+		rows.text(k("ca"), "CA 证书", &d.caFile, msgDefault("系统信任链"), "tlsOptions.caFile")
+		a.connRow(c, "", func() {
+			ui.Checkbox(k("insecure"), &d.insecure, "跳过证书校验（只用于自签名的测试环境）").Disabled(disabled)
+		})
+	}
+}
+
+// identity draws a client's rows always shown: protocol, client ID, user
+// name. The caller puts the password right after them.
+func (f connectForm) identity() {
+	a, c, d, k, outline, disabled, mode := f.a, f.c, f.d, f.k, f.outline, f.disabled, f.mode
+	a.connRow(c, msgEnvProtocol(), func() {
+		widget.Segmented(k("proto"), a.t(), &d.protocol, "MQTT 3.1.1", "MQTT 5").Label(msgEnvProtocol()).Disabled(disabled)
+	})
 	a.connRow(c, msgEnvClientID(), func() {
 		ph := msgDefault("自动生成")
 		if mode == formTemplates {
@@ -388,29 +472,26 @@ func (f connectForm) basic() {
 	})
 }
 
-// advanced draws the folded groups: TLS certificates (mqtts, wss), session,
-// will, MQTT 5 properties.
+// advanced draws a client's folded groups: certificate pair (mutual TLS,
+// used on mqtts and wss endpoints), session, will, MQTT 5 properties.
 func (f connectForm) advanced() {
 	a, c, d, k, hint, disabled, open, key, mode := f.a, f.c, f.d, f.k, f.hint, f.disabled, f.open, f.key, f.mode
 	rows := f.rows()
 	v5 := envProtocols[d.protocol] == "5"
-	secure := connTransports[d.transport] == config.TransportMQTTS || connTransports[d.transport] == config.TransportWSS
 	ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
-		if secure {
-			ui.Divider(c)
-			ui.Collapsible(k("adv-tls"), "TLS", &open.tls, func() {
-				a.connGroup(c, func() {
-					rows.text(k("ca"), "CA 证书", &d.caFile, msgDefault("系统信任链"), "tlsOptions.caFile")
-					rows.text(k("cert"), "客户端证书", &d.certFile, "双向认证时填", "tlsOptions.certFile")
-					rows.text(k("key"), "客户端私钥", &d.keyFile, "", "tlsOptions.keyFile")
-					// 格式说明不是默认值，不进框：三个文件都一样，写一次。
-					rows.note(msgCertPathNote())
-					a.connRow(c, "", func() {
-						ui.Checkbox(k("insecure"), &d.insecure, "跳过证书校验（只用于自签名的测试环境）").Disabled(disabled)
-					})
-				})
-			})
+		cert := "双向 TLS 证书"
+		if strings.TrimSpace(d.certFile) == "" {
+			cert += " · 未设置"
 		}
+		ui.Divider(c)
+		ui.Collapsible(k("adv-tls"), cert, &open.tls, func() {
+			a.connGroup(c, func() {
+				rows.text(k("cert"), "客户端证书", &d.certFile, "双向认证时填", "tlsOptions.certFile")
+				rows.text(k("key"), "客户端私钥", &d.keyFile, "", "tlsOptions.keyFile")
+				// 格式说明不是默认值，不进框：两个文件都一样，写一次。
+				rows.note(msgCertPathNote())
+			})
+		})
 
 		clean := "Clean Session"
 		if v5 {

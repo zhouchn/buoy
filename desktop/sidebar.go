@@ -69,6 +69,7 @@ var sidebarItems = []sidebarItem{
 	{"reports", "矩阵"},
 	{"connect", "工作台"},
 	{"cases", "用例"},
+	{"catalog", "连接信息"},
 }
 
 // sidebarNav is the upper half: the three sections. It is as tall as its
@@ -97,6 +98,8 @@ func (a *app) sectionList(c *ui.Context) {
 			a.mockCaseList(c)
 		case "reports":
 			a.matrixList(c)
+		case "catalog":
+			a.catalogList(c)
 		}
 	})
 }

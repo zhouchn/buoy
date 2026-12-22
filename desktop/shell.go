@@ -40,6 +40,7 @@ func (a *app) view(c *ui.Context) {
 	// 所以视图读 a.cells 时不会和引擎的 goroutine 撞上。
 	a.drainRun()
 	a.drainHealth()
+	a.drainProbe()
 	// 连接页的会话在各自的 goroutine 里收发；它们报的事在这里折进界面。
 	// invalidate 每帧存一份：会话从后台调它，不能去读这里正在改写的
 	// a.services。
@@ -479,6 +480,8 @@ func (a *app) main(c *ui.Context) {
 		a.reportSection(c)
 	case "cases":
 		a.mockCasesView(c)
+	case "catalog":
+		a.catalogPage(c)
 	default:
 		a.reportSection(c)
 	}

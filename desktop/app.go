@@ -126,6 +126,8 @@ type app struct {
 	envEdit envEditing
 	// delAsk is the delete waiting for a yes, whichever page asked it.
 	delAsk deleteAsk
+	// catalog is the 连接信息 page.
+	catalog catalogState
 	// notice is what the window says once and waits for 知道了 on — the
 	// report of converting old connection settings.
 	notice noticeDialog
