@@ -7,85 +7,38 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // ---------------------------------------------------------------------------
-// 参数集表格最上面的三行：连接身份（spec §7.12）
+// 参数集表格最上面的一行：客户端
 //
-// Client ID、用户名、密码每个参数集都有，不靠环境写模板才冒出来。前两行和
-// 参数一样分层（环境 → 参数集所有环境 → 参数集按环境），交互也一样：横跨的
-// 一格是「所有环境」那一层，一列一格是按环境的值，悬停时切换。密码跟着用户名
-// 走：哪一层给了用户名，就用哪一层存的密码；它的格子从不显示明文。
+// 原来是 Client ID、用户名、密码三行，各自按层合并，密码跟着用户名走。三样
+// 拆开分层，就会出现「A 层的用户名配 B 层的密码」。现在身份是一个客户端（连接
+// 信息页里定义），整个按层取：环境默认 → 参数集所有环境 → 参数集按环境。和参
+// 数一样，横跨的一格是「所有环境」那一层，一列一格是按环境点名，悬停时切换。
+// 每一格是一个下拉，只列允许这个环境接入点的客户端。
 // ---------------------------------------------------------------------------
 
-func msgIdentityLabel(f paramset.IdentityField) string {
-	if f == paramset.UsernameField {
-		return "用户名"
-	}
-	return "Client ID"
+func msgClientRowLabel() string { return "客户端" }
+func msgClientRowHint() string {
+	return "连 broker 用哪个客户端（连接信息页里定义）。三层都没给就匿名连接、自动生成 Client ID"
 }
-func msgIdentityHint(f paramset.IdentityField) string {
-	if f == paramset.UsernameField {
-		return "连 broker 用的用户名，可写 {{params.x}}；三层都没给就匿名连接"
-	}
-	return "连 broker 用的 Client ID，可写 {{params.sn}}-buoy；三层都没给就自动生成"
-}
-func msgPasswordLabel() string { return "密码" }
 func msgFromAllEnvs() string   { return "所有环境" }
-func msgPasswordHint() string {
-	return "跟着用户名走：哪一层给了用户名，就用哪一层的密码。只存在本机，不进参数集文件"
-}
-func msgAutoClientIDCell() string  { return "自动生成" }
-func msgAnonymousCell() string     { return "匿名" }
-func msgPasswordSetCell() string   { return "•••• 已设置" }
-func msgPasswordUnsetCell() string { return "未设置" }
-func msgPasswordInDrawer() string {
-	return "用户名是环境给的，密码在环境抽屉里设置"
+func msgAnonymousCell() string { return "匿名" }
+func msgNoSetClient() string   { return "不指定（用下一层的）" }
+func msgPasswordLabel() string { return "密码" }
+func msgPickClient(env string) string {
+	if env == "" {
+		return "所有环境的客户端"
+	}
+	return env + " 的客户端"
 }
 func msgProtectedSkipsShared(envs []string) string {
 	return "受保护环境 " + strings.Join(envs, "、") + " 不用这一格：生产身份要按环境点名给"
 }
-func msgPasswordsDiffer() string {
-	return "各环境的密码不一样，合并不了：先把它们改成一样"
-}
-func msgEditIdentity(f paramset.IdentityField, env string) string {
-	return msgEditCell(msgIdentityLabel(f), env)
-}
-func msgEditPassword(env string) string {
-	if env == "" {
-		return "设置密码"
-	}
-	return "设置 " + env + " 的密码"
-}
-
-// idRow is one of the three identity rows.
-type idRow int
-
-const (
-	rowClientID idRow = iota
-	rowUsername
-	rowPassword
-)
-
-// idRef is one identity cell: a row and an environment, env "" for the
-// cell that spans every column.
-type idRef struct {
-	row idRow
-	env string
-}
-
-func fieldOf(r idRow) paramset.IdentityField {
-	if r == rowUsername {
-		return paramset.UsernameField
-	}
-	return paramset.ClientIDField
-}
-
-func rowOf(f paramset.IdentityField) idRow {
-	if f == paramset.UsernameField {
-		return rowUsername
-	}
-	return rowClientID
+func msgClientsDiffer() string {
+	return "各环境点名的客户端不一样，合并不了：先把它们改成一样"
 }
 
 // applicable is the environments set runs on, in column order.
@@ -99,61 +52,47 @@ func applicable(envs []config.Environment, set paramset.Set) []config.Environmen
 	return out
 }
 
-// whoField is field f of w and the layer it came from.
-func whoField(w paramset.Who, f paramset.IdentityField) (string, paramset.Layer) {
-	if f == paramset.UsernameField {
-		return w.Username, w.UsernameFrom
-	}
-	return w.ClientID, w.ClientIDFrom
-}
-
-// identityShared reports whether row f is one cell spanning every column:
-// the set gives f on every environment and on none by itself, or gives it
-// nowhere and every environment falls back to the same.
-func identityShared(set paramset.Set, f paramset.IdentityField, envs []config.Environment) bool {
-	on := applicable(envs, set)
-	for _, e := range on {
-		if set.IdentityValue(f, e.ID) != "" {
-			return false
-		}
-	}
-	if set.IdentityValue(f, "") != "" {
-		return true
-	}
-	for i := 1; i < len(on); i++ {
-		a, _ := whoField(paramset.Identify(on[0], set), f)
-		b, _ := whoField(paramset.Identify(on[i], set), f)
-		if a != b {
+// clientShared reports whether the client row is one cell spanning every
+// column: the set names no client on any environment by itself.
+func clientShared(set paramset.Set, envs []config.Environment) bool {
+	for _, e := range applicable(envs, set) {
+		if set.ClientsByEnv[e.ID] != "" {
 			return false
 		}
 	}
 	return true
 }
 
-// identityFallback is what a cell of row f the set gives nothing shows: the
-// value it will get on e and where from, or that it is generated or
-// anonymous.
-func identityFallback(f paramset.IdentityField, w paramset.Who) cellText {
-	v, from := whoField(w, f)
-	switch from {
-	case paramset.FromSet:
-		return cellText{text: v, tone: toneMuted, tag: msgFromAllEnvs(), value: v}
-	case paramset.FromEnv:
-		return cellText{text: v, tone: toneMuted, tag: msgFromEnv(), value: v}
+// clientName is client id as shown, the ID itself when there is no such
+// client (a reference the checks already report).
+func clientName(cfg *config.Config, id string) string {
+	if cl, ok := cfg.Client(id); ok {
+		return cl.DisplayName()
 	}
-	if f == paramset.UsernameField {
+	return id
+}
+
+// pickText is what a client cell shows for p: the client, muted and tagged
+// with its layer when it falls back from below 这个环境 — or 匿名.
+func pickText(cfg *config.Config, p paramset.Pick) cellText {
+	switch p.From {
+	case paramset.FromNone:
 		return cellText{text: msgAnonymousCell(), tone: toneMuted}
+	case paramset.FromEnv:
+		return cellText{text: clientName(cfg, p.ClientID), tone: toneMuted, tag: msgFromEnv()}
+	case paramset.FromSet:
+		return cellText{text: clientName(cfg, p.ClientID), tone: toneMuted, tag: msgFromAllEnvs()}
 	}
-	return cellText{text: msgAutoClientIDCell(), tone: toneMuted}
+	return cellText{text: clientName(cfg, p.ClientID)}
 }
 
 // protectedNote is the note on a spanning cell whose value the protected
 // environments among envs do not take; "" when none of them is protected.
-func protectedNote(set paramset.Set, envs []config.Environment) string {
+func (a *app) protectedNote(set paramset.Set, envs []config.Environment) string {
 	var names []string
 	for _, e := range applicable(envs, set) {
-		if e.Protected {
-			names = append(names, envHeaderLabel(e))
+		if a.lib.Cfg.Protected(e) {
+			names = append(names, envHeaderLabel(a.lib.Cfg, e))
 		}
 	}
 	if len(names) == 0 {
@@ -162,14 +101,29 @@ func protectedNote(set paramset.Set, envs []config.Environment) string {
 	return msgProtectedSkipsShared(names)
 }
 
-// identityRows are the three identity rows at the top of set's table, each
-// followed by a divider.
+// clientsFor is the clients that may connect to the endpoint of every one
+// of envs, by name order of the file.
+func clientsFor(cfg *config.Config, envs []config.Environment) []config.Client {
+	var out []config.Client
+	for _, cl := range cfg.Clients {
+		ok := true
+		for _, e := range envs {
+			if !cl.Allows(e.Endpoint) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			out = append(out, cl)
+		}
+	}
+	return out
+}
+
+// identityRows is the client row at the top of set's table, followed by a
+// divider.
 func (a *app) identityRows(c *ui.Context, set paramset.Set, editable bool, envs []config.Environment, divider func()) {
-	a.identityRow(c, set, paramset.ClientIDField, editable, envs)
-	divider()
-	a.identityRow(c, set, paramset.UsernameField, editable, envs)
-	divider()
-	a.passwordRow(c, set, editable, envs)
+	a.clientRow(c, set, editable, envs)
 	divider()
 }
 
@@ -186,24 +140,30 @@ func (a *app) notApplicableCell(c *ui.Context) {
 		FontSize(a.t().Text.Body).TextColor(c.Theme().TextMuted).SingleLine()
 }
 
-// identityRow is the Client ID or 用户名 row.
-func (a *app) identityRow(c *ui.Context, set paramset.Set, f paramset.IdentityField, editable bool, envs []config.Environment) {
-	shared := identityShared(set, f, envs)
+// clientRow is the 客户端 row.
+func (a *app) clientRow(c *ui.Context, set paramset.Set, editable bool, envs []config.Environment) {
+	cfg := a.lib.Cfg
+	shared := clientShared(set, envs)
 	row := ui.Row(c).AlignItems(ui.Center)
-	editing := a.paramSets.idCell != nil && a.paramSets.idCell.row == rowOf(f)
-	gives := set.IdentityValue(f, "") != "" || !shared
-	showSwitch := editable && gives && (row.Hovered() || editing)
+	gives := set.Client != "" || !shared
+	showSwitch := editable && gives && row.Hovered()
 	row.Children(func() {
-		a.identityLabel(c, msgIdentityLabel(f), msgIdentityHint(f))
+		a.identityLabel(c, msgClientRowLabel(), msgClientRowHint())
 		a.colLine(c)
 		if shared {
-			show := cellText{}
-			if v := set.IdentityValue(f, ""); v != "" {
-				show = cellText{text: v, note: protectedNote(set, envs)}
-			} else if on := applicable(envs, set); len(on) > 0 {
-				show = identityFallback(f, paramset.Identify(on[0], set))
+			var open []config.Environment
+			for _, e := range applicable(envs, set) {
+				if !cfg.Protected(e) {
+					open = append(open, e)
+				}
 			}
-			a.identityCell(c, set, idRef{row: rowOf(f)}, show, sharedWidth(len(envs)), editable)
+			show := cellText{}
+			if set.Client != "" {
+				show = cellText{text: clientName(cfg, set.Client), note: a.protectedNote(set, envs)}
+			} else if on := applicable(envs, set); len(on) > 0 {
+				show = pickText(cfg, paramset.Identify(cfg, on[0], set))
+			}
+			a.clientCell(c, set, "", show, clientsFor(cfg, open), sharedWidth(len(envs)), editable)
 		} else {
 			for i, e := range envs {
 				if i > 0 {
@@ -213,17 +173,14 @@ func (a *app) identityRow(c *ui.Context, set paramset.Set, f paramset.IdentityFi
 					a.notApplicableCell(c)
 					continue
 				}
-				show := identityFallback(f, paramset.Identify(e, set))
-				if v := set.IdentityValue(f, e.ID); v != "" {
-					show = cellText{text: v}
-				}
-				a.identityCell(c, set, idRef{row: rowOf(f), env: e.ID}, show, paramEnvColumnWidth, editable)
+				show := pickText(cfg, paramset.Identify(cfg, e, set))
+				a.clientCell(c, set, e.ID, show, clientsFor(cfg, []config.Environment{e}), paramEnvColumnWidth, editable)
 			}
 		}
 		colGap(c)
 		if showSwitch {
-			a.modeSwitch(c, "id-mode-"+msgIdentityLabel(f), msgIdentityLabel(f), shared, false, func(toShared bool) {
-				a.switchIdentity(set, f, toShared, envs)
+			a.modeSwitch(c, "id-mode-client", msgClientRowLabel(), shared, false, func(toShared bool) {
+				a.switchClient(set, toShared, envs)
 			})
 			ui.Column(c).Width(paramColumnGap + paramMenuWidth).Shrink(0)
 		} else {
@@ -232,134 +189,68 @@ func (a *app) identityRow(c *ui.Context, set paramset.Set, f paramset.IdentityFi
 	})
 }
 
-// identityCell is one Client ID or 用户名 value. Clicked, its input starts
-// from what the cell will get, as a parameter's does; committing that
-// unchanged gives nothing.
-func (a *app) identityCell(c *ui.Context, set paramset.Set, ref idRef, show cellText, w float32, editable bool) {
-	e := &a.paramSets
-	f := fieldOf(ref.row)
-	if e.idCell != nil && *e.idCell == ref {
-		switch a.inPlaceInput(c, "id-cell-"+msgIdentityLabel(f)+"@"+ref.env, "", &e.idDraft, cellBox, &e.idEdit, func(in ui.Element) {
-			in.Width(w).Label(msgEditIdentity(f, ref.env))
-		}) {
-		case editCancel:
-			e.idCell = nil
-		case editCommit, editEmpty:
-			if a.commitIdentity(set, f, ref.env, e.idDraft, show) {
-				e.idCell = nil
-			}
-		}
+// clientCell is one client cell: a dropdown of choices, the first of which
+// names nothing on this layer.
+func (a *app) clientCell(c *ui.Context, set paramset.Set, env string, show cellText, choices []config.Client, w float32, editable bool) {
+	t := c.Theme()
+	if !editable {
+		a.displayCell(c, "id-client@"+env, msgPickClient(env), show, w, false, nil)
 		return
 	}
-	a.displayCell(c, "id-btn-"+msgIdentityLabel(f)+"@"+ref.env, msgEditIdentity(f, ref.env), show, w, editable, func() {
-		e.stopTyping()
-		start := set.IdentityValue(f, ref.env)
-		if start == "" {
-			start = show.value
-		}
-		r := ref
-		e.idCell, e.idDraft, e.idEdit = &r, start, inPlaceEdit{}
-	})
-}
-
-// commitIdentity gives field f of set the value typed on env ("" for every
-// environment) and reports whether the input can close. Clearing a user
-// name forgets the password that went with it.
-func (a *app) commitIdentity(set paramset.Set, f paramset.IdentityField, env, draft string, show cellText) bool {
-	draft = strings.TrimSpace(draft)
-	given := set.IdentityValue(f, env) != ""
-	if !given && (draft == "" || draft == show.value) {
-		return true // 什么都没填，或原样提交了本来就会用的值
+	current := set.Client
+	if env != "" {
+		current = set.ClientsByEnv[env]
 	}
-	if !a.saveSet(set.WithIdentity(f, env, draft)) {
-		return false
-	}
-	if f == paramset.UsernameField && draft == "" {
-		if err := a.deletePassword(setLayerKey(set.ID, env)); err != nil {
-			a.paramSets.saveErr = err.Error()
+	pick := func(id string) func() {
+		return func() {
+			if id != current {
+				a.saveSet(set.WithClient(env, id))
+			}
 		}
 	}
-	return true
-}
-
-// setLayerKey is the password key of the set's layer on env, or of its
-// every-environment layer when env is "".
-func setLayerKey(setID, env string) string {
-	if env == "" {
-		return paramset.SetPasswordKey(setID)
+	items := []widget.MenuItem{{Key: "none", Label: msgNoSetClient(), Checked: current == "", Do: pick("")}}
+	for _, cl := range choices {
+		items = append(items, widget.MenuItem{Key: cl.ID, Label: cl.DisplayName(), Checked: cl.ID == current, Do: pick(cl.ID)})
 	}
-	return paramset.SetEnvPasswordKey(setID, env)
+	key := "id-client@" + env
+	b := widget.QuietButton(c.Key(key), a.t(), "").Width(w).Label(msgPickClient(env))
+	b.Children(func() { a.cellContent(c, show, t) })
+	widget.MenuButton(c, a.t(), &a.dropdownState, key, b, widget.MenuSpec{Title: msgPickClient(env), KeyPrefix: key + "-item-", Items: items})
 }
 
-// switchIdentity turns row f between one value for every environment and
-// one per environment, the password of a user name moving with it. Protected
-// environments are left as they are: the every-environment layer is not
-// theirs.
+// switchClient turns the client row between one client for every
+// environment and one per environment. Protected environments are left as
+// they are: the every-environment layer is not theirs.
 //
-// 按环境 → 共用只在各环境的值一样（用户名的话密码也一样）时做：不一样就得
-// 扔掉别的，那要用户自己先改成一样。
-func (a *app) switchIdentity(set paramset.Set, f paramset.IdentityField, toShared bool, envs []config.Environment) {
+// 按环境 → 共用只在各环境点名的客户端一样时做：不一样就得扔掉别的，那要
+// 用户自己先改成一样。
+func (a *app) switchClient(set paramset.Set, toShared bool, envs []config.Environment) {
 	var open []config.Environment
 	for _, e := range applicable(envs, set) {
-		if !e.Protected {
+		if !a.lib.Cfg.Protected(e) {
 			open = append(open, e)
 		}
 	}
 	next := set
 	if !toShared {
-		v := set.IdentityValue(f, "")
 		for _, e := range open {
-			next = next.WithIdentity(f, e.ID, v)
+			next = next.WithClient(e.ID, set.Client)
 		}
-		next = next.WithIdentity(f, "", "")
-		if !a.saveSet(next) {
-			return
-		}
-		if f == paramset.UsernameField {
-			from := paramset.SetPasswordKey(set.ID)
-			for _, e := range open {
-				a.reportErr(a.copyPassword(from, paramset.SetEnvPasswordKey(set.ID, e.ID), false))
-			}
-			a.reportErr(a.deletePassword(from))
-		}
+		a.saveSet(next.WithClient("", ""))
 		return
 	}
 	if len(open) == 0 {
 		return
 	}
-	v := set.IdentityValue(f, open[0].ID)
-	var pw string
-	var hasPW bool
-	for i, e := range open {
-		if set.IdentityValue(f, e.ID) != v {
-			a.paramSets.saveErr = msgCannotMakeShared()
+	v := set.ClientsByEnv[open[0].ID]
+	for _, e := range open {
+		if set.ClientsByEnv[e.ID] != v {
+			a.paramSets.saveErr = msgClientsDiffer()
 			return
 		}
-		if f == paramset.UsernameField {
-			p, err := a.passwords().Get(paramset.SetEnvPasswordKey(set.ID, e.ID))
-			if i == 0 {
-				pw, hasPW = p, err == nil
-			} else if (err == nil) != hasPW || p != pw {
-				a.paramSets.saveErr = msgPasswordsDiffer()
-				return
-			}
-		}
+		next = next.WithClient(e.ID, "")
 	}
-	for _, e := range open {
-		next = next.WithIdentity(f, e.ID, "")
-	}
-	next = next.WithIdentity(f, "", v)
-	if !a.saveSet(next) {
-		return
-	}
-	if f == paramset.UsernameField {
-		if hasPW {
-			a.reportErr(a.setPassword(paramset.SetPasswordKey(set.ID), pw, false))
-		}
-		for _, e := range open {
-			a.reportErr(a.deletePassword(paramset.SetEnvPasswordKey(set.ID, e.ID)))
-		}
-	}
+	a.saveSet(next.WithClient("", v))
 }
 
 // reportErr shows err over the table, if there is one.
@@ -369,135 +260,38 @@ func (a *app) reportErr(err error) {
 	}
 }
 
-// passwordCell is what a password cell needs: the key of the password that
-// goes with the user name there, where that user name came from, and
-// whether the environment is protected.
-type passwordCell struct {
-	key       string
-	from      paramset.Layer
-	protected bool
-}
-
-// passwordRow is the 密码 row. Its cells follow the 用户名 row: one
-// spanning cell when the set gives the user name on every environment,
-// otherwise one per environment.
-func (a *app) passwordRow(c *ui.Context, set paramset.Set, editable bool, envs []config.Environment) {
-	on := applicable(envs, set)
-	anonymous := true
-	for _, e := range on {
-		if paramset.Identify(e, set).Username != "" {
-			anonymous = false
+// cellContent is a cell's text, tone, note and tag.
+func (a *app) cellContent(c *ui.Context, show cellText, t *ui.Theme) {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
+		tx := ui.Text(c, show.text).FontSize(a.t().Text.Body).SingleLine().Shrink(1).MinWidth(0)
+		switch show.tone {
+		case toneMuted:
+			tx.TextColor(t.TextMuted)
+		case toneWarn:
+			tx.TextColor(t.Warning)
 		}
-	}
-	spans := identityShared(set, paramset.UsernameField, envs) &&
-		(set.IdentityValue(paramset.UsernameField, "") != "" || anonymous)
-	ui.Row(c).AlignItems(ui.Center).Children(func() {
-		a.identityLabel(c, msgPasswordLabel(), msgPasswordHint())
-		a.colLine(c)
-		if spans {
-			pc := passwordCell{}
-			if !anonymous {
-				pc = passwordCell{key: paramset.SetPasswordKey(set.ID), from: paramset.FromSet}
-			}
-			a.passwordValueCell(c, idRef{row: rowPassword}, pc, protectedNote(set, envs), sharedWidth(len(envs)), editable)
-		} else {
-			for i, e := range envs {
-				if i > 0 {
-					a.colLine(c)
-				}
-				if !set.Applies(e.ID) {
-					a.notApplicableCell(c)
-					continue
-				}
-				w := paramset.Identify(e, set)
-				pc := passwordCell{key: w.PasswordKey, from: w.UsernameFrom, protected: e.Protected}
-				a.passwordValueCell(c, idRef{row: rowPassword, env: e.ID}, pc, "", paramEnvColumnWidth, editable)
-			}
+		if show.note != "" {
+			ui.Column(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Accent).
+				Label(show.note).Tooltip(show.note)
 		}
-		colGap(c)
-		ui.Column(c).Width(paramModeWidth + paramColumnGap + paramMenuWidth).Shrink(0)
+		if show.tag != "" {
+			ui.Spacer(c)
+			ui.Text(c, show.tag).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Shrink(0)
+		}
 	})
-}
-
-// passwordValueCell is one password: whether it is set, never what it is.
-// Only the set's own layers are set here; one that goes with an
-// environment's user name is set in the environment drawer.
-func (a *app) passwordValueCell(c *ui.Context, ref idRef, pc passwordCell, note string, w float32, editable bool) {
-	e := &a.paramSets
-	if e.idCell != nil && *e.idCell == ref {
-		switch a.inPlaceInput(c, "id-pass@"+ref.env, "", &e.idDraft, cellBox, &e.idEdit, func(in ui.Element) {
-			in.Width(w).Label(msgEditPassword(ref.env)).Password()
-		}) {
-		case editCancel, editEmpty:
-			e.idCell = nil // 留空就是不改
-		case editCommit:
-			keychainOnly := pc.protected && pc.from == paramset.FromSetEnv
-			if err := a.setPassword(pc.key, e.idDraft, keychainOnly); err != nil {
-				e.idEdit.err = err.Error()
-				return
-			}
-			e.idCell, e.idDraft = nil, ""
-		}
-		return
-	}
-	var show cellText
-	switch {
-	case pc.key == "":
-		show = cellText{text: msgNoValue(), tone: toneMuted}
-	case a.hasPassword(pc.key):
-		show = cellText{text: msgPasswordSetCell()}
-	default:
-		show = cellText{text: msgPasswordUnsetCell(), tone: toneWarn}
-	}
-	show.note = note
-	canEdit := editable && pc.key != "" && pc.from != paramset.FromEnv
-	if pc.from == paramset.FromEnv {
-		show.tag = msgFromEnv()
-		if show.tone == toneNormal {
-			show.tone = toneMuted
-		}
-	}
-	cell := a.displayCell(c, "id-pass-btn@"+ref.env, msgEditPassword(ref.env), show, w, canEdit, func() {
-		e.stopTyping()
-		r := ref
-		e.idCell, e.idDraft, e.idEdit = &r, "", inPlaceEdit{}
-	})
-	switch {
-	case pc.from == paramset.FromEnv:
-		cell.Tooltip(msgPasswordInDrawer()) // 只读的一格也要说出为什么不能在这里改
-	case pc.key == "":
-		cell.Tooltip(msgNoUserNoPassword())
-	}
 }
 
 // displayCell is a cell as it reads while not being typed in: show's text,
 // tone, note and tag, a button that calls click while editable.
 func (a *app) displayCell(c *ui.Context, key, label string, show cellText, w float32, editable bool, click func()) ui.Element {
 	t := c.Theme()
-	content := func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-			tx := ui.Text(c, show.text).FontSize(a.t().Text.Body).SingleLine().Shrink(1).MinWidth(0)
-			switch show.tone {
-			case toneMuted:
-				tx.TextColor(t.TextMuted)
-			case toneWarn:
-				tx.TextColor(t.Warning)
-			}
-			if show.note != "" {
-				ui.Column(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Accent).
-					Label(show.note).Tooltip(show.note)
-			}
-			if show.tag != "" {
-				ui.Spacer(c)
-				ui.Text(c, show.tag).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Shrink(0)
-			}
+	if !editable {
+		return ui.Row(c).Width(w).PaddingX(cellBox.padX).PaddingY(cellBox.padY).Radius(t.Radius).Children(func() {
+			a.cellContent(c, show, t)
 		})
 	}
-	if !editable {
-		return ui.Row(c).Width(w).PaddingX(cellBox.padX).PaddingY(cellBox.padY).Radius(t.Radius).Children(content)
-	}
 	b := a.cellButton(c, key, label, w)
-	b.Children(content)
+	b.Children(func() { a.cellContent(c, show, t) })
 	if b.Clicked() {
 		click()
 	}

@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/desktop/widget"
 )
 
@@ -46,34 +45,31 @@ func msgEnvProtocol() string   { return "协议版本" }
 func msgEnvHost() string       { return "地址" }
 func msgEnvPort() string       { return "端口" }
 func msgEnvClientID() string   { return "Client ID" }
+func msgEnvUsername() string   { return "用户名" }
 func msgSharedSessionNote() string {
 	return "关掉了 clean：同一环境的用例会共享会话，上一条留下的订阅可能把消息带进下一条"
 }
-func msgEnvCred() string     { return "凭据别名（已废弃）" }
-func msgEnvUsername() string { return "用户名" }
-func msgMigrateCred() string { return "迁移成用户名和密码" }
-func msgMigrateCredHint() string {
-	return "按每个参数集解析出别名对应的用户名和密码，写进对应的层，然后删掉别名"
+func msgEnvEndpoint() string { return "接入点" }
+func msgEnvClient() string   { return "默认客户端" }
+func msgEnvNoClient() string { return "无（匿名）" }
+func msgEnvClientHint() string {
+	return "参数集没点名客户端时用它连；只列允许这个接入点的客户端"
 }
-func msgMigrateNeedsSave() string { return "先保存或放弃表单里的修改" }
-func msgEnvPassword() string      { return "密码" }
-func msgPasswordKept() string     { return "已设置，输入以替换" }
-func msgPasswordUnset() string    { return "未设置" }
-func msgNoUserNoPassword() string {
-	return "没有用户名就是匿名连接，不用密码"
+func msgPickEndpoint() string      { return "选一个接入点" }
+func msgEditInCatalog() string     { return "编辑" }
+func msgEditInCatalogHint() string { return "在连接信息页打开" }
+func msgEndpointRequired() string  { return "要选一个接入点" }
+func msgEnvProtectedByEndpoint() string {
+	return "受保护跟着接入点走：在连接信息页改"
 }
-func msgEnvRegion() string    { return "区域" }
-func msgEnvStage() string     { return "阶段" }
-func msgEnvTimeout() string   { return "超时（毫秒）" }
-func msgEnvProtected() string { return "受保护" }
-func msgEnvParams() string    { return "环境参数" }
+func msgEnvTimeout() string { return "超时（毫秒）" }
+func msgEnvParams() string  { return "环境参数" }
 func msgEnvParamsHint() string {
 	return "这个环境上所有参数集都一样的值，参数集里的值会盖过它"
 }
 func msgAutoClientID() string         { return msgDefault("自动生成") + "，可写 {{params.sn}}-buoy" }
 func msgAnonymous() string            { return msgDefault("匿名") + "，可写 {{params.account}}" }
 func msgDefaultTimeout(ms int) string { return msgDefault(strconv.Itoa(ms)) }
-func msgProtectedHint() string        { return "跑之前要在这里显式解锁" }
 func msgEnvParamKey() string          { return "参数名" }
 func msgEnvParamValue() string        { return "值" }
 func msgRemoveEnvParam() string       { return "删掉这个参数" }
@@ -101,7 +97,7 @@ func msgDeleteProtectedEnvAsk(name string) string {
 	return fmt.Sprintf("删除受保护的环境「%s」？", name)
 }
 func msgProtectedDeleteDetail() string {
-	return "它是受保护的环境（多半是生产），它在钥匙串里的密码一起删掉。"
+	return "它连的是受保护的接入点（多半是生产）。"
 }
 func msgNoDeleteWhileRunning() string { return "正在跑一轮，跑完再删环境" }
 func msgDeleteEnvBlocked(sets []string) string {
@@ -121,17 +117,12 @@ var envProtocols = []string{"3.1.1", "5"}
 // typed in the page's title, not in the form.
 type envDraft struct {
 	name string
-	// connDraft is the connect params, edited with the form the 连接 page
-	// uses too (connectForm).
-	connDraft
-	// password is a new password as typed, "" to keep the one kept (spec
-	// §7.12: it is never read back into the form).
-	password  string
-	region    string
-	stage     string
-	timeout   string
-	protected bool
-	params    []envParamDraft
+	// endpoint and client are what it connects to and, by default, as:
+	// IDs from the 连接信息 page. client "" connects anonymously.
+	endpoint string
+	client   string
+	timeout  string
+	params   []envParamDraft
 }
 
 // envParamDraft is one shared parameter row of the form.
@@ -157,22 +148,13 @@ type envEditing struct {
 	// errField is the field it is about ("name", "host", …), outlined red.
 	err      string
 	errField string
-	// note is what the last save did that the user did not ask for in so
-	// many words: MQTT 5 fields dropped on switching to 3.1.1.
-	note string
-	// groups is which folded groups of the connect form are open.
-	groups connGroups
+	// menu is the endpoint and client dropdowns'.
+	menu widget.MenuState
 }
 
 // draftOf is the form for e.
 func draftOf(e config.Environment) envDraft {
-	d := envDraft{
-		name:      e.DisplayName(),
-		connDraft: draftOfConnect(e.Connect),
-		region:    e.Labels["region"],
-		stage:     e.Labels["env"],
-		protected: e.Protected,
-	}
+	d := envDraft{name: e.DisplayName(), endpoint: e.Endpoint, client: e.Client}
 	if e.TimeoutMS != nil {
 		d.timeout = strconv.Itoa(*e.TimeoutMS)
 	}
@@ -197,25 +179,18 @@ type fieldError struct{ field, msg string }
 
 func (e fieldError) Error() string { return e.msg }
 
-// apply writes d over e, or says what in d cannot be taken. Labels other
-// than region and env are kept as they are: the form does not show them.
-// The ID is not d's to change; the name is checked against the others by
-// the caller.
-//
-// cleared is how many MQTT 5 fields were dropped because the protocol is
-// 3.1.1 (see connDraft.apply).
-func (d envDraft) apply(e config.Environment) (_ config.Environment, cleared int, _ error) {
-	// 地址和端口是连上 broker 的最低要求：没有它们，存下来的环境跑起来每一格
-	// 都是连接失败（connDraft.apply 先查这两项）。
-	conn, cleared, err := d.connDraft.apply(formTemplates)
-	if err != nil {
-		return e, 0, err
+// apply writes d over e, or says what in d cannot be taken. The ID is not
+// d's to change; the name is checked against the others by the caller, the
+// endpoint and client against the file by saving.
+func (d envDraft) apply(e config.Environment) (config.Environment, error) {
+	if d.endpoint == "" {
+		return e, fieldError{"endpoint", msgEndpointRequired()}
 	}
 	var timeout *int
 	if s := strings.TrimSpace(d.timeout); s != "" {
 		ms, err := strconv.Atoi(s)
 		if err != nil || ms <= 0 {
-			return e, 0, fieldError{"timeout", msgBadTimeout()}
+			return e, fieldError{"timeout", msgBadTimeout()}
 		}
 		timeout = &ms
 	}
@@ -226,33 +201,17 @@ func (d envDraft) apply(e config.Environment) (_ config.Environment, cleared int
 			continue // 名字没填的一行当没写
 		}
 		if !paramKeyRe.MatchString(k) {
-			return e, 0, fieldError{"params", msgBadParamKey()}
+			return e, fieldError{"params", msgBadParamKey()}
 		}
 		if _, dup := params[k]; dup {
-			return e, 0, fieldError{"params", msgEnvParamDup(k)}
+			return e, fieldError{"params", msgEnvParamDup(k)}
 		}
 		params[k] = p.value
 	}
-
-	labels := map[string]string{}
-	for k, v := range e.Labels {
-		labels[k] = v
-	}
-	setLabel := func(k, v string) {
-		if v = strings.TrimSpace(v); v == "" {
-			delete(labels, k)
-		} else {
-			labels[k] = v
-		}
-	}
-	setLabel("region", d.region)
-	setLabel("env", d.stage)
-
-	e.Connect = conn
 	e.Name = strings.TrimSpace(d.name)
-	e.Labels, e.Params = nilIfEmpty(labels), nilIfEmpty(params)
-	e.Protected, e.TimeoutMS = d.protected, timeout
-	return e, cleared, nil
+	e.Endpoint, e.Client = d.endpoint, d.client
+	e.Params, e.TimeoutMS = nilIfEmpty(params), timeout
+	return e, nil
 }
 
 func nilIfEmpty(m map[string]string) map[string]string {
@@ -304,9 +263,9 @@ func (a *app) saveEnvs(cfg *config.Config) error {
 	return nil
 }
 
-// newEnvironment is a new broker's defaults.
+// newEnvironment is a new environment's defaults: nothing picked yet.
 func newEnvironment() config.Environment {
-	return config.Environment{Connect: config.ConnectParams{Port: 1883, Protocol: "5"}}
+	return config.Environment{}
 }
 
 // startNewEnv opens the form of a new environment, from a new broker's
@@ -347,7 +306,6 @@ func (a *app) saveEnvDraft() {
 		var fe fieldError
 		if errors.As(err, &fe) {
 			ed.errField = fe.field
-			ed.groups.reveal(fe.field)
 		}
 	}
 	if ed.isNew {
@@ -355,7 +313,7 @@ func (a *app) saveEnvDraft() {
 			fail(fieldError{"name", err.Error()})
 			return
 		}
-		next, cleared, err := ed.draft.apply(newEnvironment())
+		next, err := ed.draft.apply(newEnvironment())
 		if err != nil {
 			fail(err)
 			return
@@ -368,47 +326,31 @@ func (a *app) saveEnvDraft() {
 			return
 		}
 		e, _ := cfg.Environment(id)
-		pwErr := a.saveEnvPassword(e, ed.draft.password)
-		a.envEdit = envEditing{id: id, draft: draftOf(e), orig: draftOf(e), note: clearedNote(cleared)}
-		if pwErr != nil {
-			a.envEdit.err = pwErr.Error()
-		}
+		a.envEdit = envEditing{id: id, draft: draftOf(e), orig: draftOf(e)}
 		return
 	}
-	cleared := 0
 	for i, e := range cfg.Environments {
 		if e.ID != ed.id {
 			continue
 		}
-		next, n, err := ed.draft.apply(e)
+		next, err := ed.draft.apply(e)
 		if err != nil {
 			fail(err)
 			return
 		}
-		cfg.Environments[i], cleared = next, n
+		cfg.Environments[i] = next
 	}
 	if err := a.saveEnvs(cfg); err != nil {
 		fail(err)
 		return
 	}
-	// 不再受保护的环境不该还挂着本轮解锁。
-	if !ed.draft.protected {
+	// 换到不受保护的接入点：不该还挂着本轮解锁。
+	if e, ok := cfg.Environment(ed.id); ok && !cfg.Protected(e) {
 		delete(a.unlocked, ed.id)
 	}
 	ed.err, ed.errField = "", ""
-	if e, ok := cfg.Environment(ed.id); ok {
-		if err := a.saveEnvPassword(e, ed.draft.password); err != nil {
-			ed.err = err.Error()
-		}
-	}
-	// 草稿按存下来的重载：切到 3.1.1 被清掉的字段不该还藏在表单里。
-	if e, ok := cfg.Environment(ed.id); ok {
-		ed.draft = draftOf(e)
-	}
-	ed.draft.password = ""
 	ed.orig = ed.draft
 	ed.orig.params = append([]envParamDraft(nil), ed.draft.params...)
-	ed.note = clearedNote(cleared)
 }
 
 // clearedNote is the note after a save that dropped n MQTT 5 fields.
@@ -417,78 +359,6 @@ func clearedNote(n int) string {
 		return ""
 	}
 	return msgClearedV5(n)
-}
-
-// migrateLegacyCred replaces environment id's old credentialRef with user
-// names and passwords (paramset.MoveLegacyCredential): passwords first, then
-// the sets, then the environment — so no user name is ever saved without
-// its password, and a failure part way leaves the alias in place to retry.
-// 参数集里原来放别名的键（如 account）迁移后没人引用，会被标成「没用到」，
-// 删不删由人定。
-func (a *app) migrateLegacyCred(id string) {
-	ed := &a.envEdit
-	e, ok := a.lib.Cfg.Environment(id)
-	if !ok {
-		return
-	}
-	move, err := paramset.MoveLegacyCredential(e, a.lib.ParamSets, func(alias string) (string, string, error) {
-		c, err := a.api.creds.Resolve(alias)
-		return c.Username, c.Password, err
-	})
-	if err != nil {
-		ed.err = err.Error()
-		return
-	}
-	for key, pw := range move.Passwords {
-		if err := a.setPassword(key, pw, e.Protected); err != nil {
-			ed.err = err.Error()
-			return
-		}
-	}
-	if len(move.SetUsernames) > 0 {
-		sets := slicesClone(a.lib.ParamSets)
-		for i, s := range sets {
-			if u, ok := move.SetUsernames[s.ID]; ok {
-				sets[i] = s.WithIdentity(paramset.UsernameField, id, u)
-			}
-		}
-		if !a.saveParamSets(sets) {
-			ed.err = a.paramSets.saveErr
-			return
-		}
-	}
-	cfg := a.lib.Cfg.Clone()
-	for i := range cfg.Environments {
-		if cfg.Environments[i].ID == id {
-			if move.EnvUsername != "" {
-				cfg.Environments[i].Connect.Username = move.EnvUsername
-			}
-			cfg.Environments[i].Connect.CredentialRef = ""
-		}
-	}
-	if err := a.saveEnvs(cfg); err != nil {
-		ed.err = err.Error()
-		return
-	}
-	saved, _ := cfg.Environment(id)
-	a.envEdit = envEditing{id: id, draft: draftOf(saved), orig: draftOf(saved)}
-}
-
-// saveEnvPassword keeps the password that goes with e's user name, as saved:
-// typed is a new one, "" to keep the one there. No user name, no password —
-// an old one goes. A protected environment's is kept in the keychain only,
-// and one kept in the file before it was protected moves there.
-func (a *app) saveEnvPassword(e config.Environment, typed string) error {
-	key := paramset.EnvPasswordKey(e.ID)
-	switch {
-	case e.Connect.Username == "":
-		return a.deletePassword(key)
-	case typed != "":
-		return a.setPassword(key, typed, e.Protected)
-	default:
-		// 受保护与否变了：密码换个地方存（文件 ⇄ 钥匙串）。
-		return a.copyPassword(key, key, e.Protected)
-	}
 }
 
 // envDeleteBlockers is the sets that run on id only: deleting id would leave
@@ -516,10 +386,8 @@ func (a *app) askDeleteEnv(id string) {
 	}
 	a.envEdit.err = ""
 	name, protected := id, false
-	for _, e := range a.lib.Cfg.Environments {
-		if e.ID == id {
-			name, protected = e.DisplayName(), e.Protected
-		}
+	if e, ok := a.lib.Cfg.Environment(id); ok {
+		name, protected = e.DisplayName(), a.lib.Cfg.Protected(e)
 	}
 	title, detail := msgDeleteEnvAsk(name, a.plansListing(id))
 	// 受保护的环境多走一步才能跑，删它也不该和删一个测试环境同一句话。
@@ -563,12 +431,6 @@ func (a *app) deleteEnv(id string) error {
 	delete(a.unlocked, id)
 	a.envEdit = envEditing{}
 
-	// 它名下的密码一起删：环境自己的，和每个参数集在它上面的。
-	a.reportErr(a.deletePassword(paramset.EnvPasswordKey(id)))
-	for _, s := range a.lib.ParamSets {
-		a.reportErr(a.deletePassword(paramset.SetEnvPasswordKey(s.ID, id)))
-	}
-
 	if !a.paramSetsWritable() {
 		return nil
 	}
@@ -576,7 +438,7 @@ func (a *app) deleteEnv(id string) error {
 	touched := false
 	for i, s := range sets {
 		_, listed := s.Environments[id]
-		_, named := s.ConnectByEnv[id]
+		_, named := s.ClientsByEnv[id]
 		if listed || named {
 			sets[i] = s.WithoutEnv(id)
 			touched = true
@@ -653,16 +515,16 @@ func (a *app) envTitle(c *ui.Context, e config.Environment) {
 	}
 }
 
-// envForm is an environment's form — connection, labels, protection,
-// timeout and shared parameters — with its buttons, and for a protected one
-// the 本轮解锁 switch. 解锁放在这里而不是报告矩阵上：要多走一步、到配置这一
-// 侧来，这一步就是刻意的阻力（spec §7.9）。
+// envForm is an environment's form — endpoint, default client, timeout and
+// shared parameters — with its buttons, and for a protected one the 本轮解锁
+// switch. 解锁放在这里而不是报告矩阵上：要多走一步、到配置这一侧来，这一步
+// 就是刻意的阻力（spec §7.9）。
 func (a *app) envForm(c *ui.Context, e config.Environment) {
 	t := c.Theme()
 	ed := a.envEditFor(e)
 	writable := a.envsWritable()
 	d := &ed.draft
-	// outline marks the input the error is about.
+	cfg := a.lib.Cfg
 	outline := func(in ui.Element, field string) ui.Element {
 		if errOn(ed.errField, field) {
 			in.Border(1, t.Danger)
@@ -671,74 +533,82 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 	}
 	ui.Column(c).FillWidth().MaxWidth(560).Gap(8).Children(func() {
 		// 名字在顶栏的标题里改（envTitle）；id 是内部的，界面上不出现。
-		ui.Column(c).Gap(8).Children(func() {
-			// 密码紧跟用户名；环境自己的几项也在折叠的高级参数前面。
-			form := a.connectForm(c, "env-"+e.ID, &d.connDraft, &ed.groups, formTemplates, !writable, ed.errField)
-			form.basic()
-			a.connRow(c, msgEnvPassword(), func() {
-				// 存过的密码从不读回框里：占位字说有没有，输了就是换一个。
-				hint := msgPasswordUnset()
-				if !ed.isNew && a.hasPassword(paramset.EnvPasswordKey(e.ID)) {
-					hint = msgPasswordKept()
-				}
-				noUser := strings.TrimSpace(d.username) == ""
-				if noUser {
-					hint = msgNoUserNoPassword()
-				}
-				outline(widget.TextInput(c.Key("env-pass-"+e.ID), a.t(), &d.password).Grow(1).MinWidth(0).Password().
-					Placeholder(hint).Label(msgEnvPassword()).Disabled(!writable || noUser), "password")
-			})
-			if ed.orig.cred != "" {
-				a.connRow(c, msgEnvCred(), func() {
-					widget.TextInput(c.Key("env-cred-"+e.ID), a.t(), &d.cred).Grow(1).MinWidth(0).
-						Label(msgEnvCred()).Disabled(!writable)
-					// 迁移直接改文件：表单里还有没存的修改时不做，免得两边打架。
-					dirty := ed.draft.changed(ed.orig)
-					hint := msgMigrateCredHint()
-					if dirty {
-						hint = msgMigrateNeedsSave()
-					}
-					b := widget.Button(c.Key("env-migrate-"+e.ID), a.t(), msgMigrateCred()).
-						Disabled(!writable || dirty || a.api == nil || a.api.creds == nil).Tooltip(hint)
-					if b.Clicked() {
-						a.migrateLegacyCred(e.ID)
-					}
-				})
+		a.connRow(c, msgEnvEndpoint(), func() {
+			label := msgPickEndpoint()
+			if ep, ok := cfg.Endpoint(d.endpoint); ok {
+				label = ep.DisplayName() + "  " + envAddress(ep)
 			}
-			a.connRow(c, msgEnvRegion(), func() {
-				widget.TextInput(c.Key("env-region-"+e.ID), a.t(), &d.region).Grow(1).MinWidth(0).
-					Placeholder("如 us").Label(msgEnvRegion()).Disabled(!writable)
-				ui.Text(c, msgEnvStage()).TextColor(t.TextMuted)
-				widget.TextInput(c.Key("env-stage-"+e.ID), a.t(), &d.stage).Grow(1).MinWidth(0).
-					Placeholder("如 staging").Label(msgEnvStage()).Disabled(!writable)
-			})
-			a.connRow(c, msgEnvTimeout(), func() {
-				outline(widget.DigitsInput(c.Key("env-timeout-"+e.ID), a.t(), &d.timeout).Width(140).
-					Placeholder(a.timeoutHint()).Label(msgEnvTimeout()).Disabled(!writable), "timeout")
-			})
-			a.connRow(c, msgEnvProtected(), func() {
-				ui.Checkbox(c.Key("env-protected-"+e.ID), &d.protected, msgProtectedHint()).Disabled(!writable)
-			})
-			a.envParamsRows(c, e.ID, writable)
-			form.advanced()
+			var items []widget.MenuItem
+			for _, ep := range sortedEndpoints(cfg) {
+				id := ep.ID
+				items = append(items, widget.MenuItem{Key: id, Label: ep.DisplayName() + "  " + ep.Host, Checked: id == d.endpoint, Do: func() {
+					d.endpoint = id
+					// 默认客户端不允许新接入点：清掉，别存一个必然报错的组合。
+					if cl, ok := cfg.Client(d.client); ok && !cl.Allows(id) {
+						d.client = ""
+					}
+				}})
+			}
+			dd := widget.Dropdown(c, a.t(), &ed.menu, "env-ep-"+e.ID, label, items).Grow(1).MinWidth(0).Disabled(!writable)
+			outline(dd, "endpoint")
+			if d.endpoint != "" {
+				id := d.endpoint
+				if widget.QuietButton(c.Key("env-ep-edit-"+e.ID), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
+					a.showEndpoint(id)
+				}
+			}
 		})
-
-		if !d.clean {
-			ui.Text(c, msgSharedSessionNote()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Wrap()
+		a.connRow(c, msgEnvClient(), func() {
+			label := msgEnvNoClient()
+			if cl, ok := cfg.Client(d.client); ok {
+				label = cl.DisplayName()
+			}
+			items := []widget.MenuItem{{Key: "none", Label: msgEnvNoClient(), Checked: d.client == "", Do: func() { d.client = "" }}}
+			for _, cl := range cfg.Clients {
+				if d.endpoint == "" || !cl.Allows(d.endpoint) {
+					continue
+				}
+				id := cl.ID
+				items = append(items, widget.MenuItem{Key: id, Label: cl.DisplayName(), Checked: id == d.client, Do: func() { d.client = id }})
+			}
+			dd := widget.Dropdown(c, a.t(), &ed.menu, "env-cl-"+e.ID, label, items).Grow(1).MinWidth(0).Disabled(!writable).Tooltip(msgEnvClientHint())
+			outline(dd, "client")
+			if d.client != "" {
+				id := d.client
+				if widget.QuietButton(c.Key("env-cl-edit-"+e.ID), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
+					a.showClient(id)
+				}
+			}
+		})
+		// 接入点的 tag 原样列出：区域、阶段这些不再是环境自己的字段。
+		if ep, ok := cfg.Endpoint(d.endpoint); ok && (len(ep.Tags) > 0 || ep.Protected) {
+			a.connRow(c, msgTags(), func() {
+				var parts []string
+				for _, k := range ep.Tags.Keys() {
+					parts = append(parts, k+": "+ep.Tags[k])
+				}
+				if ep.Protected {
+					parts = append([]string{"🔒"}, parts...)
+				}
+				ui.Text(c, strings.Join(parts, "  ")).TextColor(t.TextMuted).Wrap().Tooltip(msgEnvProtectedByEndpoint())
+			})
 		}
+		a.connRow(c, msgEnvTimeout(), func() {
+			outline(widget.DigitsInput(c.Key("env-timeout-"+e.ID), a.t(), &d.timeout).Width(140).
+				Placeholder(a.timeoutHint()).Label(msgEnvTimeout()).Disabled(!writable), "timeout")
+		})
+		a.envParamsRows(c, e.ID, writable)
+
 		if ed.err != "" {
 			ui.Text(c, ed.err).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
-		}
-		if ed.note != "" {
-			ui.Text(c, ed.note).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Wrap()
 		}
 		if writable {
 			a.envButtons(c, e)
 		}
 
-		// 解锁跟着已保存的保护标记走，不跟表单：勾上「受保护」还没保存时，
+		// 解锁跟着已保存的接入点走，不跟表单：换成受保护的接入点还没保存时，
 		// 这个环境还不受保护，没有什么可解锁的。
-		if e.Protected && !ed.isNew {
+		if cfg.Protected(e) && !ed.isNew {
 			ui.Divider(c)
 			ui.Text(c, msgUnlockHint()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 			on := a.unlocked[e.ID]
@@ -755,6 +625,12 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 			}
 		}
 	})
+}
+
+// showEndpoint goes to endpoint id on the 接入点 tab of the 连接信息 page.
+func (a *app) showEndpoint(id string) {
+	a.section, a.catalog.tab = "catalog", catEndpoints
+	a.openEndpoint(id)
 }
 
 // envButtons is the form's row of buttons: 保存环境 / 取消 for a new one,

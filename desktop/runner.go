@@ -266,7 +266,7 @@ func (a *app) runParamSets() (sets []paramset.Set, ok bool) {
 func (a *app) unlockedEnvs(envs []config.Environment) []string {
 	var out []string
 	for _, e := range envs {
-		if e.Protected && a.unlocked[e.ID] {
+		if a.lib.Cfg.Protected(e) && a.unlocked[e.ID] {
 			out = append(out, e.ID)
 		}
 	}

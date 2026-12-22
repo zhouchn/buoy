@@ -92,9 +92,9 @@ func msgEditCell(key, env string) string {
 
 // envHeaderLabel is what a column header of the parameter-set table is
 // called: which environment the column is, and whether it is protected.
-func envHeaderLabel(e config.Environment) string {
+func envHeaderLabel(cfg *config.Config, e config.Environment) string {
 	s := e.DisplayName()
-	if e.Protected {
+	if cfg.Protected(e) {
 		s = "🔒 " + s
 	}
 	return s
@@ -155,12 +155,6 @@ type paramSetEditing struct {
 	// saveErr is why the last change could not be written, shown over the
 	// table until the next change goes through.
 	saveErr string
-
-	// idCell is the identity cell being typed in (identity.go), idDraft
-	// what it holds. A password typed is never shown back.
-	idCell  *idRef
-	idDraft string
-	idEdit  inPlaceEdit
 }
 
 // cellRef is one value of the table: a key on an environment, or the
@@ -170,14 +164,13 @@ type cellRef struct{ key, env string }
 // stopTyping drops every input of the table.
 func (e *paramSetEditing) stopTyping() {
 	e.cell, e.key, e.adding = nil, "", false
-	e.idCell, e.idDraft = nil, ""
 	e.dropPending()
 }
 
 // typing reports whether something is being typed in the table and not
 // saved yet: a value, a name, a new parameter, an identity cell, a rename.
 func (e *paramSetEditing) typing() bool {
-	return e.cell != nil || e.key != "" || e.adding || e.pending != "" || e.idCell != nil || e.rename != ""
+	return e.cell != nil || e.key != "" || e.adding || e.pending != "" || e.rename != ""
 }
 
 // dropPending forgets the new parameter being typed, values and all.
@@ -246,7 +239,7 @@ func (a *app) tableEnvs() []config.Environment {
 	if a.lib == nil || a.lib.Cfg == nil {
 		return nil
 	}
-	return groupEnvsByRegion(a.lib.Cfg.Environments)
+	return columnOrder(a.lib.Cfg, a.lib.Cfg.Environments)
 }
 
 // ---------------------------------------------------------------------------
@@ -294,31 +287,8 @@ func (a *app) copyParamSet(ps paramset.Set) {
 	if !a.saveParamSets(sets) {
 		return
 	}
-	// 密码按参数集 ID 存，副本换了 ID：抄过去，不然副本的身份个个「未设置」。
-	for _, l := range a.setLayers() {
-		a.reportErr(a.copyPassword(setLayerKey(ps.ID, l.env), setLayerKey(cp.ID, l.env), l.protected))
-	}
 	a.paramSetSel = cp.ID
 	a.startParamSetRename(cp)
-}
-
-// setLayer is one layer a set's password can be kept for: env "" for its
-// every-environment layer, else its layer on env.
-type setLayer struct {
-	env       string
-	protected bool
-}
-
-// setLayers is every layer a set's password can be kept for (setLayerKey
-// names its key).
-func (a *app) setLayers() []setLayer {
-	out := []setLayer{{}}
-	if a.lib.Cfg != nil {
-		for _, e := range a.lib.Cfg.Environments {
-			out = append(out, setLayer{env: e.ID, protected: e.Protected})
-		}
-	}
-	return out
 }
 
 func (a *app) startParamSetRename(ps paramset.Set) {
@@ -359,9 +329,6 @@ func (a *app) deleteParamSet(id string) {
 	}
 	if !a.saveParamSets(sets) {
 		return
-	}
-	for _, l := range a.setLayers() {
-		a.reportErr(a.deletePassword(setLayerKey(id, l.env)))
 	}
 	delete(a.selectedSets, id)
 	// 删的是唯一选中的那个（取消勾选别的得来的透镜）：剩下的都是 false，
@@ -530,21 +497,15 @@ func (a *app) tableHeader(c *ui.Context, set paramset.Set, editable bool, envs [
 // envHeaderButton is an environment's name in the table's header: it opens
 // the environment's drawer.
 func (a *app) envHeaderButton(c *ui.Context, e config.Environment) {
-	t := c.Theme()
-	b := widget.QuietButton(c.Key("env-col-"+e.ID), a.t(), envHeaderLabel(e)).Grow(1).MinWidth(0).Justify(ui.Start).
+	b := widget.QuietButton(c.Key("env-col-"+e.ID), a.t(), envHeaderLabel(a.lib.Cfg, e)).Grow(1).MinWidth(0).Justify(ui.Start).
 		PaddingY(cellBox.padY).Tooltip(msgOpenEnv())
 	b.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			if e.Protected {
+			if a.lib.Cfg.Protected(e) {
 				ui.Text(c, "🔒").FontSize(a.t().Text.Meta).Shrink(0)
 			}
 			ui.Text(c, e.DisplayName()).FontSize(a.t().Text.Body).FontWeight(600).
 				SingleLine().Shrink(1).MinWidth(0)
-			// 没填地址的环境连不上：列头就得让人看见，不用等跑一轮全红才发现。
-			if e.Connect.Host == "" {
-				ui.Column(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Danger).
-					Label(msgEnvNoHost()).Tooltip(msgEnvNoHost())
-			}
 		})
 	})
 	if b.Clicked() {
@@ -640,7 +601,7 @@ func (a *app) paramNeeds(set paramset.Set) map[string]paramset.Need {
 	if a.lib.Cfg != nil {
 		envs = a.lib.Cfg.Environments
 	}
-	return paramset.Needs(envs, a.lib.allCases(), set)
+	return paramset.Needs(a.lib.Cfg, envs, a.lib.allCases(), set)
 }
 
 // paramAbout is what hovering a parameter's name says about it: the case's

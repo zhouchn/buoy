@@ -169,7 +169,7 @@ func matrixFromCells(lib *Library, p plan.Plan, cells map[cellKey]cellState) mat
 	if lib == nil {
 		return m
 	}
-	m.Groups = groupEnvs(lib.PlanEnvs(p))
+	m.Groups = groupEnvs(lib.Cfg, lib.PlanEnvs(p))
 	m.Envs = flattenGroups(m.Groups)
 
 	sets := lib.ParamSets
@@ -214,11 +214,11 @@ func buildRow(caseID string, set paramset.Set, label string, envs []config.Envir
 	return row
 }
 
-// groupEnvsByRegion is targets in column order (groupEnvs): the matrix,
-// the parameter set table and the plan all draw environments in one order,
+// columnOrder is targets in column order (groupEnvs): the matrix, the
+// parameter set table and the plan all draw environments in one order,
 // 「列 = 环境」学一次通三处.
-func groupEnvsByRegion(targets []config.Environment) []config.Environment {
-	return flattenGroups(groupEnvs(targets))
+func columnOrder(cfg *config.Config, targets []config.Environment) []config.Environment {
+	return flattenGroups(groupEnvs(cfg, targets))
 }
 
 // ---------------------------------------------------------------------------

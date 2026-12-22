@@ -58,19 +58,33 @@ const (
 	matrixCardRowHeight   float32 = 44
 )
 
-// envGroup is one region's columns. Region "" is 未分组.
+// envGroup is the columns whose endpoint carries one value of the group-by
+// tag. Value "" is 未打此 tag. First is the group's first endpoint: a new
+// environment made from the group's + connects to it.
 type envGroup struct {
-	Region string
-	Envs   []config.Environment
+	Value string
+	Envs  []config.Environment
 }
 
-// groupEnvs groups envs by their region label: regions in order of first
-// appearance, 未分组 always last; within a group by stage label, then name.
-func groupEnvs(envs []config.Environment) []envGroup {
+// stageOf is e's stage: its endpoint's stage tag, or its env tag (old
+// labels.env, kept as it was by the conversion, spec §5.9).
+func stageOf(cfg *config.Config, e config.Environment) string {
+	tags := cfg.EnvEndpoint(e).Tags
+	if s := tags["stage"]; s != "" {
+		return s
+	}
+	return tags["env"]
+}
+
+// groupEnvs groups envs by the group-by tag of their endpoint (cfg.GroupBy):
+// values in order of first appearance, 未打此 tag always last; within a
+// group by stage, then name.
+func groupEnvs(cfg *config.Config, envs []config.Environment) []envGroup {
+	key := cfg.GroupBy()
 	var order []string
 	by := map[string][]config.Environment{}
 	for _, e := range envs {
-		r := e.Labels["region"]
+		r := cfg.EnvEndpoint(e).Tags[key]
 		if _, seen := by[r]; !seen && r != "" {
 			order = append(order, r)
 		}
@@ -83,13 +97,13 @@ func groupEnvs(envs []config.Environment) []envGroup {
 	for _, r := range order {
 		es := by[r]
 		sort.SliceStable(es, func(i, j int) bool {
-			si, sj := es[i].Labels["env"], es[j].Labels["env"]
+			si, sj := stageOf(cfg, es[i]), stageOf(cfg, es[j])
 			if si != sj {
 				return si < sj
 			}
 			return es[i].DisplayName() < es[j].DisplayName()
 		})
-		out = append(out, envGroup{Region: r, Envs: es})
+		out = append(out, envGroup{Value: r, Envs: es})
 	}
 	return out
 }
@@ -103,10 +117,10 @@ func flattenGroups(gs []envGroup) []config.Environment {
 	return out
 }
 
-// matrixColumnLabel is what a matrix column head reads: the stage, or the name when
-// the environment has none. 区域已经写在上面一行了。
-func matrixColumnLabel(e config.Environment) string {
-	if s := e.Labels["env"]; s != "" {
+// matrixColumnLabel is what a matrix column head reads: the stage, or the
+// name when the endpoint has none. 分组的值已经写在上面一行了。
+func matrixColumnLabel(cfg *config.Config, e config.Environment) string {
+	if s := stageOf(cfg, e); s != "" {
 		return s
 	}
 	return e.DisplayName()
@@ -168,20 +182,20 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 				// 区域，各带一个新建
 				row(matrixRegionRowHeight, func() {
 					for _, g := range m.Groups {
-						name := g.Region
+						name := g.Value
 						if name == "" {
 							name = msgUngrouped()
 						}
-						region := g.Region
+						group := g
 						ui.Row(c).Width(groupWidth(len(g.Envs))).Shrink(0).AlignItems(ui.Center).Children(func() {
 							// + 紧跟在区域名后面，不放到组的末尾：组宽到要横滚时，末尾那个
 							// 按钮就在屏幕外了。
 							ui.Text(c, name).Shrink(1).MinWidth(0).SingleLine().FontSize(meta).TextColor(t.TextMuted)
 							// 安静的小按钮：它挨着一行小字的区域名，一个带边框的整号按钮
 							// 会比列头卡片还抢眼。
-							plus := widget.IconButton(c.Key("new-env-in-"+region), a.t(), msgNewEnvIn(name), widget.PlusIcon)
+							plus := widget.IconButton(c.Key("new-env-in-"+group.Value), a.t(), msgNewEnvIn(name), widget.PlusIcon)
 							if plus.Clicked() {
-								a.requestNewEnv(region)
+								a.requestNewEnv(group.Envs[0].Endpoint)
 							}
 						})
 					}
@@ -218,18 +232,17 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 func (a *app) envHeaderCard(c *ui.Context, e config.Environment) {
 	t := c.Theme()
 	meta := a.t().Text.Meta
-	title := matrixColumnLabel(e)
-	unlocked := e.Protected && a.unlocked[e.ID]
+	cfg := a.lib.Cfg
+	title := matrixColumnLabel(cfg, e)
+	protected := cfg.Protected(e)
+	unlocked := protected && a.unlocked[e.ID]
 	switch {
 	case unlocked:
 		title = "🔓 " + title // 解锁了：这一列跑的时候会真的打到它
-	case e.Protected:
+	case protected:
 		title = "🔒 " + title
 	}
-	tip := envAddress(e)
-	if e.Connect.Host == "" {
-		tip = msgEnvNoHost()
-	}
+	tip := envAddress(cfg.EnvEndpoint(e))
 	status, color := a.healthLine(e.ID)
 	selected := a.drawerEnv == e.ID
 	box := ui.ButtonBase(c.Key("env-head-"+e.ID)).Width(matrixColumnWidth).Height(matrixCardRowHeight).Shrink(0).
@@ -240,11 +253,6 @@ func (a *app) envHeaderCard(c *ui.Context, e config.Environment) {
 		ui.Column(c).Gap(2).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).SingleLine().Shrink(1).MinWidth(0)
-				// 没填地址的环境连不上：列头就让人看见（原在「环境」页侧栏）。
-				if e.Connect.Host == "" {
-					ui.Column(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Danger).
-						Label(msgEnvNoHost()).Tooltip(msgEnvNoHost())
-				}
 			})
 			ui.Text(c, status).SingleLine().FontSize(meta).TextColor(color)
 		})
@@ -266,10 +274,10 @@ func (a *app) envHeaderCard(c *ui.Context, e config.Environment) {
 	}
 }
 
-// envAddress is e's broker as a URL — transport://host:port, the path on
+// envAddress is endpoint ep as a URL — transport://host:port, the path on
 // ws / wss: what hovering a column head shows (spec §5.2「悬停显示完整地址」).
-func envAddress(e config.Environment) string {
-	p := e.Connect
+func envAddress(ep config.Endpoint) string {
+	p := config.ConnectParams{Transport: ep.Transport, Host: ep.Host, Port: ep.Port, Path: ep.Path}
 	s := p.EffectiveTransport() + "://" + net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
 	if p.IsWS() {
 		s += p.WSPath()

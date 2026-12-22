@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -62,7 +61,7 @@ func msgDiscardDrawer(name string) string {
 // drawerDirty reports whether the drawer holds edits not saved.
 func (a *app) drawerDirty() bool {
 	ed := a.envEdit
-	return a.drawerEnv != "" && (ed.draft.changed(ed.orig) || ed.draft.password != "")
+	return a.drawerEnv != "" && ed.draft.changed(ed.orig)
 }
 
 // requestDrawer opens the drawer on environment id, or closes it when id
@@ -77,11 +76,12 @@ func (a *app) requestDrawer(id string) {
 	})
 }
 
-// requestNewEnv opens the drawer on a new environment in region.
-func (a *app) requestNewEnv(region string) {
+// requestNewEnv opens the drawer on a new environment connecting to
+// endpoint ("" for none picked yet): a group's + passes the group's first.
+func (a *app) requestNewEnv(endpoint string) {
 	a.switchDrawer(func() {
 		a.startNewEnv(nil)
-		a.envEdit.draft.region, a.envEdit.orig.region = region, region
+		a.envEdit.draft.endpoint, a.envEdit.orig.endpoint = endpoint, endpoint
 		a.drawerEnv = newEnvDrawer
 	})
 }
@@ -166,7 +166,7 @@ func (a *app) drawerPanel(c *ui.Context) (closing bool) {
 		ui.Row(c).FillWidth().Padding(12, 12, 4, 12).AlignItems(ui.Center).Children(func() {
 			// 名字就地改：新环境一打开就在起名（startNewEnv 打开了它）。
 			ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-				if isEnv && e.Protected {
+				if isEnv && a.lib.Cfg.Protected(e) {
 					ui.Text(c, "🔒").Shrink(0)
 				}
 				if isEnv {
@@ -221,32 +221,19 @@ type lensValue struct {
 	Muted              bool
 }
 
-// lensValues is what set gives e: client ID and user name first (resolved
-// as a run would — paramset.Identify, 受保护环境不吃「所有环境」那一层),
-// then the parameters by name. Highest layer wins: 这个环境, 所有环境,
-// then the environment's own. Muted is a value that falls back from a lower
-// layer than 这个环境, or nothing (spec §5.4「回落值淡显并标来源」). The
-// password row is lensSection's: whether one is kept is the store's to say.
-func lensValues(e config.Environment, set paramset.Set) []lensValue {
-	from := map[paramset.Layer]string{
-		paramset.FromEnv: msgFromEnv(), paramset.FromSet: msgFromAllEnvs(), paramset.FromSetEnv: msgFromThisEnv(),
-	}
-	who := paramset.Identify(e, set)
-	var out []lensValue
-	for _, f := range []struct {
-		field    paramset.IdentityField
-		label    string
-		fallback string
-	}{
-		{paramset.ClientIDField, msgEnvClientID(), msgAutoClientIDCell()},
-		{paramset.UsernameField, msgEnvUsername(), msgAnonymousCell()},
-	} {
-		v, layer := whoField(who, f.field)
-		if v == "" {
-			out = append(out, lensValue{Label: f.label, Value: f.fallback, Muted: true})
-			continue
-		}
-		out = append(out, lensValue{Label: f.label, Value: v, From: from[layer], Muted: layer != paramset.FromSetEnv})
+// lensValues is what set gives e: the client first (resolved as a run
+// would — paramset.Identify, 受保护环境不吃「所有环境」那一层) and whether its
+// password is there, then the parameters by name. Highest layer wins: 这个
+// 环境, 所有环境, then the environment's own. Muted is a value that falls
+// back from a lower layer than 这个环境, or nothing (spec §5.4「回落值淡显并
+// 标来源」).
+func (a *app) lensValues(e config.Environment, set paramset.Set) []lensValue {
+	cfg := a.lib.Cfg
+	pick := paramset.Identify(cfg, e, set)
+	show := pickText(cfg, pick)
+	out := []lensValue{{Label: msgClientRowLabel(), Value: show.text, From: show.tag, Muted: show.tone == toneMuted}}
+	if cl, ok := cfg.Client(pick.ClientID); ok && cl.Username != "" {
+		out = append(out, lensValue{Label: msgPasswordLabel(), Value: a.passwordState(cl).String(), Muted: true})
 	}
 	keys := map[string]string{}
 	for _, m := range []map[string]string{e.Params, set.Params, set.Environments[e.ID]} {
@@ -264,21 +251,6 @@ func lensValues(e config.Environment, set paramset.Set) []lensValue {
 		}
 	}
 	return out
-}
-
-// lensPassword is the password row for set on e, after the user name row
-// user: whether the layer that gave the user name keeps a password. 从不
-// 显示明文。
-func (a *app) lensPassword(e config.Environment, set paramset.Set, user lensValue) lensValue {
-	who := paramset.Identify(e, set)
-	if who.Username == "" {
-		return lensValue{Label: msgPasswordLabel(), Value: msgNoPasswordNeeded(), Muted: true}
-	}
-	v := msgPasswordUnsetCell()
-	if a.hasPassword(who.PasswordKey) {
-		v = msgPasswordSetCell()
-	}
-	return lensValue{Label: msgPasswordLabel(), Value: v, From: user.From, Muted: user.Muted}
 }
 
 // envRunSummary counts the verdicts of environment envID's column. 待定与
@@ -322,15 +294,7 @@ func (a *app) lensSection(c *ui.Context, e config.Environment) {
 	if !set.Applies(e.ID) {
 		ui.Text(c, msgLensNotApplicable()).TextColor(t.TextMuted).Wrap()
 	} else {
-		vals := lensValues(e, set)
-		// 密码跟着用户名走（身份第三行，§7.12）：插在用户名后面。
-		for i, v := range vals {
-			if v.Label == msgEnvUsername() {
-				vals = slices.Insert(vals, i+1, a.lensPassword(e, set, v))
-				break
-			}
-		}
-		for _, v := range vals {
+		for _, v := range a.lensValues(e, set) {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, v.Label).Width(112).Shrink(0).SingleLine().TextColor(t.TextMuted)
 				col := t.Text
