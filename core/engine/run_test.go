@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/suite"
@@ -104,8 +103,8 @@ func makeCase(id, reqTopic, resTopic, payload string, tags []string) suite.Case 
 	}
 }
 
-func makeTarget(id, host string, port int, protected bool) config.Environment {
-	return config.Environment{
+func makeTarget(id, host string, port int, protected bool) tenv {
+	return tenv{
 		ID:        id,
 		Connect:   config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 		Protected: protected,
@@ -124,7 +123,7 @@ func TestRunAcrossTargetsConcurrently(t *testing.T) {
 	barrier := &sync.WaitGroup{}
 	barrier.Add(n)
 
-	targets := make([]config.Environment, n)
+	targets := make([]tenv, n)
 	ids := [n]string{"tgt-a", "tgt-b", "tgt-c"}
 	for i := range n {
 		h, p := testbroker.Start(t)
@@ -135,12 +134,9 @@ func TestRunAcrossTargetsConcurrently(t *testing.T) {
 	s := &suite.Suite{
 		Cases: []suite.Case{makeCase("case-1", reqTopic, resTopic, `{"v":1}`, nil)},
 	}
-	cfg := &config.Config{
-		Environments:     targets,
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, targets...)
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{})
 
 	// 1 case x 3 targets = 3 total.
@@ -167,12 +163,9 @@ func TestTagFilterSelectsCases(t *testing.T) {
 		},
 	}
 
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("tgt", h, p, false)},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("tgt", h, p, false))
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{Tags: []string{"smoke"}})
 
 	// Should run case-smoke and case-both (2 cases on 1 target = 2 total).
@@ -199,12 +192,9 @@ func TestProtectedTargetIsBlocked(t *testing.T) {
 		Cases: []suite.Case{makeCase("case-1", "req", "res", `{"v":1}`, nil)},
 	}
 
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("prod", h, p, true)},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("prod", h, p, true))
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{})
 
 	if report.Summary.Blocked != 1 {
@@ -233,12 +223,9 @@ func TestProtectedTargetRunsWhenUnlocked(t *testing.T) {
 		Cases: []suite.Case{makeCase("case-1", reqTopic, resTopic, `{"v":1}`, nil)},
 	}
 
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("prod", h, p, true)},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("prod", h, p, true))
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{Unlock: []string{"prod"}})
 
 	if report.Summary.Passed != 1 {
@@ -259,15 +246,10 @@ func TestProtectedTargetRunsWhenUnlocked(t *testing.T) {
 func TestCheckProbesConnectionOnly(t *testing.T) {
 	h, p, counter := testbroker.StartWithCounter(t)
 
-	cfg := &config.Config{
-		Environments: []config.Environment{
-			makeTarget("prod", h, p, true),
-			makeTarget("staging", h, p, false),
-		},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("prod", h, p, true),
+		makeTarget("staging", h, p, false))
+	runner := &Runner{Cfg: cfg}
 	results := runner.Check(context.Background(), nil)
 
 	if len(results) != 2 {
@@ -297,18 +279,13 @@ func TestOneTargetFailureDoesNotAbortOthers(t *testing.T) {
 		Cases: []suite.Case{makeCase("case-1", reqTopic, resTopic, `{"v":1}`, nil)},
 	}
 
-	cfg := &config.Config{
-		Environments: []config.Environment{
-			makeTarget("good", hA, pA, false),
-			{
-				ID:      "bad",
-				Connect: config.ConnectParams{Host: "127.0.0.1", Port: 1, Protocol: "5"},
-			},
-		},
-		DefaultTimeoutMS: 2000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 2000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("good", hA, pA, false),
+		tenv{
+			ID:      "bad",
+			Connect: config.ConnectParams{Host: "127.0.0.1", Port: 1, Protocol: "5"},
+		})
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{})
 
 	if report.Summary.Total != 2 {
@@ -346,8 +323,8 @@ func TestResultsNameTheEnvironment(t *testing.T) {
 	h, p, _ := testbroker.StartWithCounter(t)
 	env := makeTarget("e7f3a9", h, p, true)
 	env.Name = "线上欧洲"
-	cfg := &config.Config{Environments: []config.Environment{env}, DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}, env)
+	runner := &Runner{Cfg: cfg}
 	rep := runner.Run(context.Background(), &suite.Suite{
 		Cases: []suite.Case{makeCase("case-1", "req", "res", `{"v":1}`, nil)},
 	}, RunOptions{})
@@ -365,8 +342,8 @@ func TestResultsNameTheEnvironment(t *testing.T) {
 func TestMissingDefaultTimeoutStillWaits(t *testing.T) {
 	h, p := testbroker.Start(t)
 	startEchoForRun(t, h, p, "zreq", "zres", "5")
-	cfg := &config.Config{Environments: []config.Environment{makeTarget("e", h, p, false)}}
-	rep := (&Runner{Cfg: cfg, Creds: creds.Chain{}}).Run(context.Background(),
+	cfg := tcfg(config.Config{}, makeTarget("e", h, p, false))
+	rep := (&Runner{Cfg: cfg}).Run(context.Background(),
 		&suite.Suite{Cases: []suite.Case{makeCase("c", "zreq", "zres", `{"v":1}`, nil)}}, RunOptions{})
 	if st := rep.Cases[0].Status; st != Pass {
 		t.Fatalf("没写默认超时时应照常等回包并通过，得到 %s", st)

@@ -9,7 +9,6 @@ import (
 
 	"github.com/morn/buoy/core/assert"
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/suite"
 )
@@ -55,9 +54,9 @@ func twoStepCase(id string) suite.Case {
 
 // twoEchoTargets starts n brokers, each with echo responders for both step
 // topic pairs, and returns the matching target configs.
-func twoEchoTargets(t *testing.T, ids ...string) []config.Environment {
+func twoEchoTargets(t *testing.T, ids ...string) []tenv {
 	t.Helper()
-	targets := make([]config.Environment, len(ids))
+	targets := make([]tenv, len(ids))
 	for i, id := range ids {
 		h, p := testbroker.Start(t)
 		startEchoForRun(t, h, p, "ev/req-1", "ev/res-1", "5")
@@ -70,14 +69,11 @@ func twoEchoTargets(t *testing.T, ids ...string) []config.Environment {
 func TestEventStreamFoldsToSameReport(t *testing.T) {
 	targets := twoEchoTargets(t, "tgt-a", "tgt-b")
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
-	cfg := &config.Config{
-		Environments:     targets,
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, targets...)
 
 	var c collector
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{OnEvent: c.on})
 
 	assertFoldsToReport(t, report, c.snapshot())
@@ -97,14 +93,11 @@ func TestEventStreamFoldsToSameReportOnStepFailure(t *testing.T) {
 		Path: "body.v", Kind: assert.Equals, Expected: "99",
 	}}
 
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("tgt-a", h, p, false)},
-		DefaultTimeoutMS: 3000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 3000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("tgt-a", h, p, false))
 
 	var c collector
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), &suite.Suite{Cases: []suite.Case{c1}},
 		RunOptions{OnEvent: c.on})
 
@@ -131,15 +124,12 @@ func TestEventStreamFoldsToSameReportOnStepFailure(t *testing.T) {
 
 func TestEventStreamFoldsToSameReportOnDialFailure(t *testing.T) {
 	// 端口 1 上没有任何东西在听：拨号确定性地失败，一个步骤都跑不了。
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("tgt-dead", "127.0.0.1", 1, false)},
-		DefaultTimeoutMS: 1000,
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 1000,
 		ConnectTimeoutMS: 500,
-		ClientIDPrefix:   "buoy-test",
-	}
+		ClientIDPrefix:   "buoy-test"}, makeTarget("tgt-dead", "127.0.0.1", 1, false))
 
 	var c collector
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}},
 		RunOptions{OnEvent: c.on})
 
@@ -207,14 +197,11 @@ func assertFoldsToReport(t *testing.T, report RunReport, events []Event) {
 func TestEventOrderPerTarget(t *testing.T) {
 	targets := twoEchoTargets(t, "tgt-a", "tgt-b")
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
-	cfg := &config.Config{
-		Environments:     targets,
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, targets...)
 
 	var c collector
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{OnEvent: c.on})
 	if report.Summary.Passed != 2 {
 		t.Fatalf("expected both targets to pass, got %+v", report.Summary)
@@ -267,13 +254,10 @@ func kindsOf(evs []Event) []EventKind {
 func TestOnEventNilDoesNotPanic(t *testing.T) {
 	targets := twoEchoTargets(t, "tgt-a")
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
-	cfg := &config.Config{
-		Environments:     targets,
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, targets...)
 
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{OnEvent: nil})
 	if report.Summary.Passed != 1 {
 		t.Fatalf("expected 1 passed with a nil OnEvent, got %+v", report.Summary)
@@ -283,11 +267,8 @@ func TestOnEventNilDoesNotPanic(t *testing.T) {
 func TestOnEventCalledSerially(t *testing.T) {
 	targets := twoEchoTargets(t, "tgt-a", "tgt-b", "tgt-c")
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1"), twoStepCase("case-2")}}
-	cfg := &config.Config{
-		Environments:     targets,
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, targets...)
 
 	// Deliberately unsynchronized state: if two callbacks ever ran at the same
 	// time, `inside` would be observed true on entry and the plain-int counter
@@ -318,7 +299,7 @@ func TestOnEventCalledSerially(t *testing.T) {
 		inside = false
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{OnEvent: onEvent})
 	if report.Summary.Passed != 6 {
 		t.Fatalf("expected 6 passed (3 targets x 2 cases), got %+v", report.Summary)
@@ -337,14 +318,11 @@ func TestOnEventCalledSerially(t *testing.T) {
 func TestBlockedTargetStillEmitsCaseFinished(t *testing.T) {
 	h, p, counter := testbroker.StartWithCounter(t)
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("prod", h, p, true)},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("prod", h, p, true))
 
 	var c collector
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{OnEvent: c.on})
 
 	if report.Summary.Blocked != 1 {
@@ -372,19 +350,16 @@ func TestBlockedTargetStillEmitsCaseFinished(t *testing.T) {
 func TestPanicKeepsAlreadyFinishedCasesInReport(t *testing.T) {
 	// 环境协议是 3.1.1 且凭证引用非空，而 Runner.Creds 是 nil 接口。
 	// case-precheck 用 correlation 模式，在协议预检就返回（跑完，有结果）；
-	// case-panic 用 subscribe 模式，会走到 r.Creds.Resolve —— 对 nil 接口
-	// 调用方法必定 panic。两条用例因此确定性地一前一后。
-	cfg := &config.Config{
-		Environments: []config.Environment{{
-			ID: "tgt",
-			Connect: config.ConnectParams{
-				Host: "127.0.0.1", Port: 1, Protocol: "3.1.1",
-				CredentialRef: "missing-store",
-			},
-		}},
-		DefaultTimeoutMS: 1000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	// case-panic 用 subscribe 模式，会走到读密码——panicPasswords 必定 panic。
+	// 两条用例因此确定性地一前一后。
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 1000,
+		ClientIDPrefix: "buoy-test"}, tenv{
+		ID: "tgt",
+		Connect: config.ConnectParams{
+			Host: "127.0.0.1", Port: 1, Protocol: "3.1.1",
+			Username: "u",
+		},
+	})
 	s := &suite.Suite{Cases: []suite.Case{
 		{
 			ID: "case-precheck",
@@ -405,7 +380,7 @@ func TestPanicKeepsAlreadyFinishedCasesInReport(t *testing.T) {
 	}}
 
 	var c collector
-	runner := &Runner{Cfg: cfg, Creds: nil}
+	runner := &Runner{Cfg: cfg, Passwords: panicPasswords{}}
 	report := runner.Run(context.Background(), s, RunOptions{OnEvent: c.on})
 
 	// The panic entry must be there...
@@ -476,11 +451,8 @@ func TestPanicKeepsAlreadyFinishedCasesInReport(t *testing.T) {
 
 func TestPanickingConsumerDoesNotCorruptTheVerdict(t *testing.T) {
 	h, p, counter := testbroker.StartWithCounter(t)
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("prod", h, p, true)},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("prod", h, p, true))
 	s := &suite.Suite{Cases: []suite.Case{twoStepCase("case-1")}}
 
 	// A view-model bug: a nil map write on CaseFinished. It must not be
@@ -493,7 +465,7 @@ func TestPanickingConsumerDoesNotCorruptTheVerdict(t *testing.T) {
 		}
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(context.Background(), s, RunOptions{OnEvent: onEvent})
 
 	if n := counter.Count(); n != 0 {

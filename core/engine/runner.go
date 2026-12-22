@@ -44,10 +44,6 @@ func detailProtocolPrecheck(protocol string) string {
 	return fmt.Sprintf("环境协议为 %s，该协议没有 correlation-data", protocol)
 }
 
-func msgCredResolve(targetID, alias string) string {
-	return fmt.Sprintf("环境 %s 的凭证 %q 读取失败", targetID, alias)
-}
-
 func msgDial(targetID string) string {
 	return fmt.Sprintf("环境 %s 连接失败", targetID)
 }
@@ -116,20 +112,20 @@ func msgConnectEmpty(envID, tmpl string) string {
 	return fmt.Sprintf("环境 %s 的连接参数 %s 渲染出来是空的", envID, tmpl)
 }
 
-// msgPasswordMissing names where the user name came from, which is where
-// the password must be set.
-func msgPasswordMissing(from paramset.Layer, set paramset.Set, t config.Environment) string {
-	name := set.Name
-	if name == "" {
-		name = set.ID
-	}
-	switch from {
-	case paramset.FromSet:
-		return fmt.Sprintf("参数集 %s（所有环境）的用户名没有设置密码", name)
-	case paramset.FromSetEnv:
-		return fmt.Sprintf("参数集 %s 在环境 %s 的用户名没有设置密码", name, t.DisplayName())
-	}
-	return fmt.Sprintf("环境 %s 的用户名没有设置密码", t.DisplayName())
+func msgPasswordMissing(client string) string {
+	return fmt.Sprintf("客户端 %s 有用户名，但没有设置密码", client)
+}
+
+func msgPasswordUnreadable(client string) string {
+	return fmt.Sprintf("客户端 %s 的密码解不开，需重新输入", client)
+}
+
+func msgUnknownClient(env, client string) string {
+	return fmt.Sprintf("环境 %s 要用的客户端 %s 不存在", env, client)
+}
+
+func msgClientNotAllowed(env, client, endpoint string) string {
+	return fmt.Sprintf("环境 %s：客户端 %s 不允许连接入点 %s", env, client, endpoint)
 }
 
 func msgPasswordRead(envID string) string {
@@ -160,10 +156,6 @@ func msgCheckPassword(envID string, err error) string {
 	return fmt.Sprintf("环境 %s 健康检查读取密码失败: %v", envID, err)
 }
 
-func msgCheckCredResolve(targetID, alias string, err error) string {
-	return fmt.Sprintf("环境 %s 健康检查解析凭证 %q 失败: %v", targetID, alias, err)
-}
-
 func msgCancelled(caseID, stepName string) string {
 	return fmt.Sprintf("用例 %s 步骤 %q 被用户取消", caseID, stepName)
 }
@@ -175,18 +167,16 @@ func msgEnvPanic(targetID string, rv any) string {
 // Runner executes test cases against MQTT targets.
 type Runner struct {
 	Cfg *config.Config
-	// Creds resolves the old credential aliases (credentialRef, spec §7.12).
-	Creds creds.Store
-	// Passwords gives the password that goes with a user name, by the key
-	// paramset.Identify names. Nil has none: a cell with a user name then
-	// blocks.
+	// Passwords gives the password of the client a cell connects as. Nil
+	// has none: a cell whose client has a user name then blocks.
 	Passwords PasswordSource
 }
 
-// PasswordSource gives a password by key; a key it does not have is an error
-// wrapping creds.ErrMiss. creds.Passwords is one.
+// PasswordSource gives a client's password; one it does not have is an error
+// wrapping creds.ErrMiss, one it cannot open creds.ErrUndecryptable.
+// creds.ClientPasswords is one.
 type PasswordSource interface {
-	Get(key string) (string, error)
+	Get(c config.Client) (string, error)
 }
 
 // resolveTimeout returns the effective timeout for a wait step, applying
@@ -204,10 +194,9 @@ func resolveTimeout(w suite.Wait, t config.Environment, def time.Duration) time.
 func connError(t config.Environment, caseID string, start time.Time, errMsg, detail string) CaseRun {
 	targetID := t.ID
 	return CaseRun{
-		EnvID:     targetID,
-		EnvLabels: t.Labels,
-		EnvName:   t.DisplayName(),
-		CaseID:    caseID,
+		EnvID:   targetID,
+		EnvName: t.DisplayName(),
+		CaseID:  caseID,
 		Connection: ConnResult{
 			EnvID:   targetID,
 			Status:  Error,
@@ -235,12 +224,28 @@ func (r *Runner) RunCase(ctx context.Context, t config.Environment, c suite.Case
 // 参数按 spec §7.11 的四层合并（低→高）：用例 inputs 默认值 → 环境 params →
 // 参数集 params → 参数集里按这个环境给的值。默认值只填缺席的键，由 suite 的
 // ResolveInputs 完成，必填检查也在那里。
-func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case, set paramset.Set, em *emitter) CaseRun {
+func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case, set paramset.Set, em *emitter) (cr CaseRun) {
 	start := time.Now()
+	// 结果带上接入点的 tag（区域、阶段……），每一条出口都要有。
+	defer func() { cr.EnvLabels = r.labels(t) }()
 	defaultTimeout := r.Cfg.DefaultTimeout()
 
+	// --- Which client, and may it connect here ---
+	ep := r.Cfg.EnvEndpoint(t)
+	var cl *config.Client
+	if pick := paramset.Identify(r.Cfg, t, set); pick.ClientID != "" {
+		found, ok := r.Cfg.Client(pick.ClientID)
+		if !ok {
+			return blockedRun(t, c.ID, msgUnknownClient(t.DisplayName(), pick.ClientID))
+		}
+		if !found.Allows(ep.ID) {
+			return blockedRun(t, c.ID, msgClientNotAllowed(t.DisplayName(), found.DisplayName(), ep.DisplayName()))
+		}
+		cl = &found
+	}
+
 	// --- Protocol pre-check (cheapest, earliest fail) ---
-	if err := ProtocolPrecheck(c, t); err != nil {
+	if err := ProtocolPrecheck(c, t, clientProtocol(cl)); err != nil {
 		msg, detail := splitDetail(err)
 		return connError(t, c.ID, start, msg, detail)
 	}
@@ -256,43 +261,35 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 		return blockedRun(t, c.ID, msgInputResolve(c.ID, err))
 	}
 
-	// --- Render the connect params that may name parameters ---
+	// --- Compose the connect params ---
 	//
 	// 连接参数只看第 2–4 层（环境共用参数与参数集的值），不看用例的默认值：
 	// 连 broker 用的身份属于环境和参数集，一条用例给 account 写的默认值不该
 	// 变成连接身份（spec §7.11）。
-	who := paramset.Identify(t, set)
-	id, blocked := renderConnect(t, who, vars.Scope{Params: params, SysEnv: scope.SysEnv})
+	connect, blocked := Compose(ep, cl, vars.Scope{Params: params, SysEnv: scope.SysEnv}, t.DisplayName())
 	if blocked != "" {
 		return blockedRun(t, c.ID, blocked)
 	}
-	clientID := id.clientID
-	if clientID == "" {
-		clientID = mqttx.NewClientID(r.Cfg.ClientIDPrefix)
+	if connect.ClientID == "" {
+		connect.ClientID = mqttx.NewClientID(r.Cfg.ClientIDPrefix)
 	}
 
-	// --- Resolve credentials ---
+	// --- Password ---
 	//
-	// 密码跟着用户名走：用的是给出用户名的那一层存的密码（spec §7.12）。
-	// 那一层没有密码就阻塞——匿名连上去会让一个本该带身份的用例报绿。
-	username, password := id.username, ""
-	switch {
-	case username != "":
-		pw, err := r.password(who.PasswordKey)
-		if errors.Is(err, creds.ErrMiss) {
-			return blockedRun(t, c.ID, msgPasswordMissing(who.UsernameFrom, set, t))
-		}
-		if err != nil {
+	// 密码跟着客户端走。有用户名却没有密码就阻塞——匿名连上去会让一个本该带
+	// 身份的用例报绿。
+	password := ""
+	if connect.Username != "" {
+		pw, err := r.password(*cl)
+		switch {
+		case errors.Is(err, creds.ErrMiss):
+			return blockedRun(t, c.ID, msgPasswordMissing(cl.DisplayName()))
+		case errors.Is(err, creds.ErrUndecryptable):
+			return blockedRun(t, c.ID, msgPasswordUnreadable(cl.DisplayName()))
+		case err != nil:
 			return connError(t, c.ID, start, msgPasswordRead(t.DisplayName()), err.Error())
 		}
 		password = pw
-	case id.credRef != "":
-		cred, err := r.Creds.Resolve(id.credRef)
-		if err != nil {
-			return connError(t, c.ID, start, msgCredResolve(t.DisplayName(), id.credRef), err.Error())
-		}
-		username = cred.Username
-		password = cred.Password
 	}
 
 	// --- Render and collect all wait topics that need pre-subscription ---
@@ -304,8 +301,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 
 	// --- Dial ---
 	connStart := time.Now()
-	id.clientID, id.username = clientID, username
-	client, err := mqttx.Dial(ctx, dialOptions(t.Connect, id, password, r.Cfg.ConnectTimeout()))
+	client, err := mqttx.Dial(ctx, mqttx.Options{ConnectParams: connect, Password: password, ConnectTimeout: r.Cfg.ConnectTimeout()})
 	if err != nil {
 		cr := connError(t, c.ID, start, msgDial(t.DisplayName()), err.Error())
 		// 拨号确实发生了，只是失败了：Elapsed 是真花掉的时间，Dialed 是
@@ -339,7 +335,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 			conn.Detail = fmt.Sprintf("%s: %v", detailSubscribe(topic), err)
 			cr := CaseRun{
 				EnvID:      t.ID,
-				EnvLabels:  t.Labels,
+				EnvLabels:  r.labels(t),
 				EnvName:    t.DisplayName(),
 				CaseID:     c.ID,
 				Connection: conn,
@@ -388,7 +384,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 
 	result := CaseRun{
 		EnvID:      t.ID,
-		EnvLabels:  t.Labels,
+		EnvLabels:  r.labels(t),
 		EnvName:    t.DisplayName(),
 		CaseID:     c.ID,
 		ParamSetID: set.ID,
@@ -405,15 +401,15 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 // 这是用例写法问题，不是连接层故障。CLI 在装载 suite 和 config 之后就会
 // 调用它并以用法错误退出；引擎这里保留同一道检查作为兜底（库的使用者不一定
 // 经过 CLI）。
-func ProtocolPrecheck(c suite.Case, t config.Environment) error {
-	if t.Connect.Protocol != "3.1.1" {
+func ProtocolPrecheck(c suite.Case, t config.Environment, protocol string) error {
+	if protocol != "3.1.1" {
 		return nil
 	}
 	for _, step := range c.Steps {
 		if step.Wait.Mode == "correlation" {
 			return &DetailedError{
 				Msg:    msgProtocolPrecheck(c.ID, step.Name, t.DisplayName()),
-				Detail: detailProtocolPrecheck(t.Connect.Protocol),
+				Detail: detailProtocolPrecheck(protocol),
 			}
 		}
 	}
@@ -755,66 +751,26 @@ func overlay(base, top map[string]string) map[string]string {
 	return out
 }
 
-// rendered is a cell's identity with its templates rendered: credRef is the
-// old credential alias, used only when no layer gives a user name.
-type rendered struct {
-	clientID, username, credRef string
-	// willTopic and willPayload are the will's, rendered; "" with no will.
-	willTopic, willPayload string
+// clientProtocol is the MQTT version cl connects with; nil is the built-in
+// default's.
+func clientProtocol(cl *config.Client) string {
+	if cl == nil {
+		return "3.1.1"
+	}
+	return cl.Protocol
 }
 
-// renderConnect renders who — the identity paramset.Identify found — and the
-// environment's old CredentialRef against scope. blocked is the note for a
-// cell that must not dial: a referenced parameter has no value, or a
-// template renders to "" — 那会匿名连上去、或悄悄换成自动生成的 clientId，
-// 让一个本该带身份的用例报绿。
-func renderConnect(t config.Environment, who paramset.Who, scope vars.Scope) (rendered, string) {
-	render := func(tmpl string) (string, string) {
-		for _, k := range vars.ParamRefs(tmpl) {
-			if scope.Params[k] == "" {
-				return "", msgConnectParam(t.DisplayName(), k)
-			}
-		}
-		out, err := vars.Render(tmpl, scope)
-		if err != nil {
-			return "", msgConnectRender(t.DisplayName()) + ": " + err.Error()
-		}
-		if tmpl != "" && out == "" {
-			return "", msgConnectEmpty(t.DisplayName(), tmpl)
-		}
-		return out, ""
-	}
-	var out rendered
-	var blocked string
-	if out.clientID, blocked = render(who.ClientID); blocked != "" {
-		return rendered{}, blocked
-	}
-	if out.username, blocked = render(who.Username); blocked != "" {
-		return rendered{}, blocked
-	}
-	if who.Username == "" {
-		if out.credRef, blocked = render(t.Connect.CredentialRef); blocked != "" {
-			return rendered{}, blocked
-		}
-	}
-	// 遗嘱常带设备 SN：引用的参数缺了同样阻塞，不能不带遗嘱就连上去报绿。
-	if w := t.Connect.Will; w != nil {
-		if out.willTopic, blocked = render(w.Topic); blocked != "" {
-			return rendered{}, blocked
-		}
-		if out.willPayload, blocked = render(w.Payload); blocked != "" {
-			return rendered{}, blocked
-		}
-	}
-	return out, ""
-}
-
-// password is key's password; with no Passwords nothing has one.
-func (r *Runner) password(key string) (string, error) {
+// password is c's password; with no Passwords nothing has one.
+func (r *Runner) password(c config.Client) (string, error) {
 	if r.Passwords == nil {
 		return "", creds.ErrMiss
 	}
-	return r.Passwords.Get(key)
+	return r.Passwords.Get(c)
+}
+
+// labels are t's labels in results: its endpoint's tags.
+func (r *Runner) labels(t config.Environment) map[string]string {
+	return r.Cfg.EnvEndpoint(t).Tags
 }
 
 // envMap returns current environment variables as a string map.

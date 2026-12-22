@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
@@ -43,12 +42,9 @@ func TestRunProducesOneCaseRunPerParamSet(t *testing.T) {
 	s := &suite.Suite{
 		Cases: []suite.Case{caseWithRequiredSN("case-1", reqTopic, resTopic)},
 	}
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("tgt-a", host, port, false)},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("tgt-a", host, port, false))
+	runner := &Runner{Cfg: cfg}
 
 	rep := runner.Run(context.Background(), s, RunOptions{
 		ParamSets: []paramset.Set{
@@ -85,12 +81,9 @@ func TestEventsCarryParamSetID(t *testing.T) {
 	s := &suite.Suite{
 		Cases: []suite.Case{caseWithRequiredSN("case-1", reqTopic, resTopic)},
 	}
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("tgt-a", host, port, false)},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("tgt-a", host, port, false))
+	runner := &Runner{Cfg: cfg}
 
 	var mu sync.Mutex
 	var all, finished []Event
@@ -151,12 +144,9 @@ func TestMissingRequiredInputBlocksOnlyThatCell(t *testing.T) {
 	s := &suite.Suite{
 		Cases: []suite.Case{caseWithRequiredSN("case-1", reqTopic, resTopic)},
 	}
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("tgt-a", host, port, false)},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("tgt-a", host, port, false))
+	runner := &Runner{Cfg: cfg}
 
 	rep := runner.Run(context.Background(), s, RunOptions{
 		ParamSets: []paramset.Set{
@@ -211,12 +201,9 @@ func TestEmptyParamSetsBehavesAsSingleAnonymousSet(t *testing.T) {
 	s := &suite.Suite{
 		Cases: []suite.Case{makeCase("case-1", reqTopic, resTopic, `{"v":1}`, nil)},
 	}
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("tgt-a", host, port, false)},
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-	}
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("tgt-a", host, port, false))
+	runner := &Runner{Cfg: cfg}
 
 	rep := runner.Run(context.Background(), s, RunOptions{ParamSets: nil})
 

@@ -2,7 +2,7 @@ package engine
 
 import (
 	"context"
-	"path/filepath"
+	"errors"
 	"strings"
 	"testing"
 
@@ -18,53 +18,73 @@ func waitOnlyCase() suite.Case {
 		Wait: suite.Wait{Mode: "subscribe", Topic: "x", TimeoutMS: intPtr(50)}}}}
 }
 
-func passwordsWith(t *testing.T, kv map[string]string) creds.Passwords {
-	t.Helper()
-	p := creds.Passwords{File: filepath.Join(t.TempDir(), "credentials.yaml")}
-	for k, v := range kv {
-		if err := p.Set(k, v, false); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return p
-}
-
-// 参数集按环境给的用户名，配上那一层存的密码连上去。
+// 参数集按环境选的客户端，用它自己的密码连上去。
 func TestRunCaseIdentityFromSetEnvLayer(t *testing.T) {
 	host, port := testbroker.StartWithAuth(t, "dev-us", "pw", nil)
-	runner := &Runner{Cfg: &config.Config{DefaultTimeoutMS: 300}, Creds: noopCreds{},
-		Passwords: passwordsWith(t, map[string]string{"set/s/e": "pw", "env/e": "wrong"})}
-	env := config.Environment{ID: "e", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5", Username: "shared"}}
-	set := paramset.Set{ID: "s", ConnectByEnv: map[string]paramset.Identity{"e": {Username: "dev-us"}}}
+	cfg := &config.Config{DefaultTimeoutMS: 300}
+	env := add(cfg, tenv{ID: "e", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5", Username: "shared"}})
+	cfg.Clients = append(cfg.Clients, config.Client{ID: "dev-us", Protocol: "5", Username: "dev-us", Endpoints: []string{env.Endpoint}})
+	runner := &Runner{Cfg: cfg, Passwords: memPasswords{"dev-us": "pw", "cl-e": "wrong"}}
+	set := paramset.Set{ID: "s", ClientsByEnv: map[string]string{"e": "dev-us"}}
 	cr := runner.runCase(context.Background(), env, waitOnlyCase(), set, nil)
 	if !cr.Connection.Connected {
-		t.Fatalf("应当用 dev-us 和它那一层的密码连上: %+v", cr.Connection)
+		t.Fatalf("应当用 dev-us 和它的密码连上: %+v", cr.Connection)
 	}
 }
 
-// 有用户名、那一层没有密码：阻塞，不拨号，原因写明是哪个参数集、哪个环境。
+// 客户端有用户名、没有密码：阻塞，不拨号，原因写明是哪个客户端。
 func TestRunCaseMissingPasswordBlocks(t *testing.T) {
 	host, port := testbroker.Start(t)
-	runner := &Runner{Cfg: &config.Config{DefaultTimeoutMS: 300}, Creds: noopCreds{},
-		Passwords: passwordsWith(t, nil)}
-	env := config.Environment{ID: "e", Name: "美西", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"}}
-	set := paramset.Set{ID: "s", Name: "固件 2.1", ConnectByEnv: map[string]paramset.Identity{"e": {Username: "dev-us"}}}
-	cr := runner.runCase(context.Background(), env, waitOnlyCase(), set, nil)
+	cfg := &config.Config{DefaultTimeoutMS: 300}
+	env := add(cfg, tenv{ID: "e", Name: "美西", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5", Username: "dev-us"}})
+	runner := &Runner{Cfg: cfg, Passwords: memPasswords{}}
+	cr := runner.runCase(context.Background(), env, waitOnlyCase(), paramset.Set{ID: "s"}, nil)
 	if cr.Status != Blocked || cr.Connection.Dialed {
 		t.Fatalf("status=%s dialed=%v, want blocked & not dialed", cr.Status, cr.Connection.Dialed)
 	}
-	if !strings.Contains(cr.Note, "固件 2.1") || !strings.Contains(cr.Note, "美西") || !strings.Contains(cr.Note, "密码") {
-		t.Errorf("原因应写明参数集、环境和密码: %q", cr.Note)
+	if !strings.Contains(cr.Note, "cl-e") || !strings.Contains(cr.Note, "密码") {
+		t.Errorf("原因应写明客户端和密码: %q", cr.Note)
+	}
+}
+
+type undecryptable struct{}
+
+func (undecryptable) Get(config.Client) (string, error) {
+	return "", errors.Join(errors.New("x"), creds.ErrUndecryptable)
+}
+
+func TestRunCaseUndecryptablePassword(t *testing.T) {
+	host, port := testbroker.Start(t)
+	cfg := &config.Config{DefaultTimeoutMS: 300}
+	env := add(cfg, tenv{ID: "e", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5", Username: "u"}})
+	runner := &Runner{Cfg: cfg, Passwords: undecryptable{}}
+	cr := runner.runCase(context.Background(), env, waitOnlyCase(), paramset.Set{ID: "s"}, nil)
+	if cr.Status != Blocked || cr.Connection.Dialed || !strings.Contains(cr.Note, "重新输入") {
+		t.Fatalf("status=%s dialed=%v note=%q", cr.Status, cr.Connection.Dialed, cr.Note)
+	}
+}
+
+// 参数集选的客户端不允许这个环境的接入点：阻塞，不拨号。
+func TestRunCaseClientNotAllowed(t *testing.T) {
+	host, port := testbroker.Start(t)
+	cfg := &config.Config{DefaultTimeoutMS: 300}
+	env := add(cfg, tenv{ID: "e", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"}})
+	other := add(cfg, tenv{ID: "o", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"}})
+	_ = other
+	runner := &Runner{Cfg: cfg}
+	cr := runner.runCase(context.Background(), env, waitOnlyCase(), paramset.Set{ID: "s", ClientsByEnv: map[string]string{"e": "cl-o"}}, nil)
+	if cr.Status != Blocked || cr.Connection.Dialed || !strings.Contains(cr.Note, "cl-o") {
+		t.Fatalf("status=%s dialed=%v note=%q", cr.Status, cr.Connection.Dialed, cr.Note)
 	}
 }
 
 // 用户名模板读参数；读的参数没有值就阻塞。
 func TestRunCaseUsernameTemplate(t *testing.T) {
 	host, port := testbroker.StartWithAuth(t, "SN1-user", "pw", nil)
-	runner := &Runner{Cfg: &config.Config{DefaultTimeoutMS: 300}, Creds: noopCreds{},
-		Passwords: passwordsWith(t, map[string]string{"set/s": "pw"})}
-	env := config.Environment{ID: "e", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"}}
-	set := paramset.Set{ID: "s", Params: map[string]string{"sn": "SN1"}, Connect: paramset.Identity{Username: "{{params.sn}}-user"}}
+	cfg := &config.Config{DefaultTimeoutMS: 300}
+	env := add(cfg, tenv{ID: "e", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5", Username: "{{params.sn}}-user"}})
+	runner := &Runner{Cfg: cfg, Passwords: memPasswords{"cl-e": "pw"}}
+	set := paramset.Set{ID: "s", Params: map[string]string{"sn": "SN1"}}
 	if cr := runner.runCase(context.Background(), env, waitOnlyCase(), set, nil); !cr.Connection.Connected {
 		t.Fatalf("应当用 SN1-user 连上: %+v", cr.Connection)
 	}
@@ -74,12 +94,12 @@ func TestRunCaseUsernameTemplate(t *testing.T) {
 	}
 }
 
-// 健康检查没有参数集：用环境自己的用户名和 env/<id> 的密码。
+// 巡检没有参数集：用环境默认客户端和它的密码。
 func TestCheckUsesEnvIdentity(t *testing.T) {
 	host, port := testbroker.StartWithAuth(t, "ops", "pw", nil)
-	cfg := &config.Config{DefaultTimeoutMS: 300, Environments: []config.Environment{{ID: "e",
-		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5", Username: "ops"}}}}
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}, Passwords: passwordsWith(t, map[string]string{"env/e": "pw"})}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 300}, tenv{ID: "e",
+		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5", Username: "ops"}})
+	runner := &Runner{Cfg: cfg, Passwords: memPasswords{"cl-e": "pw"}}
 	res := runner.Check(context.Background(), nil)
 	if len(res) != 1 || res[0].Status != Pass {
 		t.Fatalf("应用环境的身份连上: %+v", res)

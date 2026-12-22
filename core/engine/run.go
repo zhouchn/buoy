@@ -11,6 +11,7 @@ import (
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
+	"github.com/morn/buoy/core/vars"
 )
 
 // ---------------------------------------------------------------------------
@@ -119,7 +120,7 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 						EnvID:      t.ID,
 						CaseID:     currentCaseID,
 						ParamSetID: currentParamSetID,
-						EnvLabels:  t.Labels,
+						EnvLabels:  r.labels(t),
 						EnvName:    t.DisplayName(),
 						Connection: ConnResult{
 							EnvID:  t.ID,
@@ -155,8 +156,9 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 					// 没有拨号，所以不发 Connected；但 CaseFinished 必须照发，
 					// 否则 GUI 的这一格永远等不到结果。
 					var cr CaseRun
-					if t.Protected && !slices.Contains(o.Unlock, t.ID) {
+					if r.Cfg.Protected(t) && !slices.Contains(o.Unlock, t.ID) {
 						cr = blockedRun(t, c.ID, msgEnvBlocked(t.DisplayName(), c.ID))
+						cr.EnvLabels = r.labels(t)
 					} else {
 						cr = r.runCase(ctx, t, c, set, em)
 					}
@@ -197,10 +199,9 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 func blockedRun(t config.Environment, caseID, note string) CaseRun {
 	targetID := t.ID
 	return CaseRun{
-		EnvID:     targetID,
-		EnvLabels: t.Labels,
-		EnvName:   t.DisplayName(),
-		CaseID:    caseID,
+		EnvID:   targetID,
+		EnvName: t.DisplayName(),
+		CaseID:  caseID,
 		Connection: ConnResult{
 			EnvID:  targetID,
 			Status: Blocked,
@@ -303,12 +304,20 @@ func (r *Runner) Check(ctx context.Context, targetIDs []string) []ConnResult {
 func (r *Runner) probeTarget(ctx context.Context, t config.Environment) ConnResult {
 	start := time.Now()
 
-	// 健康检查没有参数集：用环境自己的身份。用户名或凭据别名里引用了参数，
-	// 就渲染不出该用哪个账号；这时只探连通性（匿名），而不是拿模板原文去查、
-	// 必然报「未找到」。
-	var username, password string
-	if u := t.Connect.Username; u != "" && !strings.Contains(u, "{{") {
-		pw, err := r.password(paramset.EnvPasswordKey(t.ID))
+	// 巡检没有参数集：用环境的默认客户端。它的 Client ID 或用户名读了参数，
+	// 就渲染不出该用哪个账号；这时只探连通性（匿名），而不是拿模板原文去连。
+	var cl *config.Client
+	if c, ok := r.Cfg.Client(t.Client); ok {
+		if strings.Contains(c.Username, "{{") || strings.Contains(c.ClientID, "{{") {
+			c.ClientID, c.Username = "", ""
+		}
+		c.Will = nil
+		cl = &c
+	}
+	p, _ := Compose(r.Cfg.EnvEndpoint(t), cl, vars.Scope{}, t.DisplayName())
+	password := ""
+	if p.Username != "" {
+		pw, err := r.password(*cl)
 		if err != nil {
 			return ConnResult{
 				EnvID:   t.ID,
@@ -317,22 +326,10 @@ func (r *Runner) probeTarget(ctx context.Context, t config.Environment) ConnResu
 				Error:   msgCheckPassword(t.DisplayName(), err),
 			}
 		}
-		username, password = u, pw
-	} else if t.Connect.Username == "" && t.Connect.CredentialRef != "" && !strings.Contains(t.Connect.CredentialRef, "{{") {
-		cred, err := r.Creds.Resolve(t.Connect.CredentialRef)
-		if err != nil {
-			return ConnResult{
-				EnvID:   t.ID,
-				Status:  Error,
-				Elapsed: time.Since(start),
-				Error:   msgCheckCredResolve(t.DisplayName(), t.Connect.CredentialRef, err),
-			}
-		}
-		username = cred.Username
-		password = cred.Password
+		password = pw
 	}
 
-	o := dialOptions(t.Connect, rendered{username: username}, password, r.Cfg.ConnectTimeout())
+	o := mqttx.Options{ConnectParams: p, Password: password, ConnectTimeout: r.Cfg.ConnectTimeout()}
 	client, err := mqttx.Dial(ctx, checkOptions(o, r.Cfg.ClientIDPrefix))
 	if err != nil {
 		// 健康检查同样要说清「拨过号但没连上」：Check 没有事件流，这个字段

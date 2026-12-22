@@ -153,7 +153,7 @@ func TestRunCaseAllPass(t *testing.T) {
 		DefaultTimeoutMS: 5000,
 		ClientIDPrefix:   "buoy-test",
 	}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -180,8 +180,8 @@ func TestRunCaseAllPass(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected case status Pass, got %s (conn error: %q)", result.Status, result.Connection.Error)
@@ -237,7 +237,7 @@ func TestVariableFlowsBetweenSteps(t *testing.T) {
 	}()
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -268,8 +268,8 @@ func TestVariableFlowsBetweenSteps(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -290,7 +290,7 @@ func TestInputsRenderIntoPayload(t *testing.T) {
 	startEchoResponder(t, host, port, baseTopic+"/SN001", baseTopic+"/res", "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -312,8 +312,8 @@ func TestInputsRenderIntoPayload(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, map[string]string{"sn": "SN001"})
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, map[string]string{"sn": "SN001"})
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -332,7 +332,7 @@ func TestInputsRenderIntoPayload(t *testing.T) {
 func TestPublishSendsPayloadBytesAsWritten(t *testing.T) {
 	host, port := testbroker.Start(t)
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -351,8 +351,8 @@ func TestPublishSendsPayloadBytesAsWritten(t *testing.T) {
 					Wait:    suite.Wait{Mode: "subscribe", Topic: topic + "/none", TimeoutMS: intPtr(200), ExpectNone: true},
 				}},
 			}
-			runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-			result := runner.RunCase(context.Background(), target, tc, nil)
+			runner := &Runner{Cfg: cfg}
+			result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 			if len(result.Steps) == 0 || result.Steps[0].Sent == nil {
 				t.Fatalf("nothing sent (conn: %q, step errors: %v)", result.Connection.Error, stepErrors(result.Steps))
 			}
@@ -374,7 +374,7 @@ func TestTopicFormatsApplyWhenCaseLeavesCodecOut(t *testing.T) {
 		{Topic: "test/fmt/req", Codec: "hex"},
 		{Topic: "test/fmt/+", Codec: "text"},
 	}}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -389,8 +389,8 @@ func TestTopicFormatsApplyWhenCaseLeavesCodecOut(t *testing.T) {
 			},
 		}},
 	}
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
 			result.Connection.Error, stepErrors(result.Steps))
@@ -406,7 +406,7 @@ func TestCaseCodecOverridesTopicFormat(t *testing.T) {
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test", TopicFormats: []config.TopicFormat{
 		{Topic: "#", Codec: "hex"},
 	}}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -418,8 +418,8 @@ func TestCaseCodecOverridesTopicFormat(t *testing.T) {
 			Wait:    suite.Wait{Mode: "subscribe", Topic: "test/fmt/override/none", TimeoutMS: intPtr(200), ExpectNone: true},
 		}},
 	}
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 	if len(result.Steps) == 0 || result.Steps[0].Sent == nil {
 		t.Fatalf("nothing sent: %v", stepErrors(result.Steps))
 	}
@@ -431,7 +431,7 @@ func TestCaseCodecOverridesTopicFormat(t *testing.T) {
 func TestPublishJSONCodecRejectsNonJSON(t *testing.T) {
 	host, port := testbroker.Start(t)
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -443,8 +443,8 @@ func TestPublishJSONCodecRejectsNonJSON(t *testing.T) {
 			Wait:    suite.Wait{Mode: "subscribe", Topic: "test/bytes/bad/none", TimeoutMS: intPtr(200), ExpectNone: true},
 		}},
 	}
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 	if len(result.Steps) == 0 || result.Steps[0].Status != Error {
 		t.Fatalf("want step Error for non-JSON payload with codec json, got %+v", result.Steps)
 	}
@@ -462,7 +462,7 @@ func TestWaitTopicRendersTemplate(t *testing.T) {
 	startEchoResponder(t, host, port, reqTopic, resTopic, "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -488,8 +488,8 @@ func TestWaitTopicRendersTemplate(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, map[string]string{"device": "dev42"})
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, map[string]string{"device": "dev42"})
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -505,7 +505,7 @@ func TestAssertionFailureMarksCaseFail(t *testing.T) {
 	startEchoResponder(t, host, port, reqTopic, resTopic, "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -532,8 +532,8 @@ func TestAssertionFailureMarksCaseFail(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Fail {
 		t.Fatalf("expected case status Fail, got %s", result.Status)
@@ -554,7 +554,7 @@ func TestStepTimeoutMarksCaseTimeout(t *testing.T) {
 
 	// No echo responder — nothing will reply.
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -578,8 +578,8 @@ func TestStepTimeoutMarksCaseTimeout(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Timeout {
 		t.Fatalf("expected case status Timeout, got %s", result.Status)
@@ -633,7 +633,7 @@ func TestConnectionFailureIsErrorNotTimeout(t *testing.T) {
 	port := deadPort(t)
 
 	cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "dead",
 		Connect: config.ConnectParams{Host: "127.0.0.1", Port: port, Protocol: "5"},
 	}
@@ -649,8 +649,8 @@ func TestConnectionFailureIsErrorNotTimeout(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Connection.Status != Error {
 		t.Errorf("connection: expected Error, got %s", result.Connection.Status)
@@ -671,13 +671,13 @@ func TestSubscribeDeniedIsConnectionLayer(t *testing.T) {
 	host, port := testbroker.StartWithAuth(t, "user", "pass", []string{deniedTopic})
 
 	cfg := &config.Config{DefaultTimeoutMS: 2000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID: "acl",
 		Connect: config.ConnectParams{
-			Host:          host,
-			Port:          port,
-			Protocol:      "5",
-			CredentialRef: "broker-cred",
+			Host:     host,
+			Port:     port,
+			Protocol: "5",
+			Username: "user",
 		},
 	}
 	tc := suite.Case{
@@ -692,11 +692,8 @@ func TestSubscribeDeniedIsConnectionLayer(t *testing.T) {
 		},
 	}
 
-	store := &staticCreds{creds: map[string]creds.Credential{
-		"broker-cred": {Username: "user", Password: "pass"},
-	}}
-	runner := &Runner{Cfg: cfg, Creds: store}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg, Passwords: memPasswords{"cl-acl": "pass"}}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if !result.Connection.Connected {
 		t.Error("expected Connected=true (auth OK)")
@@ -720,7 +717,7 @@ func TestProtocolPrecheckCorrelationOn311(t *testing.T) {
 	port := deadPort(t)
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "v311",
 		Connect: config.ConnectParams{Host: "127.0.0.1", Port: port, Protocol: "3.1.1"},
 	}
@@ -736,9 +733,9 @@ func TestProtocolPrecheckCorrelationOn311(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	runner := &Runner{Cfg: cfg}
 	start := time.Now()
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 	elapsed := time.Since(start)
 
 	if result.Status != Error {
@@ -761,7 +758,7 @@ func TestProtocolPrecheckCorrelationOn311(t *testing.T) {
 		t.Errorf("Detail should mention 3.1.1, got: %s", result.Connection.Detail)
 	}
 	// CLI 的受众是开发者，err.Error() 必须仍然带上细节。
-	if err := ProtocolPrecheck(tc, target); err == nil ||
+	if err := ProtocolPrecheck(tc, add(cfg, target), "3.1.1"); err == nil ||
 		!strings.Contains(err.Error(), "correlation-data") {
 		t.Errorf("ProtocolPrecheck 的 error 文本丢了细节: %v", err)
 	}
@@ -779,7 +776,7 @@ func TestCorrelationModeRoundTrip(t *testing.T) {
 	startCorrelationResponder(t, host, port, reqTopic, "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -799,8 +796,8 @@ func TestCorrelationModeRoundTrip(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -827,7 +824,7 @@ func TestExpectNoneAutoAssertion(t *testing.T) {
 
 	// No echo responder — nothing will reply. expectNone should pass.
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -843,8 +840,8 @@ func TestExpectNoneAutoAssertion(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (step errors: %v)", result.Status, stepErrors(result.Steps))
@@ -865,7 +862,7 @@ func TestExpectNoneCtxCancelIsNotPass(t *testing.T) {
 	host, port := testbroker.Start(t)
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -888,8 +885,8 @@ func TestExpectNoneCtxCancelIsNotPass(t *testing.T) {
 		cancel()
 	}()
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(ctx, target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(ctx, add(cfg, target), tc, nil)
 
 	// Must NOT be Pass — ctx was cancelled.
 	if result.Status == Pass {
@@ -899,7 +896,7 @@ func TestExpectNoneCtxCancelIsNotPass(t *testing.T) {
 
 func TestInputResolveFailure(t *testing.T) {
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: "127.0.0.1", Port: 1883, Protocol: "5"},
 	}
@@ -918,8 +915,8 @@ func TestInputResolveFailure(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	// 缺必填参数是阻塞，不是故障：这一格没跑，但被测系统没有出问题。
 	if result.Status != Blocked {
@@ -979,7 +976,7 @@ func TestSkippedUndecodablePropagated(t *testing.T) {
 	}()
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -998,8 +995,8 @@ func TestSkippedUndecodablePropagated(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (step errors: %v)", result.Status, stepErrors(result.Steps))
@@ -1016,7 +1013,7 @@ func TestSysEnvResolves(t *testing.T) {
 	startEchoResponder(t, host, port, "test/req/env", "test/res/env", "5")
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -1035,8 +1032,8 @@ func TestSysEnvResolves(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -1131,7 +1128,7 @@ func TestStepsOnDifferentWaitTopicsDoNotCrosstalk(t *testing.T) {
 	startTwoTopicResponder(t, host, port, reqPrefix, res1, res2)
 
 	cfg := &config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "local",
 		Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"},
 	}
@@ -1160,8 +1157,8 @@ func TestStepsOnDifferentWaitTopicsDoNotCrosstalk(t *testing.T) {
 		},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("期望用例通过，实际 %s（连接错误: %q）", result.Status, result.Connection.Error)
@@ -1201,16 +1198,11 @@ func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
 	t.Setenv("expected_ttl", "999")
 
 	broker := config.ConnectParams{Host: host, Port: port, Protocol: "5"}
-	cfg := &config.Config{
-		DefaultTimeoutMS: 5000,
-		ClientIDPrefix:   "buoy-test",
-		Environments: []config.Environment{
-			{ID: "tgt-eu", Labels: map[string]string{"region": "欧洲", "env": "线上"},
-				Params: map[string]string{"expected_ttl": "60"}, Connect: broker},
-			{ID: "tgt-us", Labels: map[string]string{"region": "美国", "env": "线上"},
-				Params: map[string]string{"expected_ttl": "30"}, Connect: broker},
-		},
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000,
+		ClientIDPrefix: "buoy-test"}, tenv{ID: "tgt-eu", Labels: map[string]string{"region": "欧洲", "env": "线上"},
+		Params: map[string]string{"expected_ttl": "60"}, Connect: broker},
+		tenv{ID: "tgt-us", Labels: map[string]string{"region": "美国", "env": "线上"},
+			Params: map[string]string{"expected_ttl": "30"}, Connect: broker})
 	tc := suite.Case{
 		ID:   "ttl",
 		Name: "每格期望值不同",
@@ -1224,7 +1216,7 @@ func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
 		}},
 	}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	runner := &Runner{Cfg: cfg}
 	want := map[string]string{"tgt-eu": "60", "tgt-us": "30"}
 	for id, ttl := range want {
 		tgt, _ := cfg.Environment(id)
@@ -1243,7 +1235,7 @@ func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
 // Labels 必须随结果一路带到报告里，否则人看到的只是 tgt-b 这种不透明 ID。
 func TestTargetLabelsReachCaseRun(t *testing.T) {
 	cfg := &config.Config{DefaultTimeoutMS: 100, ClientIDPrefix: "buoy-test"}
-	target := config.Environment{
+	target := tenv{
 		ID:      "tgt-b",
 		Labels:  map[string]string{"region": "欧洲", "env": "线上"},
 		Connect: config.ConnectParams{Host: "127.0.0.1", Port: deadPort(t), Protocol: "5"},
@@ -1252,8 +1244,8 @@ func TestTargetLabelsReachCaseRun(t *testing.T) {
 		Name: "s1", Wait: suite.Wait{Mode: "subscribe", Topic: "x"},
 	}}}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	if result.EnvLabels["region"] != "欧洲" || result.EnvLabels["env"] != "线上" {
 		t.Errorf("CaseRun.TargetLabels = %v，期望带上环境的 region/env", result.EnvLabels)
@@ -1273,7 +1265,8 @@ func TestUserFacingMessagesCarryNoProtocolJargon(t *testing.T) {
 
 	msgs := map[string]string{
 		"msgProtocolPrecheck": msgProtocolPrecheck("c1", "s1", "t1"),
-		"msgCredResolve":      msgCredResolve("t1", "alias"),
+		"msgPasswordMissing":  msgPasswordMissing("c1"),
+		"msgClientNotAllowed": msgClientNotAllowed("t1", "c1", "ep"),
 		"msgDial":             msgDial("t1"),
 		"msgSubscribe":        msgSubscribe("t1"),
 		"msgRenderTopic":      msgRenderTopic("c1", "s1"),
@@ -1306,14 +1299,11 @@ func TestUserFacingMessagesCarryNoProtocolJargon(t *testing.T) {
 // 直接渲染进详情面板，而具体等的是哪个地址只属于「详细信息」。
 func TestTimeoutSplitsConclusionFromDetail(t *testing.T) {
 	host, port := testbroker.Start(t)
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("t1", host, port, false)},
-		DefaultTimeoutMS: 150,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 150,
+		ClientIDPrefix: "buoy-test"}, makeTarget("t1", host, port, false))
 	tc := makeCase("quiet-case", "jargon/req", "jargon/res", `{"v":1}`, nil)
 
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	result := runner.RunCase(context.Background(), cfg.Environments[0], tc, nil)
 
 	if len(result.Steps) != 1 {

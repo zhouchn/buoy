@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/suite"
 
@@ -39,11 +38,8 @@ func TestCancelDuringWaitReturnsPromptly(t *testing.T) {
 	// No echo responder — broker never replies.
 
 	target := makeTarget("tgt-cancel", h, p, false)
-	cfg := &config.Config{
-		Environments:     []config.Environment{target},
-		DefaultTimeoutMS: 10000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 10000,
+		ClientIDPrefix: "buoy-test"}, target)
 	s := &suite.Suite{Cases: []suite.Case{silentCase("case-1", 10000)}}
 
 	// Short deadline so a regression fails in ~2s, not ~10s.
@@ -55,7 +51,7 @@ func TestCancelDuringWaitReturnsPromptly(t *testing.T) {
 		cancel()
 	}()
 
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	start := time.Now()
 	runner.Run(ctx, s, RunOptions{})
 	elapsed := time.Since(start)
@@ -71,11 +67,8 @@ func TestCancelledStepIsNotReportedAsPass(t *testing.T) {
 	h, p := testbroker.Start(t)
 
 	target := makeTarget("tgt-cancel", h, p, false)
-	cfg := &config.Config{
-		Environments:     []config.Environment{target},
-		DefaultTimeoutMS: 10000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 10000,
+		ClientIDPrefix: "buoy-test"}, target)
 	s := &suite.Suite{Cases: []suite.Case{silentCase("case-1", 10000)}}
 
 	// Short deadline so a regression fails in ~2s, not ~10s.
@@ -86,7 +79,7 @@ func TestCancelledStepIsNotReportedAsPass(t *testing.T) {
 		cancel()
 	}()
 
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(ctx, s, RunOptions{})
 
 	if len(report.Cases) != 1 {
@@ -118,15 +111,12 @@ func TestCancelledStepIsNotReportedAsPass(t *testing.T) {
 func TestCancelEmitsTargetFinished(t *testing.T) {
 	h, p := testbroker.Start(t)
 
-	targets := []config.Environment{
+	targets := []tenv{
 		makeTarget("tgt-a", h, p, false),
 		makeTarget("tgt-b", h, p, false),
 	}
-	cfg := &config.Config{
-		Environments:     targets,
-		DefaultTimeoutMS: 10000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 10000,
+		ClientIDPrefix: "buoy-test"}, targets...)
 	s := &suite.Suite{Cases: []suite.Case{silentCase("case-1", 10000)}}
 
 	// Short deadline so a regression fails in ~2s, not ~10s.
@@ -138,7 +128,7 @@ func TestCancelEmitsTargetFinished(t *testing.T) {
 	}()
 
 	var c collector
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	runner.Run(ctx, s, RunOptions{OnEvent: c.on})
 
 	// Every target that emitted TargetStarted must also emit TargetFinished.
@@ -171,11 +161,8 @@ func TestDeadlineExceededIsTimeoutNotCancelled(t *testing.T) {
 	h, p := testbroker.Start(t)
 
 	target := makeTarget("tgt-deadline", h, p, false)
-	cfg := &config.Config{
-		Environments:     []config.Environment{target},
-		DefaultTimeoutMS: 10000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 10000,
+		ClientIDPrefix: "buoy-test"}, target)
 	s := &suite.Suite{Cases: []suite.Case{silentCase("case-1", 10000)}}
 
 	// Parent deadline fires at 300ms — no explicit cancel. The step's own
@@ -183,7 +170,7 @@ func TestDeadlineExceededIsTimeoutNotCancelled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	report := runner.Run(ctx, s, RunOptions{})
 
 	if len(report.Cases) != 1 {

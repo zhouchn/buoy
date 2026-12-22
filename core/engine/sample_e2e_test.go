@@ -105,7 +105,7 @@ func TestSampleSuiteRunsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("装载样例用例文件失败: %v", err)
 	}
-	cfg, err := config.Load("../config/testdata/environments.yaml")
+	cfg, err := config.LoadDir("../config/testdata/ws")
 	if err != nil {
 		t.Fatalf("装载样例配置失败: %v", err)
 	}
@@ -116,7 +116,8 @@ func TestSampleSuiteRunsEndToEnd(t *testing.T) {
 	// Gap 2: 两份出厂文件必须彼此自洽——每一格都跑得了每一条用例。
 	for _, c := range s.Cases {
 		for _, tgt := range cfg.Environments {
-			if err := ProtocolPrecheck(c, tgt); err != nil {
+			cl, _ := cfg.Client(tgt.Client)
+			if err := ProtocolPrecheck(c, tgt, cl.Protocol); err != nil {
 				t.Fatalf("样例用例与样例配置互相矛盾: %v", err)
 			}
 		}
@@ -124,11 +125,10 @@ func TestSampleSuiteRunsEndToEnd(t *testing.T) {
 
 	// 把 broker 指向进程内的那个，其余照配置原样用。
 	tgt := cfg.Environments[0]
-	tgt.Connect.Host = host
-	tgt.Connect.Port = port
-	tgt.Connect.CredentialRef = ""
+	cfg.Endpoints[0].Host, cfg.Endpoints[0].Port = host, port
+	cfg.Clients[0].Username = "" // 样例客户端的账号是占位的，进程内 broker 不认证
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
+	runner := &Runner{Cfg: cfg}
 	result := runner.RunCase(context.Background(), tgt, s.Cases[0], map[string]string{"sn": "SN123"})
 
 	if result.Status != Pass {

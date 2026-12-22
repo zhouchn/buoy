@@ -1,25 +1,9 @@
 package engine
 
 import (
-	"time"
-
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/mqttx"
 )
-
-// dialOptions is how a cell dials: the environment's connect params as they
-// are, with the fields that may read parameters replaced by their rendered
-// values. 这是引擎里唯一一处把连接参数交给 mqttx 的地方——跑用例和巡检都经它，
-// 不再各拼一份字段。
-func dialOptions(p config.ConnectParams, id rendered, password string, timeout time.Duration) mqttx.Options {
-	p.ClientID, p.Username, p.CredentialRef = id.clientID, id.username, ""
-	if p.Will != nil {
-		w := *p.Will
-		w.Topic, w.Payload = id.willTopic, id.willPayload
-		p.Will = &w
-	}
-	return mqttx.Options{ConnectParams: p, Password: password, ConnectTimeout: timeout}
-}
 
 // checkOptions is o adjusted for a health check (buoy check), which only
 // asks whether the broker can be reached:

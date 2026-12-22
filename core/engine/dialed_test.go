@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/suite"
 )
@@ -31,7 +30,7 @@ func TestDialFailureIsDialedButNotConnected(t *testing.T) {
 		ConnectTimeoutMS: 500,
 		ClientIDPrefix:   "buoy-test",
 	}
-	target := config.Environment{
+	target := tenv{
 		ID:      "tgt-dead",
 		Connect: config.ConnectParams{Host: "127.0.0.1", Port: deadPort(t), Protocol: "5"},
 	}
@@ -39,8 +38,8 @@ func TestDialFailureIsDialedButNotConnected(t *testing.T) {
 		Name: "s1", Wait: suite.Wait{Mode: "subscribe", Topic: "x"},
 	}}}
 
-	runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-	result := runner.RunCase(context.Background(), target, tc, nil)
+	runner := &Runner{Cfg: cfg}
+	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 	conn := result.Connection
 	if !conn.Dialed {
@@ -61,16 +60,13 @@ func TestDialFailureIsDialedButNotConnected(t *testing.T) {
 // 这一格没有发生任何网络 I/O，Dialed 必须是 false——哪怕 broker 就在那里听着。
 func TestBlockedTargetIsNotDialed(t *testing.T) {
 	h, p := testbroker.Start(t)
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("tgt-protected", h, p, true)},
-		DefaultTimeoutMS: 1000,
-		ClientIDPrefix:   "buoy-test",
-	}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 1000,
+		ClientIDPrefix: "buoy-test"}, makeTarget("tgt-protected", h, p, true))
 	tc := suite.Case{ID: "c1", Steps: []suite.Step{{
 		Name: "s1", Wait: suite.Wait{Mode: "subscribe", Topic: "x"},
 	}}}
 
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	rep := runner.Run(context.Background(), &suite.Suite{Cases: []suite.Case{tc}}, RunOptions{})
 
 	if len(rep.Cases) != 1 {
@@ -94,7 +90,7 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 
 	t.Run("缺必填参数", func(t *testing.T) {
 		cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
-		target := config.Environment{
+		target := tenv{
 			ID:      "tgt-a",
 			Connect: config.ConnectParams{Host: h, Port: p, Protocol: "5"},
 		}
@@ -106,8 +102,8 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 			}},
 		}
 
-		runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-		result := runner.RunCase(context.Background(), target, tc, nil)
+		runner := &Runner{Cfg: cfg}
+		result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 		if result.Status != Blocked {
 			t.Fatalf("前置条件不成立，期望 %s，实际 %s", Blocked, result.Status)
@@ -119,7 +115,7 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 
 	t.Run("协议预检失败", func(t *testing.T) {
 		cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
-		target := config.Environment{
+		target := tenv{
 			ID:      "tgt-311",
 			Connect: config.ConnectParams{Host: h, Port: p, Protocol: "3.1.1"},
 		}
@@ -127,8 +123,8 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 			Name: "s1", Wait: suite.Wait{Mode: "correlation", Topic: "x"},
 		}}}
 
-		runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-		result := runner.RunCase(context.Background(), target, tc, nil)
+		runner := &Runner{Cfg: cfg}
+		result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 		if result.Status != Error {
 			t.Fatalf("前置条件不成立，期望 %s，实际 %s", Error, result.Status)
@@ -138,26 +134,26 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 		}
 	})
 
-	t.Run("凭证解析失败", func(t *testing.T) {
+	t.Run("密码读取失败", func(t *testing.T) {
 		cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
-		target := config.Environment{
+		target := tenv{
 			ID: "tgt-cred",
 			Connect: config.ConnectParams{
-				Host: h, Port: p, Protocol: "5", CredentialRef: "没这个凭证",
+				Host: h, Port: p, Protocol: "5", Username: "u",
 			},
 		}
 		tc := suite.Case{ID: "c1", Steps: []suite.Step{{
 			Name: "s1", Wait: suite.Wait{Mode: "subscribe", Topic: "x"},
 		}}}
 
-		runner := &Runner{Cfg: cfg, Creds: noopCreds{}}
-		result := runner.RunCase(context.Background(), target, tc, nil)
+		runner := &Runner{Cfg: cfg, Passwords: brokenPasswords{}}
+		result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
 
 		if result.Status != Error {
 			t.Fatalf("前置条件不成立，期望 %s，实际 %s", Error, result.Status)
 		}
 		if result.Connection.Dialed {
-			t.Errorf("凭证解析失败的格子 Dialed = true，但它在拨号之前就停了: %+v", result.Connection)
+			t.Errorf("密码读取失败的格子 Dialed = true，但它在拨号之前就停了: %+v", result.Connection)
 		}
 	})
 }
@@ -167,18 +163,15 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 // Connected 事件带的 ConnResult 都必须是 Dialed==true——两者是同一个判断的
 // 两种表达，分叉就意味着实时泳道和历史泳道会画出两种形状。
 func TestConnectedEventCarriesDialed(t *testing.T) {
-	cfg := &config.Config{
-		Environments:     []config.Environment{makeTarget("tgt-dead", "127.0.0.1", 1, false)},
-		DefaultTimeoutMS: 500,
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 500,
 		ConnectTimeoutMS: 500,
-		ClientIDPrefix:   "buoy-test",
-	}
+		ClientIDPrefix:   "buoy-test"}, makeTarget("tgt-dead", "127.0.0.1", 1, false))
 	tc := suite.Case{ID: "c1", Steps: []suite.Step{{
 		Name: "s1", Wait: suite.Wait{Mode: "subscribe", Topic: "x"},
 	}}}
 
 	var conns []ConnResult
-	runner := &Runner{Cfg: cfg, Creds: creds.Chain{}}
+	runner := &Runner{Cfg: cfg}
 	rep := runner.Run(context.Background(), &suite.Suite{Cases: []suite.Case{tc}},
 		RunOptions{OnEvent: func(ev Event) {
 			if ev.Kind == Connected && ev.Conn != nil {
