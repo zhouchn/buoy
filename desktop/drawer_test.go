@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/morn/buoy/core/creds"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -21,17 +22,17 @@ func TestDrawerShowsEnvAndSaves(t *testing.T) {
 	a, tt := drawerApp(t)
 	a.drawerEnv = "alpha"
 	tt.Frame()
-	if !tt.HasText(msgEnvHost()) {
+	if !tt.HasText(msgEnvEndpoint()) {
 		t.Fatalf("抽屉里应有连接表单: %q", tt.Texts())
 	}
-	a.envEdit.draft.host = "drawer-host"
+	a.envEdit.draft.timeout = "4321"
 	tt.Frame()
 	if err := tt.Click(msgSaveEnv()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if e := loadEnvs(t, a)[0]; e.Connect.Host != "drawer-host" {
-		t.Errorf("没存上: %+v", e.Connect)
+	if e := loadEnvs(t, a)[0]; e.TimeoutMS == nil || *e.TimeoutMS != 4321 {
+		t.Errorf("没存上: %+v", e)
 	}
 	if a.drawerEnv != "alpha" {
 		t.Error("保存后抽屉应仍开着")
@@ -76,12 +77,11 @@ func TestEscClosesDrawer(t *testing.T) {
 
 func TestAddColumnPrefillsRegion(t *testing.T) {
 	a, tt := drawerApp(t)
-	a.requestNewEnv("north")
+	a.requestNewEnv("ep-alpha") // north 组的第一个接入点
 	tt.Frame()
-	if a.drawerEnv != newEnvDrawer || a.envEdit.draft.region != "north" {
-		t.Fatalf("drawerEnv %q region %q", a.drawerEnv, a.envEdit.draft.region)
+	if a.drawerEnv != newEnvDrawer || a.envEdit.draft.endpoint != "ep-alpha" {
+		t.Fatalf("drawerEnv %q endpoint %q", a.drawerEnv, a.envEdit.draft.endpoint)
 	}
-	a.envEdit.draft.host = "new.local"
 	tt.Frame()
 	if err := tt.Click(msgSaveNewEnv()); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestAddColumnPrefillsRegion(t *testing.T) {
 	tt.Frame()
 	envs := loadEnvs(t, a)
 	last := envs[len(envs)-1]
-	if last.Labels["region"] != "north" || a.drawerEnv != last.ID {
+	if a.lib.Cfg.EnvEndpoint(last).Tags["region"] != "north" || a.drawerEnv != last.ID {
 		t.Errorf("新环境 %+v，drawerEnv %q", last, a.drawerEnv)
 	}
 }
@@ -100,8 +100,8 @@ func TestRegionPlusOpensNewEnvDrawer(t *testing.T) {
 		t.Fatalf("区域旁应有新建按钮: %v; %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if a.drawerEnv != newEnvDrawer || a.envEdit.draft.region != "north" {
-		t.Errorf("drawerEnv %q region %q", a.drawerEnv, a.envEdit.draft.region)
+	if a.drawerEnv != newEnvDrawer || a.envEdit.draft.endpoint != "ep-alpha" {
+		t.Errorf("drawerEnv %q endpoint %q", a.drawerEnv, a.envEdit.draft.endpoint)
 	}
 }
 
@@ -110,13 +110,13 @@ func TestDrawerEditSurvivesLeavingTheMatrix(t *testing.T) {
 	a, tt := drawerApp(t)
 	a.requestDrawer("alpha")
 	tt.Frame()
-	a.envEdit.draft.host = "half-typed"
+	a.envEdit.draft.timeout = "123"
 	a.section = "cases" // 去别的页转一圈
 	tt.Frame()
 	a.section = "reports"
 	tt.Frame()
-	if a.envEdit.draft.host != "half-typed" {
-		t.Errorf("抽屉里没存的改动丢了: %q", a.envEdit.draft.host)
+	if a.envEdit.draft.timeout != "123" {
+		t.Errorf("抽屉里没存的改动丢了: %q", a.envEdit.draft.timeout)
 	}
 }
 
@@ -125,24 +125,24 @@ func TestDrawerAsksBeforeDroppingEdits(t *testing.T) {
 	a, tt := drawerApp(t)
 	a.requestDrawer("alpha")
 	tt.Frame()
-	a.envEdit.draft.host = "half-typed"
+	a.envEdit.draft.timeout = "123"
 	a.requestDrawer("beta")
 	if !a.delAsk.open || a.drawerEnv != "alpha" || a.delAsk.verb != msgDiscard() {
 		t.Fatalf("应先问一句: ask %+v drawer %q", a.delAsk, a.drawerEnv)
 	}
 	a.delAsk.yes()
 	tt.Frame()
-	if a.drawerEnv != "beta" || a.envEdit.draft.host == "half-typed" {
-		t.Errorf("确认后应换成 beta: %q %q", a.drawerEnv, a.envEdit.draft.host)
+	if a.drawerEnv != "beta" || a.envEdit.draft.timeout == "123" {
+		t.Errorf("确认后应换成 beta: %q %q", a.drawerEnv, a.envEdit.draft.timeout)
 	}
 }
 
 // 新建到一半按 Esc 不会一键丢掉（review #4）。
 func TestEscOnDirtyNewEnvAsks(t *testing.T) {
 	a, tt := drawerApp(t)
-	a.requestNewEnv("north")
+	a.requestNewEnv("ep-alpha")
 	tt.Frame()
-	a.envEdit.draft.host = "typed.local"
+	a.envEdit.draft.timeout = "123"
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape) // 第一下给正在起名的输入框：收起起名
 	tt.Frame()
@@ -156,12 +156,10 @@ func TestEscOnDirtyNewEnvAsks(t *testing.T) {
 // 在抽屉里就能给新环境起名、给已有环境改名（review #3）。
 func TestDrawerNamesNewEnv(t *testing.T) {
 	a, tt := drawerApp(t)
-	a.requestNewEnv("north")
+	a.requestNewEnv("ep-alpha")
 	tt.Frame()
 	tt.Type("美西预发")
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	a.envEdit.draft.host = "new.local"
 	tt.Frame()
 	if err := tt.Click(msgSaveNewEnv()); err != nil {
 		t.Fatal(err)
@@ -174,20 +172,30 @@ func TestDrawerNamesNewEnv(t *testing.T) {
 }
 
 func TestLensValuesLayers(t *testing.T) {
-	e := config.Environment{ID: "e1", Params: map[string]string{"topicPrefix": "cn"},
-		Connect: config.ConnectParams{Host: "h", Port: 1, Protocol: "5", Username: "shared"}}
+	e := config.Environment{ID: "e1", Endpoint: "ep", Client: "cl-shared", Params: map[string]string{"topicPrefix": "cn"}}
+	cfg := &config.Config{
+		Endpoints: []config.Endpoint{{ID: "ep", Host: "h", Port: 1}},
+		Clients: []config.Client{
+			{ID: "cl-shared", Name: "共用", Protocol: "5", Username: "shared", Endpoints: []string{"ep"}},
+			{ID: "cl-dev", Name: "开发", Protocol: "5", Username: "dev", Endpoints: []string{"ep"}},
+		},
+		Environments: []config.Environment{e},
+	}
+	a := &app{lib: &Library{Cfg: cfg, Passwords: creds.ClientPasswords{Key: testMasterKey}}}
 	set := paramset.Set{ID: "s", Params: map[string]string{"fw": "2.1"},
 		Environments: map[string]map[string]string{"e1": {"sn": "SN1"}},
-		ConnectByEnv: map[string]paramset.Identity{"e1": {Username: "dev"}}}
+		ClientsByEnv: map[string]string{"e1": "cl-dev"}}
 	got := map[string]lensValue{}
-	for _, v := range lensValues(e, set) {
+	for _, v := range a.lensValues(e, set) {
 		got[v.Label] = v
 	}
 	want := map[string]lensValue{
-		msgEnvUsername(): {msgEnvUsername(), "dev", msgFromThisEnv(), false},
-		"fw":             {"fw", "2.1", msgFromAllEnvs(), true},
-		"sn":             {"sn", "SN1", msgFromThisEnv(), false},
-		"topicPrefix":    {"topicPrefix", "cn", msgFromEnv(), true},
+		// 客户端按层取，这个环境点名的「开发」赢；它有用户名，跟着一行密码状态。
+		msgClientRowLabel(): {msgClientRowLabel(), "开发", msgFromThisEnv(), false},
+		msgPasswordLabel():  {msgPasswordLabel(), pwNone.String(), "", true},
+		"fw":                {"fw", "2.1", msgFromAllEnvs(), true},
+		"sn":                {"sn", "SN1", msgFromThisEnv(), false},
+		"topicPrefix":       {"topicPrefix", "cn", msgFromEnv(), true},
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -226,26 +234,22 @@ func TestDrawerLensNotApplicable(t *testing.T) {
 
 func TestDrawerLensProtectedSkipsShared(t *testing.T) {
 	a, tt := lensDrawerApp(t)
-	a.lib.ParamSets[0].Connect = paramset.Identity{Username: "qa"}
 	cfg := a.lib.Cfg.Clone()
-	for i := range cfg.Environments {
-		if cfg.Environments[i].ID == "gamma" {
-			cfg.Environments[i].Connect.Username = "prod-ops"
-		}
-	}
+	cfg.Clients = append(cfg.Clients, config.Client{ID: "cl-qa", Name: "qa", Protocol: "5", Endpoints: []string{"ep-alpha", "ep-gamma"}})
 	a.lib.Cfg = cfg
+	a.lib.ParamSets[0].Client = "cl-qa"
 	a.requestDrawer("gamma")
 	tt.Frame()
-	// 只看「本参数集的值」那一段：表单里的用户名框也写着 prod-ops。
+	// 只看「本参数集的值」那一段：表单里的默认客户端也是 cl-gamma。
 	gamma, _ := a.lib.Cfg.Environment("gamma")
-	var user lensValue
-	for _, v := range lensValues(gamma, a.lib.ParamSets[0]) {
-		if v.Label == msgEnvUsername() {
-			user = v
+	var client lensValue
+	for _, v := range a.lensValues(gamma, a.lib.ParamSets[0]) {
+		if v.Label == msgClientRowLabel() {
+			client = v
 		}
 	}
-	if user.Value != "prod-ops" || user.From != msgFromEnv() {
-		t.Errorf("受保护环境的用户名应来自环境层: %+v", user)
+	if client.Value != "cl-gamma" || client.From != msgFromEnv() {
+		t.Errorf("受保护环境的客户端应来自环境层: %+v", client)
 	}
 	if tt.HasText("qa") {
 		t.Errorf("受保护环境不吃「所有环境」层的身份: %q", tt.Texts())

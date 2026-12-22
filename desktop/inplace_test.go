@@ -36,7 +36,7 @@ func TestInPlaceEditsKeepTheirBox(t *testing.T) {
 			},
 		},
 		{
-			name: "连接页标题", shown: "重命名连接", below: "协议版本", isBox: true, inset: titlePadX,
+			name: "连接页标题", shown: "重命名连接", below: "客户端", isBox: true, inset: titlePadX,
 			start: func(a *app) { a.startRename() },
 			fail: func(a *app) {
 				a.conn.cur().nameDraft = "本地 broker"
@@ -119,7 +119,7 @@ func TestInPlaceEditLeftEmptyKeepsTheName(t *testing.T) {
 			tt.TypeKey(ui.Cmd, ui.KeyA, "")
 			tt.Key(0, ui.KeyBackspace)
 			tt.Frame()
-			tt.Click("地址")
+			tt.Click("自动重连")
 		}},
 		{"只剩空格回车", func(tt *ui.Tester) {
 			tt.TypeKey(ui.Cmd, ui.KeyA, "")

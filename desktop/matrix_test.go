@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/plan"
 	"os"
 	"path/filepath"
@@ -27,24 +28,9 @@ func matrixLibrary(t *testing.T) *Library {
 	t.Helper()
 	dir := t.TempDir()
 
-	writeFile(t, filepath.Join(dir, "environments.yaml"), `
-environments:
-  - id: alpha
-    labels:
-      region: 欧洲
-    connect:
-      host: broker-alpha.local
-      port: 1883
-      protocol: "5"
-  - id: beta
-    labels:
-      region: 亚洲
-    connect:
-      host: broker-beta.local
-      port: 1883
-      protocol: "3.1.1"
-defaultTimeoutMs: 5000
-`)
+	writeConfig(t, dir, config.Config{DefaultTimeoutMS: 5000},
+		testEnv{ID: "alpha", Host: "broker-alpha.local", Port: 1883, Protocol: "5", Tags: config.Tags{"region": "欧洲"}},
+		testEnv{ID: "beta", Host: "broker-beta.local", Port: 1883, Protocol: "3.1.1", Tags: config.Tags{"region": "亚洲"}})
 
 	writeFile(t, filepath.Join(dir, "paramsets.yaml"), `
 param_sets:
@@ -228,33 +214,10 @@ func TestSummaryBarCountsMatchSummary(t *testing.T) {
 	echoResponder(t, host, port)
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
-environments:
-  - id: good
-    labels:
-      region: 欧洲
-    connect:
-      host: %s
-      port: %d
-      protocol: "5"
-  - id: unreachable
-    labels:
-      region: 亚洲
-    connect:
-      host: 127.0.0.1
-      port: 1
-      protocol: "5"
-  - id: locked
-    labels:
-      region: 亚洲
-    connect:
-      host: %s
-      port: %d
-      protocol: "5"
-    protected: true
-defaultTimeoutMs: 1500
-connectTimeoutMs: 1000
-`, host, port, host, port))
+	writeConfig(t, dir, config.Config{DefaultTimeoutMS: 1500, ConnectTimeoutMS: 1000},
+		testEnv{ID: "good", Host: host, Port: port, Protocol: "5", Tags: config.Tags{"region": "欧洲"}},
+		testEnv{ID: "unreachable", Host: "127.0.0.1", Port: 1, Protocol: "5", Tags: config.Tags{"region": "亚洲"}},
+		testEnv{ID: "locked", Host: host, Port: port, Protocol: "5", Tags: config.Tags{"region": "亚洲"}, Protected: true})
 
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {

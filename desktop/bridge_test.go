@@ -1,32 +1,37 @@
 package main
 
 import (
-	"strconv"
+	"github.com/morn/buoy/core/config"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/message"
-	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 )
 
-// bridgeApp is the matrix with one param set s1 (sn per env) and alpha's
-// client ID reading it.
+// bridgeApp is the matrix with one param set s1 (sn per env) and every
+// environment connecting as client cl-sn, whose client ID reads it.
 func bridgeApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a, tt := drawerApp(t)
 	a.lib.ParamSets = []paramset.Set{{ID: "s1", Name: "固件 2.1",
 		Environments: map[string]map[string]string{"alpha": {"sn": "SN7"}, "beta": {"sn": "SN8"}, "gamma": {"sn": "SN9"}}}}
 	cfg := a.lib.Cfg.Clone()
+	cl := config.Client{ID: "cl-sn", Name: "设备", Protocol: "5", ClientID: "{{params.sn}}-buoy"}
 	for i := range cfg.Environments {
 		e := &cfg.Environments[i]
-		e.Connect.ClientID = "{{params.sn}}-buoy"
-		e.Connect.CredentialRef = ""
+		e.Client = cl.ID
+		if !slices.Contains(cl.Endpoints, e.Endpoint) {
+			cl.Endpoints = append(cl.Endpoints, e.Endpoint)
+		}
 	}
+	cfg.Clients = append(cfg.Clients, cl)
 	a.lib.Cfg = cfg
 	a.selectedSets = nil
 	tt.Frame()
@@ -39,9 +44,25 @@ func TestOpenInWorkbenchFromEnv(t *testing.T) {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
-	if a.section != "connect" || s.form.clientID != "SN7-buoy" || s.form.FromEnv != "alpha" || a.conn.isSaved(s.id) {
+	alpha, _ := a.lib.Cfg.Environment("alpha")
+	if a.section != "connect" || s.form.Client != "cl-sn" || s.form.Endpoint != alpha.Endpoint ||
+		s.form.ScopeEnv != "alpha" || s.form.ScopeSet != "s1" || a.conn.isSaved(s.id) {
 		t.Errorf("section %q form %+v saved %v", a.section, s.form, a.conn.isSaved(s.id))
 	}
+	if got := composedClientID(t, a, s); got != "SN7-buoy" {
+		t.Errorf("client ID = %q, want SN7-buoy", got)
+	}
+}
+
+// composedClientID is the client ID s would connect with now.
+func composedClientID(t *testing.T, a *app, s *connSession) string {
+	t.Helper()
+	s.liveForm = s.form
+	o, err := a.sessionOptions(s)
+	if err != nil {
+		t.Fatalf("sessionOptions: %v", err)
+	}
+	return o.ClientID
 }
 
 func TestOpenInWorkbenchLensNotApplicable(t *testing.T) {
@@ -84,85 +105,28 @@ func TestOpenInWorkbenchNoLensPicksInDrawer(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.section != "connect" || a.conn.cur().form.clientID != "X1-buoy" {
-		t.Errorf("section %q clientID %q", a.section, a.conn.cur().form.clientID)
+	if a.section != "connect" {
+		t.Fatalf("section %q", a.section)
+	}
+	if got := composedClientID(t, a, a.conn.cur()); got != "X1-buoy" {
+		t.Errorf("clientID %q", got)
 	}
 }
 
-func TestOpenProtectedEnvKeepsPasswordInMemory(t *testing.T) {
+// 受保护环境打开的会话也受保护：保护跟着接入点走，发布要本轮解锁。
+func TestOpenProtectedEnvIsProtected(t *testing.T) {
 	a, _ := bridgeApp(t)
-	kc := withKeychain(a)
-	cfg := a.lib.Cfg.Clone()
-	for i := range cfg.Environments {
-		if cfg.Environments[i].ID == "gamma" {
-			cfg.Environments[i].Connect.Username = "ops"
-		}
-	}
-	a.lib.Cfg = cfg
-	if err := a.setPassword(paramset.EnvPasswordKey("gamma"), "prod-pw", true); err != nil {
-		t.Fatal(err)
-	}
 	if blocked := a.openInWorkbench("gamma", "s1"); blocked != "" {
 		t.Fatal(blocked)
 	}
-	s := a.conn.cur()
-	if !s.form.Protected || s.pass != "prod-pw" {
-		t.Errorf("protected %v pass %q", s.form.Protected, s.pass)
+	if !a.connProtected(a.conn.cur().form) {
+		t.Error("受保护环境打开的会话不受保护")
 	}
-	if fileHas(t, a, "prod-pw") {
-		t.Error("密码不该进 credentials.yaml")
-	}
-	for k := range kc {
-		if strings.HasPrefix(k, "conn/") {
-			t.Errorf("钥匙串里不该有 %s", k)
-		}
-	}
-}
-
-func TestFillFromEnvReplacesForm(t *testing.T) {
-	a, _ := bridgeApp(t)
-	a.newConn()
-	s := a.conn.cur()
-	id := s.id
-	if blocked := a.fillFromEnv(s, "alpha", "s1"); blocked != "" {
+	if blocked := a.openInWorkbench("alpha", "s1"); blocked != "" {
 		t.Fatal(blocked)
 	}
-	alpha, _ := a.lib.Cfg.Environment("alpha")
-	if s.form.host != alpha.Connect.Host || s.form.FromEnv != "alpha" || s.id != id || s.form.clientID != "SN7-buoy" {
-		t.Errorf("form %+v id %q", s.form, s.id)
-	}
-}
-
-func TestFillFromEnvBlockedKeepsForm(t *testing.T) {
-	a, _ := bridgeApp(t)
-	a.lib.ParamSets[0].Environments["alpha"] = map[string]string{} // 没给 sn
-	a.newConn()
-	s := a.conn.cur()
-	before := s.form
-	if blocked := a.fillFromEnv(s, "alpha", "s1"); blocked == "" || !strings.Contains(s.formErr, "sn") {
-		t.Errorf("缺参数应阻塞并说明: blocked %q err %q", blocked, s.formErr)
-	}
-	if s.form != before {
-		t.Error("阻塞时表单不该变")
-	}
-}
-
-func TestFillRowOnlyOnFreshDrafts(t *testing.T) {
-	a, tt := bridgeApp(t)
-	a.section = "connect"
-	a.newConn()
-	tt.Frame()
-	if !tt.HasText(msgFillFromEnv()) {
-		t.Errorf("新建的未连会话应有「从环境填入」: %q", tt.Texts())
-	}
-	host, port := testbroker.Start(t)
-	a.conn.cur().form.host, a.conn.cur().form.port = host, strconv.Itoa(port)
-	connectNow(t, a, tt)
-	a.disconnect()
-	a.conn.cur().editing = true
-	tt.Frame()
-	if tt.HasText(msgFillFromEnv()) {
-		t.Error("连过的会话不该有")
+	if a.connProtected(a.conn.cur().form) {
+		t.Error("不受保护的环境打开的会话却受保护")
 	}
 }
 
@@ -242,7 +206,7 @@ func TestOpenInWorkbenchWithoutParamSets(t *testing.T) {
 	a, tt := bridgeApp(t)
 	cfg := a.lib.Cfg.Clone()
 	for i := range cfg.Environments {
-		cfg.Environments[i].Connect.ClientID = ""
+		cfg.Environments[i].Client = "" // 匿名：没有模板要参数
 	}
 	a.lib.Cfg = cfg
 	a.lib.ParamSets = nil
@@ -252,8 +216,9 @@ func TestOpenInWorkbenchWithoutParamSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.section != "connect" || a.conn.cur().form.FromEnv != "alpha" {
-		t.Errorf("没有参数集应直接打开: section %q", a.section)
+	alpha, _ := cfg.Environment("alpha")
+	if a.section != "connect" || a.conn.cur().form.Endpoint != alpha.Endpoint {
+		t.Errorf("没有参数集应直接打开: section %q form %+v", a.section, a.conn.cur().form)
 	}
 }
 
@@ -265,7 +230,7 @@ func TestOpenFailureNoteFollowsTheRightDrawer(t *testing.T) {
 	tt.SetSize(1300, 1600) // 菜单在抽屉开着时往下弹
 	a.requestDrawer("beta")
 	tt.Frame()
-	a.envEdit.draft.host = "half-typed"
+	a.envEdit.draft.name = "half-typed"
 	// 直接调菜单项的动作：抽屉里也有一个同名按钮，按文字点会点到它。
 	a.openInWorkbenchFromHead("alpha")
 	tt.Frame()
@@ -314,33 +279,23 @@ func TestReproducedSessionSurvivesSwitchingAway(t *testing.T) {
 	}
 }
 
-// 环境有用户名、本机却没存它的密码：会话照开，但顶上说一声，免得连不上时
-// 以为是密码错了（原先 ConnectionFromEnv 悄悄放过）。
-func TestOpenFromEnvWithoutPasswordNotes(t *testing.T) {
+// 客户端有用户名、本机却没存它的密码：会话照开，连接时说清楚去哪儿设
+// （密码跟着客户端走，在连接信息页设），不悄悄用空密码去连。
+func TestConnectWithoutClientPasswordSaysWhere(t *testing.T) {
 	a, _ := bridgeApp(t)
-	withKeychain(a)
 	cfg := a.lib.Cfg.Clone()
-	for i := range cfg.Environments {
-		if cfg.Environments[i].ID == "alpha" {
-			cfg.Environments[i].Connect.Username = "ops"
-			cfg.Environments[i].Connect.CredentialRef = ""
+	for i := range cfg.Clients {
+		if cfg.Clients[i].ID == "cl-sn" {
+			cfg.Clients[i].Username = "ops"
 		}
 	}
 	a.lib.Cfg = cfg
-	e, _ := cfg.Environment("alpha")
 	if blocked := a.openInWorkbench("alpha", "s1"); blocked != "" {
 		t.Fatal(blocked)
 	}
-	if got := a.conn.cur().note; got != msgNoPasswordForEnv(e.DisplayName()) {
-		t.Errorf("没密码时 note = %q", got)
-	}
-	if err := a.setPassword(paramset.EnvPasswordKey("alpha"), "pw", false); err != nil {
-		t.Fatal(err)
-	}
-	if blocked := a.openInWorkbench("alpha", "s1"); blocked != "" {
-		t.Fatal(blocked)
-	}
-	if got := a.conn.cur().note; got != "" {
-		t.Errorf("有密码时不该有 note: %q", got)
+	s := a.conn.cur()
+	a.connectStart(s, time.Now())
+	if s.phase != connFailed || !strings.Contains(s.failReason, "在连接信息页设置") {
+		t.Errorf("没密码时 phase %v reason %q", s.phase, s.failReason)
 	}
 }

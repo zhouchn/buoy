@@ -60,18 +60,18 @@ func TestReloadAsksBeforeDroppingDrawerEdits(t *testing.T) {
 	t.Setenv("BUOY_DATA_DIR", a.lib.Dir)
 	a.requestDrawer("alpha")
 	tt.Frame()
-	a.envEdit.draft.host = "half-typed"
+	a.envEdit.draft.timeout = "123"
 	a.requestReload()
 	if !a.delAsk.open || a.delAsk.verb != msgDiscard() {
 		t.Fatalf("应先问: %+v", a.delAsk)
 	}
 	a.delAsk = deleteAsk{} // 取消
-	if a.envEdit.draft.host != "half-typed" || a.drawerEnv != "alpha" {
-		t.Fatalf("取消后改动应还在: %q %q", a.envEdit.draft.host, a.drawerEnv)
+	if a.envEdit.draft.timeout != "123" || a.drawerEnv != "alpha" {
+		t.Fatalf("取消后改动应还在: %q %q", a.envEdit.draft.timeout, a.drawerEnv)
 	}
 	a.requestReload()
 	a.delAsk.yes()
-	if a.envEdit.draft.host == "half-typed" {
+	if a.envEdit.draft.timeout == "123" {
 		t.Error("放弃后应已重新载入")
 	}
 

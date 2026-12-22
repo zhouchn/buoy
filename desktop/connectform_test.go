@@ -2,25 +2,40 @@ package main
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	goyaml "github.com/goccy/go-yaml"
 
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/paramset"
 )
 
+// fullConnect is the connect params of connect_full.yaml, every group and
+// field set. The file keeps the old inline shape (connect under an
+// environment); only its connect block is read.
 func fullConnect(t *testing.T) config.ConnectParams {
 	t.Helper()
-	cfg, err := config.Load("../core/config/testdata/connect_full.yaml")
+	data, err := os.ReadFile("../core/config/testdata/connect_full.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cfg.Environments[0].Connect
+	var f struct {
+		Environments []struct {
+			Connect config.ConnectParams `yaml:"connect"`
+		} `yaml:"environments"`
+	}
+	if err := goyaml.Unmarshal(data, &f); err != nil || len(f.Environments) == 0 {
+		t.Fatalf("connect_full.yaml: %v", err)
+	}
+	return f.Environments[0].Connect
 }
+
+// transIndex is transport's index in connTransports, what connDraft holds.
+func transIndex(transport string) int { return slices.Index(connTransports, transport) }
 
 func TestConnDraftRoundTrip(t *testing.T) {
 	in := fullConnect(t)
@@ -77,12 +92,10 @@ func TestConnectFormShowsTLSOnlyWhenSecure(t *testing.T) {
 		var open connGroups
 		tt := ui.NewTester(func(c *ui.Context) {
 			cf := a.connectForm(c, "t", &d, &open, formConcrete, false, "")
-			cf.basic()
+			cf.address()
+			cf.identity()
 			cf.advanced()
 		}, 900, 1400)
-		if err := tt.Click("TLS"); tc.want && err != nil {
-			t.Fatalf("%s: 找不到 TLS 组: %v", tc.transport, err)
-		}
 		tt.Frame()
 		if got := tt.HasText("CA 证书"); got != tc.want {
 			t.Errorf("%s: 显示 CA 证书 = %v", tc.transport, got)
@@ -134,17 +147,6 @@ func TestConnDraftConcreteChecksTemplates(t *testing.T) {
 	}
 }
 
-// 存连接时模板错在表单这一层就拦下，描红 Client ID。
-func TestSaveConnMarksTemplateField(t *testing.T) {
-	a, _ := connectApp(t, "预发 欧洲")
-	s := a.conn.cur()
-	s.form.clientID = "{{params.sn}}"
-	a.saveConn()
-	if s.formErrField != "clientId" {
-		t.Errorf("formErrField = %q，要 clientId（err %q）", s.formErrField, s.formErr)
-	}
-}
-
 // 从 mqtts / ws 切到不需要那些设置的传输：值还在表单里，但保存时会丢——当场
 // 说一声；切回去提示消失、值还在。
 func TestSwitchingAwayFromTLSWarns(t *testing.T) {
@@ -154,25 +156,26 @@ func TestSwitchingAwayFromTLSWarns(t *testing.T) {
 	var open connGroups
 	tt := ui.NewTester(func(c *ui.Context) {
 		cf := a.connectForm(c, "t", &d, &open, formConcrete, false, "")
-		cf.basic()
+		cf.address()
+		cf.identity()
 		cf.advanced()
 	}, 900, 1400)
 	if tt.HasText(msgTLSDroppedOnSave()) {
 		t.Fatal("还在 mqtts 上就提示了")
 	}
-	d.transport = transMQTT
+	d.transport = transIndex(config.TransportMQTT)
 	tt.Frame()
 	if !tt.HasText(msgTLSDroppedOnSave()) {
 		t.Errorf("切到 mqtt 应提示 TLS 设置会丢; texts %q", tt.Texts())
 	}
-	d.transport = transMQTTS
+	d.transport = transIndex(config.TransportMQTTS)
 	tt.Frame()
 	if tt.HasText(msgTLSDroppedOnSave()) || d.caFile != "/ca.pem" {
 		t.Errorf("切回去应不再提示、值还在: %q", d.caFile)
 	}
 
 	d = draftOfConnect(config.ConnectParams{Transport: config.TransportWS, Host: "h", Port: 8083, Protocol: "5", Path: "/ws"})
-	d.transport = transMQTT
+	d.transport = transIndex(config.TransportMQTT)
 	tt.Frame()
 	if !tt.HasText(msgPathDroppedOnSave()) {
 		t.Errorf("ws 切到 mqtt 应提示路径会丢; texts %q", tt.Texts())
@@ -189,7 +192,8 @@ func TestConnectFormDefaultsSitInTheirInputs(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).Fill().Children(func() {
 			cf := a.connectForm(c, "f", &d, &open, formConcrete, false, "")
-			cf.basic()
+			cf.address()
+			cf.identity()
 			cf.advanced()
 		})
 	}, 900, 3000)
@@ -220,33 +224,4 @@ func TestMsgDefault(t *testing.T) {
 			t.Errorf("msgDefault(%q) = %q, want %q", in, got, want)
 		}
 	}
-}
-
-// 密码紧跟用户名，常用的几项都在折叠的高级参数前面：原来密码和自动重连挂在
-// 整张表单最后，和用户名隔着「会话」「遗嘱」「属性」三个折叠组。
-func TestPasswordFollowsUsername(t *testing.T) {
-	order := func(t *testing.T, texts []string, want ...string) {
-		t.Helper()
-		at := -1
-		for _, w := range want {
-			i := slices.Index(texts, w)
-			if i < 0 {
-				t.Fatalf("没有 %q; texts %q", w, texts)
-			}
-			if i < at {
-				t.Errorf("%q 排到了前一项前面; 要的顺序 %q; texts %q", w, want, texts)
-			}
-			at = i
-		}
-	}
-	t.Run("连接页", func(t *testing.T) {
-		_, tt := connectApp(t, "预发 欧洲")
-		order(t, tt.Texts(), "用户名", "密码", "自动重连", "会话")
-	})
-	t.Run("环境抽屉", func(t *testing.T) {
-		a := envApp(t, paramset.Set{ID: "s"})
-		e := a.lib.Cfg.Environments[0]
-		tt := ui.NewTester(func(c *ui.Context) { a.envForm(c, e) }, 900, 2000)
-		order(t, tt.Texts(), msgEnvUsername(), msgEnvPassword(), msgEnvTimeout(), "会话")
-	})
 }

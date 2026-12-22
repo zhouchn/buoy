@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/plan"
 	"os"
 	"path/filepath"
@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 
@@ -209,25 +208,9 @@ func TestStartRunLightsEveryCellAgainstLiveBroker(t *testing.T) {
 	echoResponder(t, host, port)
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
-environments:
-  - id: good
-    labels:
-      region: 欧洲
-    connect:
-      host: %s
-      port: %d
-      protocol: "5"
-  - id: unreachable
-    labels:
-      region: 亚洲
-    connect:
-      host: 127.0.0.1
-      port: 1
-      protocol: "5"
-defaultTimeoutMs: 1500
-connectTimeoutMs: 1000
-`, host, port))
+	writeConfig(t, dir, config.Config{DefaultTimeoutMS: 1500, ConnectTimeoutMS: 1000},
+		testEnv{ID: "good", Host: host, Port: port, Protocol: "5", Tags: config.Tags{"region": "欧洲"}},
+		testEnv{ID: "unreachable", Host: "127.0.0.1", Port: 1, Protocol: "5", Tags: config.Tags{"region": "亚洲"}})
 
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
@@ -274,7 +257,7 @@ cases:
 	if err != nil {
 		t.Fatalf("LoadLibrary: %v", err)
 	}
-	api := &API{creds: creds.Chain{}}
+	api := &API{}
 	api.setLibrary(lib)
 	a := &app{lib: lib, section: "reports", api: api}
 
@@ -322,17 +305,10 @@ func TestCancelDuringLiveRunIsRaceFree(t *testing.T) {
 	host, port := testbroker.Start(t)
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
-environments:
-  - id: a
-    connect: {host: %s, port: %d, protocol: "5"}
-  - id: b
-    connect: {host: %s, port: %d, protocol: "5"}
-  - id: c
-    connect: {host: %s, port: %d, protocol: "5"}
-defaultTimeoutMs: 4000
-connectTimeoutMs: 2000
-`, host, port, host, port, host, port))
+	writeConfig(t, dir, config.Config{DefaultTimeoutMS: 4000, ConnectTimeoutMS: 2000},
+		testEnv{ID: "a", Host: host, Port: port, Protocol: "5"},
+		testEnv{ID: "b", Host: host, Port: port, Protocol: "5"},
+		testEnv{ID: "c", Host: host, Port: port, Protocol: "5"})
 
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
@@ -357,7 +333,7 @@ cases:
 	if err != nil {
 		t.Fatalf("LoadLibrary: %v", err)
 	}
-	api := &API{creds: creds.Chain{}}
+	api := &API{}
 	api.setLibrary(lib)
 	a := &app{lib: lib, section: "reports", api: api}
 

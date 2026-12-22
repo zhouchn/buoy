@@ -16,9 +16,8 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgCloseDrawer() string      { return "关闭" }
-func msgDrawerLabel() string      { return "环境抽屉" }
-func msgNoPasswordNeeded() string { return "匿名，不用密码" }
+func msgCloseDrawer() string { return "关闭" }
+func msgDrawerLabel() string { return "环境抽屉" }
 func msgCountsOf(report string, s engine.Summary) string {
 	return report + "：" + msgSummaryCounts(s)
 }
@@ -231,7 +230,11 @@ func (a *app) lensValues(e config.Environment, set paramset.Set) []lensValue {
 	cfg := a.lib.Cfg
 	pick := paramset.Identify(cfg, e, set)
 	show := pickText(cfg, pick)
-	out := []lensValue{{Label: msgClientRowLabel(), Value: show.text, From: show.tag, Muted: show.tone == toneMuted}}
+	from := show.tag
+	if pick.From == paramset.FromSetEnv {
+		from = msgFromThisEnv() // 参数那几行同一层也这么标
+	}
+	out := []lensValue{{Label: msgClientRowLabel(), Value: show.text, From: from, Muted: show.tone == toneMuted}}
 	if cl, ok := cfg.Client(pick.ClientID); ok && cl.Username != "" {
 		out = append(out, lensValue{Label: msgPasswordLabel(), Value: a.passwordState(cl).String(), Muted: true})
 	}

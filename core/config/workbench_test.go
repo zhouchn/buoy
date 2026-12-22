@@ -87,3 +87,19 @@ func TestNewWorkbenchID(t *testing.T) {
 		t.Errorf("id = %q", id)
 	}
 }
+
+// 客户端留空是匿名连接，和环境的默认客户端留空一样（不用先造一个空客户端）。
+func TestWorkbenchAnonymous(t *testing.T) {
+	cfg := refsCfg()
+	ws := []WorkbenchConn{{ID: "w1", Endpoint: "ep-us"}}
+	if err := cfg.ValidateRefs(nil, ws); err != nil {
+		t.Errorf("匿名工作台连接报错: %v", err)
+	}
+	if got := ws[0].Title(cfg); got != "匿名 @ 美国" {
+		t.Errorf("Title = %q", got)
+	}
+	ws[0].Endpoint = "nope"
+	if err := cfg.ValidateRefs(nil, ws); err == nil {
+		t.Error("接入点不存在应报错")
+	}
+}

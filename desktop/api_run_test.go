@@ -2,14 +2,13 @@ package main
 
 import (
 	"errors"
-	"fmt"
+	"github.com/morn/buoy/core/config"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 
@@ -84,19 +83,8 @@ func openRunnableLibrary(t *testing.T, waitMS int) *API {
 	host, port := testbroker.Start(t)
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
-environments:
-  - id: dock-1
-    labels:
-      site: harbor
-    connect:
-      host: %s
-      port: %d
-      protocol: "5"
-defaultTimeoutMs: %d
-connectTimeoutMs: 2000
-clientIdPrefix: buoy-desktop-test
-`, host, port, waitMS))
+	writeConfig(t, dir, config.Config{DefaultTimeoutMS: waitMS, ConnectTimeoutMS: 2000, ClientIDPrefix: "buoy-desktop-test"},
+		testEnv{ID: "dock-1", Host: host, Port: port, Protocol: "5", Tags: config.Tags{"site": "harbor"}})
 
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
@@ -117,7 +105,7 @@ cases:
           topic: quiet/res
 `)
 
-	api := &API{creds: creds.Chain{}}
+	api := &API{}
 	if _, warnings := openAt(t, api, dir); len(warnings) != 0 {
 		t.Fatalf("load warnings: %v", warnings)
 	}

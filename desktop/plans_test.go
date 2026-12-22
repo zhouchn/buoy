@@ -129,8 +129,12 @@ func TestCurrentReportKeepsThePlanItRanWith(t *testing.T) {
 // 解锁按环境：没解锁的 us 照样挡住，已解锁的 eu 不被它连累；不受保护的
 // 环境不需要也不出现在解锁列表里。
 func TestUnlockedEnvsIsPerEnvironment(t *testing.T) {
-	a := &app{unlocked: map[string]bool{"eu": true, "free": true}}
-	envs := []config.Environment{{ID: "eu", Protected: true}, {ID: "us", Protected: true}, {ID: "free"}}
+	cfg := &config.Config{
+		Endpoints: []config.Endpoint{{ID: "ep-locked", Host: "h", Port: 1883, Protected: true}, {ID: "ep-free", Host: "h", Port: 1883}},
+	}
+	envs := []config.Environment{{ID: "eu", Endpoint: "ep-locked"}, {ID: "us", Endpoint: "ep-locked"}, {ID: "free", Endpoint: "ep-free"}}
+	cfg.Environments = envs
+	a := &app{lib: &Library{Cfg: cfg}, unlocked: map[string]bool{"eu": true, "free": true}}
 	if got := a.unlockedEnvs(envs); len(got) != 1 || got[0] != "eu" {
 		t.Errorf("unlockedEnvs = %v, want [eu]", got)
 	}

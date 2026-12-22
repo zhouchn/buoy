@@ -52,7 +52,7 @@ func TestParamViewShowsLensTable(t *testing.T) {
 	a.selectedSets = map[string]bool{"s1": true}
 	a.matrixMode = modeParams
 	tt.Frame()
-	if !tt.HasText("fw") || !tt.HasText(msgEnvUsername()) {
+	if !tt.HasText("fw") || !tt.HasText(msgClientRowLabel()) {
 		t.Errorf("参数视图应是 s1 的表: %q", tt.Texts())
 	}
 	if tt.HasText("待定") {
@@ -75,7 +75,7 @@ func TestParamViewHeaderOpensDrawer(t *testing.T) {
 	a.matrixMode = modeParams
 	tt.Frame()
 	alpha, _ := a.lib.Cfg.Environment("alpha")
-	if err := tt.Click(envHeaderLabel(alpha)); err != nil {
+	if err := tt.Click(envHeaderLabel(a.lib.Cfg, alpha)); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -199,7 +199,7 @@ func TestParamViewShowsAllEnvsUnderNarrowPlan(t *testing.T) {
 	a.selectedPlan = "p"
 	tt.Frame()
 	for _, e := range a.lib.Cfg.Environments {
-		if _, ok := tt.Find(envHeaderLabel(e)); !ok {
+		if _, ok := tt.Find(envHeaderLabel(a.lib.Cfg, e)); !ok {
 			t.Errorf("参数视图缺 %s 列: %q", e.ID, tt.Texts())
 		}
 	}

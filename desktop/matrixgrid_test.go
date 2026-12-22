@@ -12,29 +12,35 @@ import (
 	"github.com/morn/buoy/core/engine"
 )
 
-func env(id, region, stage string) config.Environment {
-	labels := map[string]string{}
+// env adds to cfg an environment id on an endpoint of its own tagged with
+// region and, as the old labels.env was converted, env = stage.
+func env(cfg *config.Config, id, region, stage string) {
+	tags := config.Tags{}
 	if region != "" {
-		labels["region"] = region
+		tags["region"] = region
 	}
 	if stage != "" {
-		labels["env"] = stage
+		tags["env"] = stage
 	}
-	return config.Environment{ID: id, Labels: labels}
+	cfg.Endpoints = append(cfg.Endpoints, config.Endpoint{ID: "ep-" + id, Host: "h", Port: 1, Tags: tags})
+	cfg.Environments = append(cfg.Environments, config.Environment{ID: id, Endpoint: "ep-" + id})
 }
 
 func TestGroupEnvs(t *testing.T) {
-	gs := groupEnvs([]config.Environment{
-		env("us-stg", "us", "staging"), env("cn-prod", "cn", "prod"), env("us-prod", "us", "prod"),
-		env("lab", "", ""), env("cn-stg", "cn", "staging"),
-	})
+	cfg := &config.Config{}
+	env(cfg, "us-stg", "us", "staging")
+	env(cfg, "cn-prod", "cn", "prod")
+	env(cfg, "us-prod", "us", "prod")
+	env(cfg, "lab", "", "")
+	env(cfg, "cn-stg", "cn", "staging")
+	gs := groupEnvs(cfg, cfg.Environments)
 	var got []string
 	for _, g := range gs {
 		var ids []string
 		for _, e := range g.Envs {
 			ids = append(ids, e.ID)
 		}
-		got = append(got, g.Region+":"+strings.Join(ids, "/"))
+		got = append(got, g.Value+":"+strings.Join(ids, "/"))
 	}
 	if want := "us:us-prod/us-stg,cn:cn-prod/cn-stg,:lab"; strings.Join(got, ",") != want {
 		t.Errorf("groupEnvs = %s, want %s", strings.Join(got, ","), want)
@@ -51,7 +57,8 @@ func matrixApp(t *testing.T) (*app, *ui.Tester) {
 
 func TestUnlabeledEnvGoesToUngrouped(t *testing.T) {
 	a, tt := matrixApp(t)
-	a.lib.Cfg.Environments = append(a.lib.Cfg.Environments, config.Environment{ID: "lab", Connect: config.ConnectParams{Host: "h", Port: 1, Protocol: "5"}})
+	a.lib.Cfg.Endpoints = append(a.lib.Cfg.Endpoints, config.Endpoint{ID: "ep-lab", Host: "h", Port: 1})
+	a.lib.Cfg.Environments = append(a.lib.Cfg.Environments, config.Environment{ID: "lab", Endpoint: "ep-lab"})
 	tt.Frame()
 	if !tt.HasText(msgUngrouped()) || !tt.HasText("lab") {
 		t.Errorf("没有标签的环境应进「未分组」并显示名字: %q", tt.Texts())
@@ -105,8 +112,8 @@ func TestManyEnvsScrollNotClip(t *testing.T) {
 	a.conn = testConnState(t)
 	for i := 0; i < 10; i++ {
 		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments,
-			config.Environment{ID: fmt.Sprintf("extra-%02d", i), Labels: map[string]string{"region": "欧洲"},
-				Connect: config.ConnectParams{Host: "h", Port: 1, Protocol: "5"}})
+			// ep-alpha is tagged region 欧洲.
+			config.Environment{ID: fmt.Sprintf("extra-%02d", i), Endpoint: "ep-alpha"})
 	}
 	tt := ui.NewTester(a.view, w, h)
 	// 网格比窗口宽时只能在自己里面横向滚：宽度一旦漏出去，整个内容区被撑宽，
@@ -183,8 +190,8 @@ func manyEnvApp(t *testing.T) (*app, *ui.Tester) {
 	a.conn = testConnState(t)
 	for i := 0; i < 10; i++ {
 		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments,
-			config.Environment{ID: fmt.Sprintf("extra-%02d", i), Labels: map[string]string{"region": "欧洲"},
-				Connect: config.ConnectParams{Host: "h", Port: 1, Protocol: "5"}})
+			// ep-alpha is tagged region 欧洲.
+			config.Environment{ID: fmt.Sprintf("extra-%02d", i), Endpoint: "ep-alpha"})
 	}
 	return a, ui.NewTester(a.view, 1100, 720)
 }
@@ -271,8 +278,9 @@ func TestHeadMenuCopyEnv(t *testing.T) {
 	}
 	tt.Frame()
 	alpha, _ := a.lib.Cfg.Environment("alpha")
-	if a.drawerEnv != newEnvDrawer || a.envEdit.draft.name != msgCopyName("alpha") || a.envEdit.draft.host != alpha.Connect.Host {
-		t.Errorf("drawer %q name %q host %q", a.drawerEnv, a.envEdit.draft.name, a.envEdit.draft.host)
+	if a.drawerEnv != newEnvDrawer || a.envEdit.draft.name != msgCopyName("alpha") ||
+		a.envEdit.draft.endpoint != alpha.Endpoint || a.envEdit.draft.client != alpha.Client {
+		t.Errorf("drawer %q name %q endpoint %q client %q", a.drawerEnv, a.envEdit.draft.name, a.envEdit.draft.endpoint, a.envEdit.draft.client)
 	}
 }
 

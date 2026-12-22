@@ -12,16 +12,26 @@ import (
 	"github.com/morn/buoy/core/suite"
 )
 
+// untemplateGamma makes gamma's client read no parameter: its connection no
+// longer needs sn or account.
+func untemplateGamma(a *app) {
+	for i := range a.lib.Cfg.Clients {
+		if a.lib.Cfg.Clients[i].ID == "cl-gamma" {
+			a.lib.Cfg.Clients[i].ClientID, a.lib.Cfg.Clients[i].Username = "", ""
+		}
+	}
+}
+
 // paramSetApp is an app on the matrix's 参数 view over testLibrary (alpha, beta) plus
 // a protected gamma, with one parameter set selected.
 func paramSetApp(t *testing.T, set paramset.Set) *app {
 	t.Helper()
 	lib := testLibrary(t)
-	lib.Cfg.Environments = append(lib.Cfg.Environments, config.Environment{
-		ID: "gamma", Protected: true, Labels: map[string]string{"region": "east"},
-		Connect: config.ConnectParams{Host: "broker-gamma.local", Port: 8883, Transport: "mqtts", Protocol: "5",
-			ClientID: "{{params.sn}}-buoy", CredentialRef: "{{params.account}}"},
-	})
+	lib.Cfg.Endpoints = append(lib.Cfg.Endpoints, config.Endpoint{ID: "ep-gamma", Host: "broker-gamma.local",
+		Port: 8883, Transport: "mqtts", Protected: true, Tags: config.Tags{"region": "east"}})
+	lib.Cfg.Clients = append(lib.Cfg.Clients, config.Client{ID: "cl-gamma", Protocol: "5",
+		ClientID: "{{params.sn}}-buoy", Username: "{{params.account}}", Endpoints: []string{"ep-gamma"}})
+	lib.Cfg.Environments = append(lib.Cfg.Environments, config.Environment{ID: "gamma", Endpoint: "ep-gamma", Client: "cl-gamma"})
 	lib.ParamSets = []paramset.Set{set}
 	// 参数集是矩阵的「参数」视图，看的是透镜（第 2 期删掉了「参数集」页）。
 	a := &app{lib: lib, section: "reports", paramSetSel: set.ID, matrixMode: modeParams}
@@ -38,8 +48,8 @@ func TestParamSetTableColumns(t *testing.T) {
 		Environments: map[string]map[string]string{"alpha": {"sn": "SN1"}, "beta": {"sn": "SN2"}}})
 	tt := ui.NewTester(a.view, 1200, 700)
 	for _, e := range a.lib.Cfg.Environments {
-		if _, ok := tt.Find(envHeaderLabel(e)); !ok {
-			t.Errorf("缺少列头 %q; texts %q", envHeaderLabel(e), tt.Texts())
+		if _, ok := tt.Find(envHeaderLabel(a.lib.Cfg, e)); !ok {
+			t.Errorf("缺少列头 %q; texts %q", envHeaderLabel(a.lib.Cfg, e), tt.Texts())
 		}
 	}
 	// 参数集没列 gamma：那一列写「不适用」，一行一格。
@@ -71,8 +81,11 @@ func TestParamSetTableSharedRow(t *testing.T) {
 	if !ok || r.W != sharedWidth(3) {
 		t.Errorf("共用值应占满三列（宽 %.0f），得到 %+v", sharedWidth(3), r)
 	}
-	if tt.HasText("所有环境") {
-		t.Errorf("不该再贴「所有环境」; texts %q", tt.Texts())
+	// 客户端下拉的读屏名「所有环境的客户端」不算：这里说的是值旁边贴的标签。
+	for _, x := range tt.Texts() {
+		if x == msgFromAllEnvs() {
+			t.Errorf("不该再贴「所有环境」; texts %q", tt.Texts())
+		}
 	}
 	// 共用值是横跨所有列的一格，只显示一次，不是每列各抄一份。
 	n := 0
@@ -91,7 +104,7 @@ func TestHeaderOpensEnvDrawerAndUnlock(t *testing.T) {
 	a := paramSetApp(t, paramset.Set{ID: "s"})
 	tt := ui.NewTester(a.view, 1200, 900)
 	gamma := a.lib.Cfg.Environments[2]
-	if err := tt.Click(envHeaderLabel(gamma)); err != nil {
+	if err := tt.Click(envHeaderLabel(a.lib.Cfg, gamma)); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -99,7 +112,7 @@ func TestHeaderOpensEnvDrawerAndUnlock(t *testing.T) {
 		t.Fatalf("应在矩阵的抽屉里打开 gamma，得到 section=%q drawer=%q", a.section, a.drawerEnv)
 	}
 	d := a.envEdit.draft
-	if d.host != "broker-gamma.local" || d.port != "8883" || connTransports[d.transport] != config.TransportMQTTS || d.cred != "{{params.account}}" {
+	if d.endpoint != "ep-gamma" || d.client != "cl-gamma" {
 		t.Errorf("表单没装上 gamma 的值: %+v", d)
 	}
 	if err := tt.Click(msgUnlockThisRun()); err != nil {
@@ -145,7 +158,7 @@ func TestPlanPreflightIsPerEnvironment(t *testing.T) {
 // 解锁只管下一轮：跑过之后清掉，再点跑一轮不会再打受保护环境。
 func TestUnlockIsConsumedByTheRun(t *testing.T) {
 	lib := testLibrary(t)
-	lib.Cfg.Environments[0].Protected = true
+	protect(lib.Cfg, lib.Cfg.Environments[0])
 	var opts engine.RunOptions
 	a := &app{lib: lib, section: "reports", api: &API{},
 		unlocked:       map[string]bool{"alpha": true},
@@ -590,8 +603,7 @@ func TestDeleteParamSetAsksFirst(t *testing.T) {
 func TestDeclaredParamsAreListedWithWhatWillBeUsed(t *testing.T) {
 	a := paramSetApp(t, paramset.Set{ID: "s"})
 	a.lib.Suites[0].Cases[0].Inputs = []suite.Input{{Name: "fw", Default: "2.0"}, {Name: "sn", Required: true}}
-	a.lib.Cfg.Environments[2].Connect.ClientID = "" // gamma 的连接不再要 sn、account
-	a.lib.Cfg.Environments[2].Connect.CredentialRef = ""
+	untemplateGamma(a) // gamma 的连接不再要 sn、account
 	tt := ui.NewTester(a.view, 1400, 700)
 	for _, s := range []string{"fw", "2.0", msgFromDefault(), "sn", msgRequiredMissing()} {
 		if !tt.HasText(s) {
@@ -641,8 +653,7 @@ func TestCopyParamSet(t *testing.T) {
 func TestStepOnlyParamIsListedAndWarned(t *testing.T) {
 	a := paramSetApp(t, paramset.Set{ID: "s"})
 	a.lib.Suites[0].Cases[0].Steps[0].Publish.Topic = "{{params.topicPrefix}}/1"
-	a.lib.Cfg.Environments[2].Connect.ClientID = ""
-	a.lib.Cfg.Environments[2].Connect.CredentialRef = ""
+	untemplateGamma(a)
 	tt := ui.NewTester(a.view, 1400, 700)
 	for _, s := range []string{"topicPrefix", msgStepWillFail()} {
 		if !tt.HasText(s) {
@@ -659,8 +670,7 @@ func TestStepOnlyParamIsListedAndWarned(t *testing.T) {
 func TestFallbackCellStartsFromWhatWillBeUsed(t *testing.T) {
 	a := paramSetApp(t, paramset.Set{ID: "s"})
 	a.lib.Suites[0].Cases[0].Inputs = []suite.Input{{Name: "fw", Default: "2.0"}}
-	a.lib.Cfg.Environments[2].Connect.ClientID = ""
-	a.lib.Cfg.Environments[2].Connect.CredentialRef = ""
+	untemplateGamma(a)
 	tt := ui.NewTester(a.view, 1400, 700)
 	if err := tt.Click(msgEditCell("fw", "")); err != nil {
 		t.Fatal(err)

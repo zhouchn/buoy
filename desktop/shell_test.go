@@ -20,12 +20,12 @@ func TestSidebarSwitchesSection(t *testing.T) {
 	}
 }
 
-// 「连接」是开发随手验证 broker 的台子，不读载入的数据：数据还没载入时
-// 它也必须可用。
+// 数据还没载入时「工作台」也画得出来：表单在，只是还没有接入点可选，
+// 它就这么说，而不是崩掉或空白。
 func TestConnectSectionWorksWithoutLibrary(t *testing.T) {
 	a := &app{section: "connect"}
 	tt := ui.NewTester(a.view, 960, 640)
-	if !tt.HasText("地址") || !tt.HasText("协议版本") {
+	if !tt.HasText("连接") || !tt.HasText(msgPickEndpointFirst()) {
 		t.Errorf("连接页没渲染出来，texts %q", tt.Texts())
 	}
 	// 侧栏仍在，不是只剩一个按钮的引导屏。

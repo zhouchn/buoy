@@ -36,13 +36,28 @@ func watchedBroker(t *testing.T) (host string, port int, k *testbroker.Kicker, w
 	return host, port, k, ch
 }
 
-// onBroker points connection s at host:port with a will and its own
-// ClientID; it returns the ClientID.
-func onBroker(s *connSession, host string, port int) string {
-	s.form.host, s.form.port, s.form.transport = host, strconv.Itoa(port), transMQTT
-	s.form.clientID = randomClientID()
-	s.form.willTopic, s.form.willPayload = "will/"+s.form.clientID, "gone"
-	return s.form.clientID
+// onBroker points connection s at host:port as a client of its own, with
+// its own ClientID and a will; it returns the ClientID. The endpoint and the
+// client are added to a's library, and saved when it has a directory.
+func onBroker(t *testing.T, a *app, s *connSession, host string, port int) string {
+	t.Helper()
+	cfg := a.lib.Cfg.Clone()
+	ep := "ep-" + strconv.Itoa(port)
+	if _, ok := cfg.Endpoint(ep); !ok {
+		cfg.Endpoints = append(cfg.Endpoints, config.Endpoint{ID: ep, Host: host, Port: port})
+	}
+	id := randomClientID()
+	cl := config.Client{ID: "cl-" + id, Protocol: "5", ClientID: id,
+		Will: &config.WillParams{Topic: "will/" + id, Payload: "gone"}, Endpoints: []string{ep}}
+	cfg.Clients = append(cfg.Clients, cl)
+	if a.lib.Dir != "" {
+		if err := config.Save(a.lib.Dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.lib.Cfg = cfg
+	s.form.Client, s.form.Endpoint = cl.ID, ep
+	return id
 }
 
 // goneGracefully waits until clientID has left the broker, and fails if it
@@ -64,7 +79,7 @@ func goneGracefully(t *testing.T, k *testbroker.Kicker, wills <-chan struct{}, c
 func TestDeleteClosesTheSession(t *testing.T) {
 	host, port, k, wills := watchedBroker(t)
 	a, tt := connectApp(t, "")
-	id := onBroker(a.conn.cur(), host, port)
+	id := onBroker(t, a, a.conn.cur(), host, port)
 	connectNow(t, a, tt)
 	if !k.Connected(id) {
 		t.Fatal("前置条件：没连上")
@@ -77,16 +92,15 @@ func TestDeleteClosesTheSession(t *testing.T) {
 func TestSwitchingDataDirClosesSavedKeepsDrafts(t *testing.T) {
 	host, port, k, wills := watchedBroker(t)
 	a, tt := connLibApp(t)
-	saved := saveNew(t, a, tt, "保存的", func(cn *connParams) {
-		cn.host, cn.port, cn.transport, cn.clientID = host, strconv.Itoa(port), transMQTT, randomClientID()
-		cn.willTopic, cn.willPayload = "will/"+cn.clientID, "gone"
-	})
-	savedID := saved.form.clientID
+	a.newConn()
+	savedID := onBroker(t, a, a.conn.cur(), host, port)
+	pick := a.conn.cur().form
+	saveNew(t, a, tt, "保存的", func(cn *connParams) { cn.Client, cn.Endpoint = pick.Client, pick.Endpoint })
 	connectNow(t, a, tt)
 
 	a.newConn()
 	draft := a.conn.cur()
-	draftID := onBroker(draft, host, port)
+	draftID := onBroker(t, a, draft, host, port)
 	connectNow(t, a, tt)
 	subscribeNow(t, a, tt, "draft/#")
 
@@ -105,14 +119,15 @@ func TestReloadKeepsConnections(t *testing.T) {
 	host, port, k, _ := watchedBroker(t)
 	a, tt := connLibApp(t)
 	t.Setenv("BUOY_DATA_DIR", a.lib.Dir) // 重新载入读的是同一个目录
-	s := saveNew(t, a, tt, "保存的", func(cn *connParams) {
-		cn.host, cn.port, cn.transport, cn.clientID = host, strconv.Itoa(port), transMQTT, randomClientID()
-	})
+	a.newConn()
+	clientID := onBroker(t, a, a.conn.cur(), host, port)
+	pick := a.conn.cur().form
+	s := saveNew(t, a, tt, "保存的", func(cn *connParams) { cn.Client, cn.Endpoint = pick.Client, pick.Endpoint })
 	connectNow(t, a, tt)
 	a.reload()
 	tt.Frame()
 	tt.Frame()
-	if s.phase != connConnected || s.live == nil || !k.Connected(s.form.clientID) {
+	if s.phase != connConnected || s.live == nil || !k.Connected(clientID) {
 		t.Fatalf("重新载入断开了连接: phase %v", s.phase)
 	}
 	if a.conn.session(s.id) != s {
@@ -123,10 +138,10 @@ func TestReloadKeepsConnections(t *testing.T) {
 func TestShutdownClosesAll(t *testing.T) {
 	host, port, k, wills := watchedBroker(t)
 	a, tt := connectApp(t, "")
-	one := onBroker(a.conn.cur(), host, port)
+	one := onBroker(t, a, a.conn.cur(), host, port)
 	connectNow(t, a, tt)
 	a.newConn()
-	two := onBroker(a.conn.cur(), host, port)
+	two := onBroker(t, a, a.conn.cur(), host, port)
 	connectNow(t, a, tt)
 	if !a.conn.shutdown(2 * time.Second) {
 		t.Fatal("shutdown 没等到全部退出")

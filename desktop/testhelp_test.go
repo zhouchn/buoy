@@ -12,6 +12,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/paramset"
@@ -26,22 +28,34 @@ func testLibrary(t *testing.T) *Library {
 	t.Helper()
 	dir := t.TempDir()
 
+	writeFile(t, filepath.Join(dir, "endpoints.yaml"), `
+endpoints:
+  - id: ep-alpha
+    host: broker-alpha.local
+    port: 1883
+    tags: {region: north}
+  - id: ep-beta
+    host: broker-beta.local
+    port: 1883
+    tags: {region: south}
+`)
+	writeFile(t, filepath.Join(dir, "clients.yaml"), `
+clients:
+  - id: cl-v5
+    protocol: "5"
+    endpoints: [ep-alpha]
+  - id: cl-v311
+    protocol: "3.1.1"
+    endpoints: [ep-beta]
+`)
 	writeFile(t, filepath.Join(dir, "environments.yaml"), `
 environments:
   - id: alpha
-    labels:
-      region: north
-    connect:
-      host: broker-alpha.local
-      port: 1883
-      protocol: "5"
+    endpoint: ep-alpha
+    client: cl-v5
   - id: beta
-    labels:
-      region: south
-    connect:
-      host: broker-beta.local
-      port: 1883
-      protocol: "3.1.1"
+    endpoint: ep-beta
+    client: cl-v311
 defaultTimeoutMs: 5000
 `)
 
@@ -120,25 +134,73 @@ func launchCases(t *testing.T, api *API, sink runSink, caseIDs, envIDs []string,
 // testConnState is the 连接 page with three saved connections, as the
 // skeleton's seeded ones were: 本地 broker and 预发 欧洲 on a real in-process
 // broker, 已下线的 broker on a port nobody listens on. Their IDs are their
-// first names; 预发 欧洲 has a saved password.
+// first names. Tests that connect need the library they point into: use
+// testConnFixture.
 func testConnState(t *testing.T) connState {
 	t.Helper()
+	m, _ := testConnFixture(t)
+	return m
+}
+
+// testConnFixture is testConnState with the library its connections point
+// into: endpoint ep-local on the in-process broker and ep-gone on a closed
+// port; client cl-local (anonymous, client ID buoy-local), cl-scratch (user
+// dev with a saved password, client ID buoy-scratch) and cl-gone (user dev,
+// client ID buoy-gone). The library has no directory: nothing is saved.
+func testConnFixture(t *testing.T) (connState, *Library) {
+	t.Helper()
 	host, port := testbroker.Start(t)
+	pws := creds.ClientPasswords{Key: testMasterKey}
+	seal := func(plain string) string {
+		s, err := pws.Seal(plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	cfg := &config.Config{
+		Endpoints: []config.Endpoint{
+			{ID: "ep-local", Name: "本地", Host: host, Port: port},
+			{ID: "ep-gone", Name: "已下线", Host: "127.0.0.1", Port: closedPort(t)},
+		},
+		Clients: []config.Client{
+			{ID: "cl-local", Name: "本地客户端", Protocol: "5", ClientID: "buoy-local", Endpoints: []string{"ep-local"}},
+			{ID: "cl-scratch", Name: "预发客户端", Protocol: "5", ClientID: "buoy-scratch", Username: "dev",
+				Password: seal("stg-9f3k2-secret"), Endpoints: []string{"ep-local"}},
+			{ID: "cl-gone", Name: "下线客户端", Protocol: "5", ClientID: "buoy-gone", Username: "dev",
+				Password: seal("gone-secret"), Endpoints: []string{"ep-gone"}},
+		},
+	}
 	m := newConnState()
 	t.Cleanup(func() { m.rt.pool.Shutdown(2 * time.Second) })
-	at := func(cn connParams, p int) connParams {
-		cn.port = strconv.Itoa(p)
-		cn.ID = cn.Name
-		return cn
-	}
 	m.saved = []connParams{
-		at(newConnParams("本地 broker", host, transMQTT, "", "buoy-local"), port),
-		at(newConnParams("预发 欧洲", host, transMQTT, "dev", "buoy-scratch"), port),
-		at(newConnParams("已下线的 broker", "127.0.0.1", transMQTT, "dev", "buoy-gone"), closedPort(t)),
+		{ID: "本地 broker", Name: "本地 broker", Client: "cl-local", Endpoint: "ep-local"},
+		{ID: "预发 欧洲", Name: "预发 欧洲", Client: "cl-scratch", Endpoint: "ep-local"},
+		{ID: "已下线的 broker", Name: "已下线的 broker", Client: "cl-gone", Endpoint: "ep-gone"},
 	}
 	m.sel = m.saved[0].ID
-	m.secrets["预发 欧洲"] = "stg-9f3k2-secret"
-	return m
+	lib := &Library{Cfg: cfg, Passwords: pws, KeyProtected: true}
+	lib.Workbench = m.workbench()
+	return m, lib
+}
+
+// pointAt adds an endpoint for 127.0.0.1:port to a's library and points
+// connection s at it, the client allowed to connect there.
+func pointAt(a *app, s *connSession, port int) {
+	id := "ep-" + strconv.Itoa(port)
+	a.lib.Cfg.Endpoints = append(a.lib.Cfg.Endpoints, config.Endpoint{ID: id, Host: "127.0.0.1", Port: port})
+	for i := range a.lib.Cfg.Clients {
+		if a.lib.Cfg.Clients[i].ID == s.form.Client {
+			a.lib.Cfg.Clients[i].Endpoints = append(a.lib.Cfg.Clients[i].Endpoints, id)
+		}
+	}
+	s.form.Endpoint = id
+}
+
+// endpointPort is the port of the endpoint connection s points at.
+func endpointPort(a *app, s *connSession) string {
+	ep, _ := a.lib.Cfg.Endpoint(s.form.Endpoint)
+	return strconv.Itoa(ep.Port)
 }
 
 // closedPort is a local port nothing listens on: connecting is refused at once.
@@ -198,8 +260,7 @@ func hasTopic(s *connSession, topic string) bool {
 // useBroker points the connection shown at the fixture's broker (the one 本地
 // broker is on): a new connection's form has no address to connect to.
 func useBroker(a *app) {
-	m := a.conn.cur()
-	m.form.host, m.form.port = a.conn.saved[0].host, a.conn.saved[0].port
+	a.conn.cur().form.Endpoint = a.conn.saved[0].Endpoint
 }
 
 // gate forwards connections to target until held: then new connections are
@@ -256,5 +317,51 @@ func (g *gate) serve() {
 		g.mu.Unlock()
 		go func() { io.Copy(b, c); b.Close() }()
 		go func() { io.Copy(c, b); c.Close() }()
+	}
+}
+
+// testEnv is one environment of a test fixture written by writeConfig. It
+// gets an endpoint of its own (ep-<ID>, with Tags and Protected) and, unless
+// Protocol is "" (the built-in anonymous MQTT 3.1.1 default), a client of
+// its own (cl-<ID>) with that protocol.
+type testEnv struct {
+	ID, Name  string
+	Host      string
+	Port      int
+	Protocol  string
+	Tags      config.Tags
+	Protected bool
+	Params    map[string]string
+}
+
+// writeConfig writes settings (its timeouts, prefix and the like; its
+// endpoints, clients and environments are ignored) with envs to dir in the
+// new format: endpoints.yaml, clients.yaml, environments.yaml.
+func writeConfig(t *testing.T, dir string, settings config.Config, envs ...testEnv) {
+	t.Helper()
+	cfg := settings
+	cfg.Endpoints, cfg.Clients, cfg.Environments = nil, nil, nil
+	for _, e := range envs {
+		ep := config.Endpoint{ID: "ep-" + e.ID, Host: e.Host, Port: e.Port, Tags: e.Tags, Protected: e.Protected}
+		cfg.Endpoints = append(cfg.Endpoints, ep)
+		env := config.Environment{ID: e.ID, Name: e.Name, Endpoint: ep.ID, Params: e.Params}
+		if e.Protocol != "" {
+			env.Client = "cl-" + e.ID
+			cfg.Clients = append(cfg.Clients, config.Client{ID: env.Client, Protocol: e.Protocol, Endpoints: []string{ep.ID}})
+		}
+		cfg.Environments = append(cfg.Environments, env)
+	}
+	if err := config.Save(dir, &cfg); err != nil {
+		t.Fatalf("write config to %s: %v", dir, err)
+	}
+}
+
+// protect marks environment e's endpoint in cfg protected: protection is the
+// endpoint's now, not the environment's.
+func protect(cfg *config.Config, e config.Environment) {
+	for i := range cfg.Endpoints {
+		if cfg.Endpoints[i].ID == e.Endpoint {
+			cfg.Endpoints[i].Protected = true
+		}
 	}
 }

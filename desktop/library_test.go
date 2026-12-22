@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/morn/buoy/core/config"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,24 +11,9 @@ func TestLoadLibraryLoadsTargetsAndSuites(t *testing.T) {
 	dir := t.TempDir()
 
 	// Write a environments.yaml with two targets.
-	writeFile(t, filepath.Join(dir, "environments.yaml"), `
-environments:
-  - id: alpha
-    labels:
-      region: north
-    connect:
-      host: broker-alpha.local
-      port: 1883
-      protocol: "5"
-  - id: beta
-    labels:
-      region: south
-    connect:
-      host: broker-beta.local
-      port: 1883
-      protocol: "3.1.1"
-defaultTimeoutMs: 5000
-`)
+	writeConfig(t, dir, config.Config{DefaultTimeoutMS: 5000},
+		testEnv{ID: "alpha", Host: "broker-alpha.local", Port: 1883, Protocol: "5", Tags: config.Tags{"region": "north"}},
+		testEnv{ID: "beta", Host: "broker-beta.local", Port: 1883, Protocol: "3.1.1", Tags: config.Tags{"region": "south"}})
 
 	// Write one suite file.
 	suitesDir := filepath.Join(dir, "suites")

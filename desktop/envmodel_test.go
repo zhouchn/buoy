@@ -99,7 +99,7 @@ func TestMatrixNotApplicable(t *testing.T) {
 func TestStartRunPassesUnlockedEnvs(t *testing.T) {
 	lib := testLibrary(t)
 	for i := range lib.Cfg.Environments {
-		lib.Cfg.Environments[i].Protected = true
+		protect(lib.Cfg, lib.Cfg.Environments[i])
 	}
 	var opts engine.RunOptions
 	a := &app{

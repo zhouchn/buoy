@@ -10,6 +10,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/session"
 	"github.com/morn/buoy/desktop/widget"
 )
@@ -33,13 +35,12 @@ func (a *app) connectPage(c *ui.Context) {
 	})
 }
 
-// connForm is the page while not connected: the form, and under its
-// button what is happening — 连接中…, or why it failed.
+// connForm is the page while not connected: which client to connect as and
+// which endpoint to connect to, and under the 连接 button what is happening
+// — 连接中…, or why it failed.
 //
-// 表单分两层：上面一张卡片是每次连接都要看一眼的（版本、传输、地址、身份），
-// 下面是按主题收起来的高级参数。只属于 MQTT 5 的字段只在选了 5 时出现，
-// TLS 只在 mqtts / wss 时出现，WebSocket 路径只在 ws / wss 时出现——
-// 摆一个此刻不起作用的字段，等于让人去猜它为什么没效果。
+// 地址和身份不在这一页填：它们是连接信息页里的接入点和客户端，矩阵的环境
+// 也用它们。这里只选；两个下拉的末项新建，旁边的「编辑」去连接信息页改。
 func (a *app) connForm(c *ui.Context) {
 	t := c.Theme()
 	m := a.conn.cur()
@@ -47,9 +48,8 @@ func (a *app) connForm(c *ui.Context) {
 	failed := m.phase == connFailed
 	// 从消息流点「编辑连接」进来的：消息流还在后面等着。
 	editing := m.editing && m.hasSession()
+	why := a.connMissing(m.form)
 
-	// 高级参数全展开时比窗口高：整张表单放进滚动区，按钮跟在表单后面。
-	// 标题不在这里：它在顶栏（pageHeading），不随表单滚走。
 	ui.Scroll(c).Fill().Children(func() {
 		ui.Column(c).MaxWidth(560).Gap(8).Children(func() {
 			for _, e := range []string{a.conn.loadErr, a.conn.saveErr} {
@@ -60,21 +60,15 @@ func (a *app) connForm(c *ui.Context) {
 			if m.note != "" {
 				ui.Text(c, m.note).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap()
 			}
-			if !a.conn.isSaved(m.id) && !m.hasSession() {
-				a.fillRow(c, m)
+			if a.lib != nil && a.lib.Cfg != nil {
+				a.connPicker(c, m, busy)
 			}
-			if l := a.fromEnvLabel(m.form.FromEnv); l != "" {
-				ui.Text(c, l).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-			}
-			f := &m.form
-			// 密码紧跟用户名，自动重连是常用开关，都在折叠的高级参数前面。
-			form := a.connectForm(c, "mk", &f.connDraft, &m.groups, formConcrete, busy, m.formErrField)
-			form.basic()
-			a.connRow(c, "密码", func() { a.passwordInput(c, busy) })
 			a.connRow(c, "自动重连", func() {
-				ui.Checkbox(c.Key("mk-reconnect"), &f.AutoReconnect, "断开后自动重连").Disabled(busy)
+				ui.Checkbox(c.Key("mk-reconnect"), &m.form.AutoReconnect, "断开后自动重连").Disabled(busy)
 			})
-			form.advanced()
+			if why != "" {
+				ui.Text(c, why).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap()
+			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(8, 0, 0, 0).Children(func() {
 				if busy {
 					ui.Spinner(c)
@@ -84,16 +78,16 @@ func (a *app) connForm(c *ui.Context) {
 					}
 					return
 				}
-				if widget.PrimaryButton(c.Key("mk-connect"), a.t(), "连接").Clicked() {
+				if widget.PrimaryButton(c.Key("mk-connect"), a.t(), "连接").Disabled(why != "").Clicked() {
 					a.connectStart(m, time.Now())
 				}
 				// 已保存的连接叫「保存修改」，没有改动时点不了；新连接叫
-				// 「保存连接」——连不上的 broker 也能先把参数存下来。
+				// 「保存连接」——连不上的 broker 也能先把选择存下来。
 				label, unchanged := "保存连接", false
 				if a.conn.isSaved(m.id) {
 					label, unchanged = "保存修改", !a.conn.formChanged()
 				}
-				if widget.Button(c.Key("mk-save-conn"), a.t(), label).Disabled(unchanged).Clicked() {
+				if widget.Button(c.Key("mk-save-conn"), a.t(), label).Disabled(unchanged || m.form.Endpoint == "").Clicked() {
 					a.saveConn()
 				}
 				a.saveEnvButton(c, m)
@@ -108,7 +102,7 @@ func (a *app) connForm(c *ui.Context) {
 			// 就该知道。
 			if editing {
 				note := "地址没改，连接后消息流接着记"
-				if !m.keepsStream() {
+				if !a.keepsStream(m) {
 					note = "地址改了，连接后消息流从头开始"
 				}
 				ui.Text(c, note).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
@@ -116,14 +110,170 @@ func (a *app) connForm(c *ui.Context) {
 			if m.formErr != "" {
 				ui.Text(c, m.formErr).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
 			}
-			if m.formNote != "" {
-				ui.Text(c, m.formNote).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Wrap()
-			}
 			if failed {
 				ui.Text(c, "连接失败："+m.failReason).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
 			}
 		})
 	})
+}
+
+func msgPickClient2() string    { return "选一个客户端" }
+func msgWbAnonymous() string    { return "匿名" }
+func msgWbNewClient() string    { return "+ 新建客户端" }
+func msgWbNewEndpoint() string  { return "+ 新建接入点" }
+func msgWbPickEndpoint() string { return "选一个接入点" }
+func msgWbNoEndpointAllowed() string {
+	return "这个客户端还没有允许的接入点"
+}
+func msgWbScopeEnv() string { return "环境" }
+func msgWbScopeSet() string { return "参数集" }
+
+// connPicker is the form's picks: 客户端 ▾, 接入点 ▾ (only those the client
+// may connect to), and for a client with templates 环境 ▾ and 参数集 ▾ to
+// render them for (only environments on this endpoint).
+func (a *app) connPicker(c *ui.Context, m *connSession, busy bool) {
+	cfg := a.lib.Cfg
+	f := &m.form
+	cl, hasClient := cfg.Client(f.Client)
+	a.connRow(c, "客户端", func() {
+		label := msgWbAnonymous()
+		if hasClient {
+			label = cl.DisplayName()
+		} else if f.Client != "" {
+			label = f.Client
+		}
+		items := []widget.MenuItem{{Key: "anon", Label: msgWbAnonymous(), Checked: f.Client == "", Do: func() { a.pickClient(m, "") }}}
+		for _, x := range cfg.Clients {
+			id := x.ID
+			items = append(items, widget.MenuItem{Key: id, Label: x.DisplayName(), Checked: id == f.Client, Do: func() { a.pickClient(m, id) }})
+		}
+		items = append(items, widget.MenuItem{Key: "new", Label: msgWbNewClient(), SepAbove: true, Do: func() {
+			a.section, a.catalog.tab = "catalog", catClients
+			a.newClient()
+		}})
+		widget.Dropdown(c, a.t(), &a.dropdownState, "mk-client", label, items).Grow(1).MinWidth(0).Disabled(busy)
+		if hasClient && widget.QuietButton(c.Key("mk-client-edit"), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
+			a.showClient(cl.ID)
+		}
+	})
+	a.connRow(c, "接入点", func() {
+		label := msgWbPickEndpoint()
+		ep, hasEP := cfg.Endpoint(f.Endpoint)
+		if hasEP {
+			label = ep.DisplayName() + "  " + envAddress(ep)
+		}
+		var items []widget.MenuItem
+		for _, x := range sortedEndpoints(cfg) {
+			if hasClient && !cl.Allows(x.ID) {
+				continue
+			}
+			id := x.ID
+			items = append(items, widget.MenuItem{Key: id, Label: x.DisplayName() + "  " + x.Host, Checked: id == f.Endpoint, Do: func() { a.pickEndpoint(m, id) }})
+		}
+		items = append(items, widget.MenuItem{Key: "new", Label: msgWbNewEndpoint(), SepAbove: true, Do: func() {
+			a.section, a.catalog.tab = "catalog", catEndpoints
+			a.newEndpoint(nil)
+		}})
+		widget.Dropdown(c, a.t(), &a.dropdownState, "mk-endpoint", label, items).Grow(1).MinWidth(0).Disabled(busy)
+		if hasEP && widget.QuietButton(c.Key("mk-endpoint-edit"), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
+			a.showEndpoint(ep.ID)
+		}
+	})
+	if !hasClient || !clientTemplated(cl) {
+		return
+	}
+	a.connRow(c, msgWbScopeEnv(), func() {
+		label := msgWbScopeEnv()
+		if e, ok := cfg.Environment(f.ScopeEnv); ok {
+			label = e.DisplayName()
+		}
+		var items []widget.MenuItem
+		for _, e := range a.tableEnvs() {
+			if e.Endpoint != f.Endpoint {
+				continue
+			}
+			id := e.ID
+			items = append(items, widget.MenuItem{Key: id, Label: e.DisplayName(), Checked: id == f.ScopeEnv, Do: func() {
+				f.ScopeEnv = id
+				if set, ok := a.paramSetByID(f.ScopeSet); ok && !set.Applies(id) {
+					f.ScopeSet = ""
+				}
+			}})
+		}
+		widget.Dropdown(c, a.t(), &a.dropdownState, "mk-scope-env", label, items).Grow(1).MinWidth(0).Disabled(busy)
+		if len(a.lib.ParamSets) == 0 {
+			return
+		}
+		setLabel := msgWbScopeSet()
+		if set, ok := a.paramSetByID(f.ScopeSet); ok && f.ScopeSet != "" {
+			setLabel = paramSetLabel(set)
+		}
+		var sets []widget.MenuItem
+		for _, set := range a.lib.ParamSets {
+			if f.ScopeEnv == "" || set.Applies(f.ScopeEnv) {
+				id := set.ID
+				sets = append(sets, widget.MenuItem{Key: id, Label: paramSetLabel(set), Checked: id == f.ScopeSet, Do: func() { f.ScopeSet = id }})
+			}
+		}
+		widget.Dropdown(c, a.t(), &a.dropdownState, "mk-scope-set", setLabel, sets).Grow(1).MinWidth(0).Disabled(busy)
+	})
+}
+
+// pickClient picks client id ("" for anonymous): an endpoint it may not
+// connect to is dropped, and so is a scope it has no templates for.
+func (a *app) pickClient(m *connSession, id string) {
+	f := &m.form
+	f.Client = id
+	cl, ok := a.lib.Cfg.Client(id)
+	if ok && f.Endpoint != "" && !cl.Allows(f.Endpoint) {
+		f.Endpoint = ""
+	}
+	if ok && f.Endpoint == "" && len(cl.Endpoints) == 1 {
+		f.Endpoint = cl.Endpoints[0] // 只允许一个：不用再选
+	}
+	if !ok || !clientTemplated(cl) {
+		f.ScopeEnv, f.ScopeSet = "", ""
+	}
+}
+
+// pickEndpoint picks endpoint id; a scope environment on another endpoint
+// is dropped.
+func (a *app) pickEndpoint(m *connSession, id string) {
+	f := &m.form
+	f.Endpoint = id
+	if e, ok := a.lib.Cfg.Environment(f.ScopeEnv); ok && e.Endpoint != id {
+		f.ScopeEnv, f.ScopeSet = "", ""
+	}
+}
+
+// connMissing is why cn cannot be connected yet, "" when it can: no
+// endpoint, a client gone, or a template with nothing to render it.
+func (a *app) connMissing(cn connParams) string {
+	if a.lib == nil || a.lib.Cfg == nil {
+		return msgPickEndpointFirst()
+	}
+	cfg := a.lib.Cfg
+	ep, ok := cfg.Endpoint(cn.Endpoint)
+	if !ok {
+		return msgPickEndpointFirst()
+	}
+	var cl *config.Client
+	if cn.Client != "" {
+		found, ok := cfg.Client(cn.Client)
+		if !ok {
+			return msgClientGone()
+		}
+		if !found.Allows(ep.ID) {
+			return msgWbNoEndpointAllowed()
+		}
+		cl = &found
+	}
+	scope, why := a.connScope(cn)
+	if why != "" {
+		return why
+	}
+	_, blocked := engine.Compose(ep, cl, scope, a.connTitleOf(cn))
+	return blocked
 }
 
 // titlePadX and titlePadY are the padding of the title's button: the box
@@ -160,74 +310,6 @@ var pencilIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg"
 <path d="M10.5 2.5l3 3-8 8H2.5v-3z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
 <line x1="9" y1="4" x2="12" y2="7" stroke="currentColor" stroke-width="1.2"/>
 </svg>`))
-
-// passwordInput is the password, shown as dots until the eye inside its
-// right end is pressed. 排查「用户名或密码错误」时，第一件事就是看清楚填的
-// 到底是什么。
-//
-// 工具包的输入框没有放图标的位置：眼睛是叠在输入框右端的绝对定位按钮，
-// 输入框右边让出同样宽的内边距。不自己画一个「长得像输入框」的外框，
-// 是为了保住输入框原生的边框和聚焦描边。
-//
-// 光让内边距不够：工具包裁输入框的文字裁在边框内侧、不是内边距内侧，
-// 内边距只管聚焦时光标别滚进去。没聚焦时长密码照样画进右边那一截、
-// 从图标底下透出来。所以按钮自己铺一层和输入框同色的底，把那一截盖住；
-// 上下各让 1 不盖边框。
-func (a *app) passwordInput(c *ui.Context, busy bool) {
-	const eye = 28 // 按钮边长
-	t := c.Theme()
-	m := a.conn.cur()
-	// 已保存的密码显示成固定的一排点，不是一个字一个点：这时什么都没在输，
-	// 点的个数只会告诉旁人密码有几位。点进框里，点就清掉、等着输新的；
-	// 什么都没输就离开，还是用原来那个。输入时照旧一个字一个点——那是
-	// 按键有没有生效的唯一反馈。
-	masked := m.passKept && !m.passFocus
-	value := &m.pass
-	if masked {
-		mask := passMask
-		value = &mask
-	}
-	ui.Row(c).Grow(1).MinWidth(0).Children(func() {
-		in := widget.TextInput(c.Key("mk-pass"), a.t(), value).Grow(1).MinWidth(0).
-			PaddingEnd(t.Space(1) + eye).Disabled(busy).Label("密码")
-		// 保存的密码从不明文显示：眼睛只看这一次新输的。
-		if !m.showPass || m.passKept {
-			in.Password()
-		}
-		if m.passKept {
-			in.Placeholder("已保存，输入以替换")
-		}
-		m.passFocus = in.Focused()
-		if m.passKept && m.pass != "" {
-			m.passKept = false // 开始输了：新密码替换保存的那个
-		}
-		label, icon := "显示密码", eyeIcon
-		if m.showPass && !m.passKept {
-			label, icon = "隐藏密码", eyeOffIcon
-		}
-		if m.passKept {
-			label = "已保存的密码不显示"
-		}
-		// 框自己留出了右边这一截（PaddingEnd），底下没有字，不用再铺一层面色。
-		// 不用 IconButton：它是固定的方块，这个要上下撑满输入框。
-		b := widget.QuietButton(c.Key("mk-pass-eye"), a.t(), label).Absolute().Right(1).Top(1).Bottom(1).
-			Padding(0).Width(eye + t.Space(1) - 1).Center().Tooltip(label).Disabled(m.passKept)
-		b.Children(func() {
-			col := t.TextMuted
-			if b.Hovered() && !m.passKept {
-				col = t.Text
-			}
-			ui.Icon(c, icon).Size(16, 16).TextColor(col)
-		})
-		if b.Clicked() {
-			m.showPass = !m.showPass
-		}
-	})
-}
-
-// passMask is what a saved password shows as: the same row of dots, however
-// long the password is.
-const passMask = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
 
 // connRow is one labelled row of the connection form. 它不用 fieldRow：
 // 那边 72 的标签宽装不下 Session Expiry、Topic Alias Max 这些协议原名，而
@@ -331,11 +413,7 @@ func (a *app) sessionHeader(c *ui.Context) {
 				ui.Text(c, "●").TextColor(t.TextMuted)
 				ui.Text(c, "已断开").Bold().TextColor(t.TextMuted)
 			}
-			lf := m.liveForm
-			addr := fmt.Sprintf("%s · MQTT %s", lf.addr(), mqttVersions[lf.protocol])
-			if lf.username != "" {
-				addr += " · " + lf.username
-			}
+			addr := a.connTitleOf(m.liveForm) + " · " + m.liveAddr
 			ui.Text(c, addr).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 			ui.Spacer(c)
 			// 连上之后才知道这条值不值得留：没保存的连接在这里存。已保存的
@@ -377,8 +455,8 @@ func (a *app) sessionHeader(c *ui.Context) {
 		// 里改过的那份。两者不一样时说一声，否则「重新连接」连去哪儿是个谜。
 		if m.phase != connConnected && m.phase != connConnecting && m.form != m.liveForm {
 			note := "参数改过了，重新连接时生效"
-			if m.form.addr() != m.liveForm.addr() {
-				note = "地址改成了 " + m.form.addr() + "，重新连接后消息流从头开始"
+			if addr := a.connAddr(m.form); addr != m.liveAddr {
+				note = "地址改成了 " + addr + "，重新连接后消息流从头开始"
 			}
 			ui.Text(c, note).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Wrap()
 		}
@@ -393,7 +471,7 @@ func (a *app) namingRow(c *ui.Context) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "保存为").FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 		in := widget.TextInput(c.Key("mk-naming"), a.t(), &m.namingDraft).Width(280).
-			Placeholder(m.liveForm.host).AutoFocus().Label("连接名")
+			Placeholder(a.connTitleOf(m.liveForm)).AutoFocus().Label("连接名")
 		if m.namingErr != "" {
 			in.Border(1, t.Danger)
 		}
@@ -738,7 +816,8 @@ func sortedKeys(m map[string]string) []string {
 func (a *app) publishBox(c *ui.Context) {
 	t := c.Theme()
 	m := a.conn.cur()
-	locked := m.form.Protected && !m.unlocked
+	protected := a.connProtected(m.liveForm)
+	locked := protected && !m.unlocked
 	_, encErr := a.encodePub(m)
 	canSend := strings.TrimSpace(m.pubTopic) != "" && !locked && encErr == nil
 	send := func() {
@@ -776,7 +855,7 @@ func (a *app) publishBox(c *ui.Context) {
 			a.flagChip(c, "mk-pub-retain", &m.pubRetain, "retain")
 			a.pubFormatChip(c, m)
 			ui.Spacer(c)
-			if m.form.Protected {
+			if protected {
 				ui.Checkbox(c.Key("mk-unlock"), &m.unlocked, msgUnlockThisRun()).Tooltip(msgUnlockHint())
 			}
 			ui.Text(c, "⌘↵ 发送").FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Shrink(0)

@@ -73,7 +73,7 @@ func TestEndpointDeleteBlockedWhenUsed(t *testing.T) {
 	cfg := taggedCfg()
 	cfg.Environments = []config.Environment{{ID: "e1", Name: "美国生产", Endpoint: "ep-1"}}
 	a := catalogApp(t, cfg)
-	a.catalog.sel = "ep-1"
+	a.openEndpoint("ep-1")
 	tt := catalogTester(a)
 	tt.Frame()
 	tt.Frame()

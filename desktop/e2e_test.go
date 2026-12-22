@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/mqttx/testbroker"
@@ -32,22 +30,9 @@ func e2eLibrary(t *testing.T, host string, port int, protected bool) string {
 	t.Helper()
 	dir := t.TempDir()
 
-	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
-environments:
-  - id: pier-1
-    name: 码头一号
-    labels:
-      site: harbor
-      zone: north
-    connect:
-      host: %s
-      port: %d
-      protocol: "5"
-    protected: %v
-defaultTimeoutMs: 3000
-connectTimeoutMs: 2000
-clientIdPrefix: buoy-e2e
-`, host, port, protected))
+	writeConfig(t, dir, config.Config{DefaultTimeoutMS: 3000, ConnectTimeoutMS: 2000, ClientIDPrefix: "buoy-e2e"},
+		testEnv{ID: "pier-1", Name: "码头一号", Host: host, Port: port, Protocol: "5",
+			Tags: config.Tags{"site": "harbor", "zone": "north"}, Protected: protected})
 
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
@@ -124,7 +109,7 @@ func TestEndToEndRunProducesReportAndEvents(t *testing.T) {
 
 	dir := e2eLibrary(t, host, port, false)
 
-	api := &API{creds: creds.Chain{}}
+	api := &API{}
 	if _, warnings := openAt(t, api, dir); len(warnings) != 0 {
 		t.Fatalf("load warnings: %v", warnings)
 	}
@@ -240,12 +225,12 @@ func TestEndToEndProtectedTargetBlocked(t *testing.T) {
 
 	dir := e2eLibrary(t, host, port, true) // protected=true
 
-	api := &API{creds: creds.Chain{}}
+	api := &API{}
 	lib, warnings := openAt(t, api, dir)
 	if len(warnings) != 0 {
 		t.Fatalf("load warnings: %v", warnings)
 	}
-	if len(lib.Cfg.Environments) != 1 || !lib.Cfg.Environments[0].Protected {
+	if len(lib.Cfg.Environments) != 1 || !lib.Cfg.Protected(lib.Cfg.Environments[0]) {
 		t.Fatal("expected a single protected target")
 	}
 
@@ -280,26 +265,9 @@ func TestEndToEndCancelMidRun(t *testing.T) {
 	// No echo responder — steps will wait until timeout or cancellation.
 
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "environments.yaml"), fmt.Sprintf(`
-environments:
-  - id: pier-alpha
-    labels:
-      site: north-dock
-    connect:
-      host: %s
-      port: %d
-      protocol: "5"
-  - id: pier-beta
-    labels:
-      site: south-dock
-    connect:
-      host: %s
-      port: %d
-      protocol: "5"
-defaultTimeoutMs: 30000
-connectTimeoutMs: 2000
-clientIdPrefix: buoy-e2e-cancel
-`, host, port, host, port))
+	writeConfig(t, dir, config.Config{DefaultTimeoutMS: 30000, ConnectTimeoutMS: 2000, ClientIDPrefix: "buoy-e2e-cancel"},
+		testEnv{ID: "pier-alpha", Host: host, Port: port, Protocol: "5", Tags: config.Tags{"site": "north-dock"}},
+		testEnv{ID: "pier-beta", Host: host, Port: port, Protocol: "5", Tags: config.Tags{"site": "south-dock"}})
 
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
@@ -321,7 +289,7 @@ cases:
           timeoutMs: 30000
 `)
 
-	api := &API{creds: creds.Chain{}}
+	api := &API{}
 	if _, warnings := openAt(t, api, dir); len(warnings) != 0 {
 		t.Fatalf("load warnings: %v", warnings)
 	}

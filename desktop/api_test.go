@@ -1,12 +1,12 @@
 package main
 
 import (
+	"github.com/morn/buoy/core/config"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 )
 
@@ -19,14 +19,7 @@ import (
 // 原因提到这个参数、而且根本没有拨号」，而不是「整轮被拒绝启动」。
 func TestClearedRequiredInputBlocksOnlyThatCell(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "environments.yaml"), `
-environments:
-  - id: alpha
-    connect:
-      host: b.local
-      port: 1883
-      protocol: "5"
-`)
+	writeConfig(t, dir, config.Config{}, testEnv{ID: "alpha", Host: "b.local", Port: 1883, Protocol: "5"})
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -51,7 +44,7 @@ cases:
           topic: devices/{{params.sn}}/battery/reply
 `)
 
-	api := &API{creds: creds.Chain{}}
+	api := &API{}
 	openAt(t, api, dir)
 	rec := newRecorder()
 

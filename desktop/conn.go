@@ -11,10 +11,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/creds"
+	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/session"
 	"github.com/morn/buoy/core/topic"
+	"github.com/morn/buoy/core/vars"
 	"github.com/morn/buoy/desktop/widget"
 )
 
@@ -77,100 +79,48 @@ const (
 	connDropped                     // 连上过，断了
 )
 
-// connParams is one connection as the 连接 page holds it: a saved connection
-// (config.Connection) with its connect params in the form's shape
-// (connDraft) — the same form, and the same structure, an environment uses
-// (统一连接参数结构 spec). 选一条连接就是整份拷进表单，存就是整份拷回去，
-// 不会有哪个字段漏拷。
+// connParams is one connection as the 连接 page holds it: which client to
+// connect as and which endpoint to connect to (连接信息页定义的), and the
+// 工作台's own state — config.WorkbenchConn in the page's shape. 地址和身份
+// 都不在这里：改接入点、改客户端，用到它们的环境和工作台连接一起跟着变。
 //
-// 3.1.1 下用不到的 v5 字段照样留着：在 5 和 3.1.1 之间来回切，不该把刚填的
-// 值切没了。保存时才清（connDraft.apply）。
-//
-// 密码不在这里：按 paramset.ConnPasswordKey 存（受保护的只进钥匙串），不跟着
-// 连接参数走——参数会显示、会导出，密码不该。
+// 它可以用 == 比较：表单「改没改过」就靠这个。
 type connParams struct {
 	// ID is what the connection is known by: it does not change when the
 	// connection is renamed. 名字只用来显示。
 	ID   string
 	Name string
-	// Protected connections keep their password in the keychain only and
-	// ask for an explicit unlock before publishing.
-	Protected bool
+	// Client is who it connects as, "" anonymously; Endpoint is where to.
+	Client, Endpoint string
+	// ScopeEnv and ScopeSet are the environment and parameter set a client
+	// with templates is rendered for; "" while the client has none.
+	ScopeEnv, ScopeSet string
+	// ClientID is the MQTT client ID made on first connect when the client
+	// leaves it empty: kept, so that reconnecting resumes the same session
+	// and two connections do not take each other's.
+	ClientID string
 	// AutoReconnect is this page's behaviour when the connection drops.
 	AutoReconnect bool
-	// FromEnv is the environment the connection was made from, if any.
-	FromEnv string
-	connDraft
 }
 
-// Protocol versions and transports, as indexes into envProtocols and
-// connTransports.
-const (
-	mqttV311 = iota
-	mqttV5
-)
-
-var mqttVersions = envProtocols
-
-const (
-	transMQTT = iota
-	transMQTTS
-	transWS
-	transWSS
-)
-
-var mqttTransports = connTransports
-
-// mqttDefaultPorts are the ports a transport is usually on, by index.
-var mqttDefaultPorts = connDefaultPorts
-
-func (cn *connParams) tls() bool { return cn.transport == transMQTTS || cn.transport == transWSS }
-func (cn *connParams) ws() bool  { return cn.transport == transWS || cn.transport == transWSS }
-func (cn *connParams) v5() bool  { return cn.protocol == mqttV5 }
-
-// wsPath is the path as it goes in the address: only over WebSocket.
-func (cn *connParams) wsPath() string {
-	if !cn.ws() {
-		return ""
+// workbenchConn is cn as it is saved, with subs.
+func (cn connParams) workbenchConn(subs []config.Subscription) config.WorkbenchConn {
+	w := config.WorkbenchConn{ID: cn.ID, Name: cn.Name, Client: cn.Client, Endpoint: cn.Endpoint,
+		ClientID: cn.ClientID, AutoReconnect: cn.AutoReconnect, Subscriptions: subs}
+	if cn.ScopeEnv != "" {
+		w.Scope = &config.WorkbenchScope{Env: cn.ScopeEnv, Set: cn.ScopeSet}
 	}
-	if cn.path == "" {
-		return config.DefaultWSPath
-	}
-	return cn.path
+	return w
 }
 
-// retarget follows a change of transport from old: the port moves to the new
-// transport's usual one, unless the user typed a port of their own —
-// 自己填的端口不能因为切了一下 mqtt/mqtts 就被悄悄改掉。
-func (cn *connParams) retarget(old int) {
-	if cn.port == "" || cn.port == mqttDefaultPorts[old] {
-		cn.port = mqttDefaultPorts[cn.transport]
+// connParamsOfWorkbench is a saved connection as the page holds it.
+func connParamsOfWorkbench(w config.WorkbenchConn) connParams {
+	cn := connParams{ID: w.ID, Name: w.Name, Client: w.Client, Endpoint: w.Endpoint,
+		ClientID: w.ClientID, AutoReconnect: w.AutoReconnect}
+	if w.Scope != nil {
+		cn.ScopeEnv, cn.ScopeSet = w.Scope.Env, w.Scope.Set
 	}
-}
-
-// newConnParams is a new connection with the protocol's usual defaults.
-func newConnParams(name, host string, transport int, user, clientID string) connParams {
-	cn := connParams{Name: name, connDraft: draftOfConnect(config.ConnectParams{Protocol: "5"})}
-	cn.transport, cn.host, cn.username, cn.clientID = transport, host, user, clientID
-	cn.retarget(transport)
 	return cn
-}
-
-// connection is cn as it is saved, how many MQTT 5 fields that dropped
-// because the protocol is 3.1.1, or what in cn cannot be taken.
-func (cn connParams) connection() (config.Connection, int, error) {
-	p, cleared, err := cn.connDraft.apply(formConcrete)
-	if err != nil {
-		return config.Connection{}, 0, err
-	}
-	return config.Connection{ID: cn.ID, Name: cn.Name, Protected: cn.Protected,
-		AutoReconnect: cn.AutoReconnect, FromEnv: cn.FromEnv, Connect: p}, cleared, nil
-}
-
-// connParamsOf is a saved connection as the page holds it.
-func connParamsOf(c config.Connection) connParams {
-	return connParams{ID: c.ID, Name: c.Name, Protected: c.Protected, AutoReconnect: c.AutoReconnect,
-		FromEnv: c.FromEnv, connDraft: draftOfConnect(c.Connect)}
 }
 
 // connState is the whole state of the 连接 page: the saved connections,
@@ -197,19 +147,12 @@ type connState struct {
 	sel      string // the connection shown, by ID
 	nextNew  int
 
-	// secrets is the saved connections' passwords, by ID, while there is no
-	// store: the seeded demo keeps them in memory. 一条保存的连接没有密码就
-	// 不在这里。
-	secrets map[string]string
-
-	// store is where the saved connections and their passwords are kept once
-	// a data directory is open; nil keeps them in memory (the seeded demo).
+	// store is where the saved connections are kept once a data directory
+	// is open; nil keeps them in memory (the seeded demo).
 	store *connStore
-	// loadErr is why connections.yaml could not be read. 读不出来就不接
+	// loadErr is why workbench.yaml could not be read. 读不出来就不接
 	// store：保存会把文件里原来的连接冲掉。
 	loadErr string
-	// known is the IDs whose password secret has read from the store.
-	known map[string]bool
 	// saveErr is why the last change to the saved connections could not be
 	// written; they are as they were.
 	saveErr string
@@ -234,24 +177,11 @@ type connState struct {
 // connSession is one connection's whole state.
 type connSession struct {
 	id string
-	// form is the connection being edited; pass is the password typed for
-	// it (see passKept).
-	form connParams
-	// initForm and initPass are what an unsaved connection started as: one left as it was,
-	// never connected, is dropped on leaving it, so that 新建连接 clicked and
-	// left does not pile empty rows up in the sidebar.
-	initForm connParams
-	initPass string
-	pass     string
-	showPass bool // 密码明文显示；默认是圆点
-	// passKept is set while the connection goes with the password saved
-	// for it, not one typed: the field then shows a fixed row of dots
-	// (passMask), as many whatever the password, and typing replaces it.
-	// passFocus is whether the field had the focus the frame before.
-	passKept, passFocus bool
-
-	// which advanced groups are open. 默认全收着：多数连接只动上面几项。
-	groups connGroups
+	// form is the connection's picks; initForm is what an unsaved one
+	// started as: one left as it was, never connected, is dropped on leaving
+	// it, so that 新建连接 clicked and left does not pile empty rows up in
+	// the sidebar.
+	form, initForm connParams
 
 	phase      connPhase
 	startedAt  time.Time
@@ -259,8 +189,6 @@ type connSession struct {
 	// formErr is why the form could not be saved; formErrField the field it
 	// is about, outlined red.
 	formErr, formErrField string
-	// formNote is what the last save did unasked: MQTT 5 fields dropped.
-	formNote string
 	// prefilled marks a session the matrix filled in (在工作台复现): never a
 	// pristine draft to drop on switching away, untouched or not.
 	prefilled bool
@@ -269,12 +197,12 @@ type connSession struct {
 	note string
 	// saveEnv is the 存成环境 panel (saveenv.go).
 	saveEnv saveEnvDraft
-	// fillEnv and fillSet are the 从环境填入 row's picks (bridge.go).
-	fillEnv, fillSet string
-	// liveForm is the parameters it was last connected with: what the
-	// session's header shows, and the address a reconnect is compared to.
-	// 表单在编辑时会改到一半，顶栏不能跟着显示一个没连过的地址。
+	// liveForm is the picks it was last connected with, liveAddr the
+	// address that made: what the session's header shows, and what a
+	// reconnect is compared to. 表单在编辑时会改到一半，顶栏不能跟着显示一个
+	// 没连过的地址。
 	liveForm connParams
+	liveAddr string
 	// editing is the form shown in place of the session: 断开后点了「编辑连接」。
 	editing bool
 
@@ -367,7 +295,7 @@ func newConnSession(id string, cn connParams) *connSession {
 // 进来选中第一条保存的连接（attachConnStore 选），和用例、参数集、环境几页一样；
 // 一条保存的都没有时，cur 自己开一条空白的。
 func newConnState() connState {
-	return connState{sessions: map[string]*connSession{}, secrets: map[string]string{}, rt: newConnRuntime()}
+	return connState{sessions: map[string]*connSession{}, rt: newConnRuntime()}
 }
 
 // connRuntime is what the 连接 page shares with the sessions' goroutines.
@@ -423,7 +351,6 @@ func (m *connState) session(id string) *connSession {
 	}
 	if i := m.savedIndex(id); i >= 0 {
 		s := newConnSession(id, m.saved[i])
-		_, s.passKept = m.secret(id)
 		s.wantSubs = slices.Clone(m.savedSubs[id])
 		m.sessions[id] = s
 		return s
@@ -437,14 +364,14 @@ func (m *connState) cur() *connSession {
 	if s := m.session(m.sel); s != nil {
 		return s
 	}
-	m.sel = m.newDraft(newConnParams("", "", transMQTT, "", randomClientID()))
+	m.sel = m.newDraft(connParams{})
 	return m.session(m.sel)
 }
 
 // newDraft adds an unsaved connection starting as cn, and returns its ID.
 func (m *connState) newDraft(cn connParams) string {
 	m.nextNew++
-	// 草稿 ID 只在内存里用，不会落盘：保存时换成 config.NewConnectionID。
+	// 草稿 ID 只在内存里用，不会落盘：保存时换成 config.NewWorkbenchID。
 	id := fmt.Sprintf("draft-%d", m.nextNew)
 	m.unsaved = append(m.unsaved, id)
 	m.sessions[id] = newConnSession(id, cn)
@@ -476,7 +403,7 @@ func (m *connState) title(id string) string {
 // never connected.
 func (m *connState) pristine(id string) bool {
 	s := m.sessions[id]
-	return s != nil && !m.isSaved(id) && !s.prefilled && s.form == s.initForm && s.pass == s.initPass &&
+	return s != nil && !m.isSaved(id) && !s.prefilled && s.form == s.initForm &&
 		s.phase == connIdle && s.stream == nil && s.live == nil
 }
 
@@ -503,8 +430,6 @@ func (m *connState) remove(id string) {
 	if i := m.savedIndex(id); i >= 0 {
 		prev := append([]connParams(nil), m.saved...)
 		m.saved = append(m.saved[:i], m.saved[i+1:]...)
-		// 先写文件，写成了再删密码：写不成就整条留着，免得文件里还有它、
-		// 密码却没了，下次启动回来一条连不上的连接。
 		if err := m.persist(); err != nil {
 			m.saved, m.saveErr = prev, msgConnectionDeleteFailed(err)
 			return
@@ -522,7 +447,6 @@ func (m *connState) remove(id string) {
 	delete(m.sessions, id)
 	if wasSaved {
 		delete(m.savedSubs, id)
-		m.dropSecret(id)
 		m.saveErr = ""
 	}
 	if m.sideRename == id {
@@ -551,31 +475,22 @@ func (m *connState) nameTaken(name, id string) bool {
 }
 
 // keep saves cn under ID id: replaces the saved one, or adds it and takes it
-// off the unsaved. With a store it is written to connections.yaml; what in
-// cn cannot be taken is returned and nothing changes.
-//
-// cleared is how many MQTT 5 fields were dropped. What is kept — in the
-// sidebar and in the form — is cn as saved, not as typed: 清掉的值不能还藏在
-// 内存里，切回 5 再存又写回去。
-func (m *connState) keep(id string, cn connParams) (cleared int, _ error) {
+// off the unsaved. With a store it is written to workbench.yaml; what in cn
+// cannot be taken is returned and nothing changes.
+func (m *connState) keep(id string, cn connParams) error {
 	if m.store == nil && m.loadErr != "" {
-		return 0, errors.New(m.loadErr) // 读不出来的文件不能拿内存里这份去盖
-	}
-	conn, cleared, err := cn.connection()
-	if err != nil {
-		return 0, err
+		return errors.New(m.loadErr) // 读不出来的文件不能拿内存里这份去盖
 	}
 	if !m.isSaved(id) {
 		// 第一次保存才拿到真正的 ID。草稿 ID 每次启动都从头编，落了盘就会
-		// 被下一次启动的草稿撞上，保存或删除它时连带毁掉那条连接和它的密码。
-		id = m.rekey(id, config.NewConnectionID(m.isSaved))
+		// 被下一次启动的草稿撞上，保存或删除它时连带毁掉那条连接。
+		id = m.rekey(id, config.NewWorkbenchID(m.isSaved))
 		// 没保存时订的那些随连接一起存下来（设计：订阅随连接保存）。
 		if s := m.sessions[id]; s != nil {
 			m.setSavedSubs(id, s.subTable())
 		}
 	}
-	conn.ID = id
-	cn = connParamsOf(conn)
+	cn.ID = id
 	prev := append([]connParams(nil), m.saved...)
 	if i := m.savedIndex(id); i >= 0 {
 		m.saved[i] = cn
@@ -584,7 +499,7 @@ func (m *connState) keep(id string, cn connParams) (cleared int, _ error) {
 	}
 	if err := m.persist(); err != nil {
 		m.saved = prev
-		return 0, err
+		return err
 	}
 	for i, u := range m.unsaved {
 		if u == id {
@@ -594,9 +509,8 @@ func (m *connState) keep(id string, cn connParams) (cleared int, _ error) {
 	}
 	if s := m.sessions[id]; s != nil {
 		s.form = cn
-		return cleared, m.keepPass(s, cn.Protected)
 	}
-	return cleared, nil
+	return nil
 }
 
 // rekey moves the unsaved connection from to the ID to: its session, its
@@ -624,12 +538,12 @@ func (m *connState) rekey(from, to string) string {
 func msgDuplicateConn(name string) string { return fmt.Sprintf("已有同名连接「%s」", name) }
 
 // connName is the name a connection takes from what was typed for it: the
-// address when nothing was.
-func connName(typed, host string) string {
+// fallback (客户端 @ 接入点) when nothing was.
+func connName(typed, fallback string) string {
 	if n := strings.TrimSpace(typed); n != "" {
 		return n
 	}
-	return host
+	return fallback
 }
 
 // --- 一条连接的状态迁移 ---------------------------------------------------
@@ -643,17 +557,43 @@ func (s *connSession) hasSession() bool { return s.stream != nil }
 // the form: not while the user is editing it.
 func (s *connSession) showsSession() bool { return s.hasSession() && !s.editing }
 
-// addr is where a connection goes: what decides whether a reconnect carries
-// on with the stream, and which connections share a broker. Keep Alive、遗嘱
-// 这些变了还是同一个 broker；传输、地址、端口、路径变了就是另一个。
-func (cn *connParams) addr() string {
-	return fmt.Sprintf("%s://%s:%s%s", mqttTransports[cn.transport], cn.host, cn.port, cn.wsPath())
+// connAddr is where cn goes, transport://host:port/path, "" when its
+// endpoint is gone: what decides whether a reconnect carries on with the
+// stream. Keep Alive、遗嘱这些变了还是同一个 broker；接入点的地址变了就是
+// 另一个。
+func (a *app) connAddr(cn connParams) string {
+	if a.lib == nil || a.lib.Cfg == nil {
+		return ""
+	}
+	ep, ok := a.lib.Cfg.Endpoint(cn.Endpoint)
+	if !ok {
+		return ""
+	}
+	return envAddress(ep)
 }
 
 // keepsStream reports whether connecting the form now carries on with the
 // stream already there: the same address.
-func (s *connSession) keepsStream() bool {
-	return s.stream != nil && s.liveForm.addr() == s.form.addr()
+func (a *app) keepsStream(s *connSession) bool {
+	return s.stream != nil && s.liveAddr == a.connAddr(s.form)
+}
+
+// connTitleOf is what an unnamed connection is called: 客户端 @ 接入点.
+func (a *app) connTitleOf(cn connParams) string {
+	if a.lib == nil || a.lib.Cfg == nil {
+		return cn.Endpoint
+	}
+	return cn.workbenchConn(nil).Title(a.lib.Cfg)
+}
+
+// connProtected reports whether cn connects to a protected endpoint:
+// publishing then needs the 本轮解锁.
+func (a *app) connProtected(cn connParams) bool {
+	if a.lib == nil || a.lib.Cfg == nil {
+		return false
+	}
+	ep, ok := a.lib.Cfg.Endpoint(cn.Endpoint)
+	return ok && ep.Protected
 }
 
 // connectStart connects connection s: the one shown, or one in the sidebar
@@ -665,7 +605,7 @@ func (a *app) connectStart(s *connSession, now time.Time) {
 	// 重新连接、地址没变：订阅和消息流接着往下记。地址改了：从头开始——
 	// 上一个 broker 的消息摆在这一条的流里只会冒充它的回包。在按下的这一刻
 	// 就清，而不是等连上：连接中的那段时间里，旧消息摆在新地址底下同样是冒充。
-	if !s.keepsStream() {
+	if !a.keepsStream(s) {
 		// 消息从头开始，订阅表不：它是这条连接的，不是上一个地址的。
 		s.wantSubs = s.subTable()
 		s.stream = nil
@@ -675,10 +615,10 @@ func (a *app) connectStart(s *connSession, now time.Time) {
 	}
 	m.closeSession(s)
 	s.failReason, s.attempt, s.retryAt = "", 0, time.Time{}
-	s.liveForm = s.form
+	s.liveForm, s.liveAddr = s.form, a.connAddr(s.form)
 	s.editing = false
 	s.cancelNaming()
-	o, err := m.sessionOptions(s)
+	o, err := a.sessionOptions(s)
 	if err != nil {
 		s.phase, s.failReason = connFailed, err.Error()
 		return
@@ -687,24 +627,48 @@ func (a *app) connectStart(s *connSession, now time.Time) {
 	s.live = m.rt.pool.Start(o)
 }
 
-// sessionOptions is what session.Start needs for s's live parameters: the
-// connect params, the password, and the subscriptions to make.
-func (m *connState) sessionOptions(s *connSession) (session.Options, error) {
-	conn, _, err := s.liveForm.connection()
-	if err != nil {
-		return session.Options{}, err
+// sessionOptions is what session.Start needs for s's live picks: the
+// connect params engine.Compose puts together from the endpoint and the
+// client (rendered for the connection's scope), the client's password, and
+// the subscriptions to make. A client that leaves the client ID empty gets
+// one made on first connect, kept on the connection (and saved with it).
+func (a *app) sessionOptions(s *connSession) (session.Options, error) {
+	cfg := a.lib.Cfg
+	cn := s.liveForm
+	ep, ok := cfg.Endpoint(cn.Endpoint)
+	if !ok {
+		return session.Options{}, errors.New(msgPickEndpointFirst())
 	}
-	p := conn.Connect
-	if p.CredentialRef != "" {
-		// 保存的连接本来就不允许它（Validate），只可能是手改了文件。
-		return session.Options{}, errors.New(msgNoCredRefInConnection())
+	var cl *config.Client
+	if cn.Client != "" {
+		found, ok := cfg.Client(cn.Client)
+		if !ok {
+			return session.Options{}, errors.New(msgClientGone())
+		}
+		cl = &found
+	}
+	scope, why := a.connScope(cn)
+	if why != "" {
+		return session.Options{}, errors.New(why)
+	}
+	p, blocked := engine.Compose(ep, cl, scope, a.connTitleOf(cn))
+	if blocked != "" {
+		return session.Options{}, errors.New(blocked)
 	}
 	if p.ClientID == "" {
-		p.ClientID = mqttx.NewClientID("buoy")
+		if s.form.ClientID == "" {
+			s.form.ClientID = mqttx.NewClientID(clientIDPrefix(cfg))
+			a.conn.keepClientID(s)
+		}
+		p.ClientID = s.form.ClientID
+		s.liveForm.ClientID = s.form.ClientID
 	}
-	pw := s.pass
-	if s.passKept {
-		pw, _ = m.secret(s.id)
+	pw := ""
+	if cl != nil && cl.Username != "" {
+		var err error
+		if pw, err = a.lib.Passwords.Get(*cl); err != nil {
+			return session.Options{}, errors.New(msgClientPasswordProblem(cl.DisplayName(), err))
+		}
 	}
 	var subs []session.Sub
 	for _, r := range s.subTable() {
@@ -713,7 +677,28 @@ func (m *connState) sessionOptions(s *connSession) (session.Options, error) {
 		}
 	}
 	return session.Options{Options: mqttx.Options{ConnectParams: p, Password: pw},
-		AutoReconnect: conn.AutoReconnect, Subs: subs}, nil
+		AutoReconnect: cn.AutoReconnect, Subs: subs}, nil
+}
+
+// clientIDPrefix is what a made client ID starts with.
+func clientIDPrefix(cfg *config.Config) string {
+	if cfg != nil && cfg.ClientIDPrefix != "" {
+		return cfg.ClientIDPrefix
+	}
+	return "buoy"
+}
+
+// keepClientID saves the client ID just made for s's connection, when it
+// is a saved one: unsaved, it is saved with the rest.
+func (m *connState) keepClientID(s *connSession) {
+	i := m.savedIndex(s.id)
+	if i < 0 {
+		return
+	}
+	m.saved[i].ClientID = s.form.ClientID
+	if err := m.persist(); err != nil {
+		m.saveErr = err.Error()
+	}
 }
 
 // closeSession ends s's live session, if any: 连着的正常下线，拨号中的取消。
@@ -862,16 +847,14 @@ func (a *app) chooseConn(id string) { a.conn.choose(id) }
 // newConn adds an empty unsaved connection and shows it.
 func (a *app) newConn() {
 	m := &a.conn
-	m.choose(m.newDraft(newConnParams("", "", transMQTT, "", randomClientID())))
+	m.choose(m.newDraft(connParams{}))
 }
 
 // copyConn adds an unsaved copy of connection id and shows its form.
 //
-// 复制的是它此刻的参数（表单里的，保存的连接没打开过就是保存的那份）和
-// 密码，只换两样：名字加「副本」，ClientID 重新生成——同一个 broker 上
-// ClientID 相同的两个客户端会互相踢下线，原样复制的一连上就把原来那条挤掉。
-// 不自动连；密码只跟着这条副本，保存时才进钥匙串。和新建的一样，没动过
-// 就切走不留。
+// 复制的是它此刻的选择，只换两样：名字加「副本」，ClientID 清空、连接时
+// 重新生成——同一个 broker 上 ClientID 相同的两个客户端会互相踢下线，原样
+// 复制的一连上就把原来那条挤掉。不自动连；没动过就切走不留。
 func (a *app) copyConn(id string) {
 	m := &a.conn
 	src := m.session(id)
@@ -880,15 +863,8 @@ func (a *app) copyConn(id string) {
 	}
 	cn := src.form
 	cn.Name = m.copyName(m.title(id))
-	cn.clientID = randomClientID()
-	pass := src.pass
-	if src.passKept {
-		pass, _ = m.secret(id)
-	}
-	cp := m.newDraft(cn)
-	s := m.sessions[cp]
-	s.pass, s.initPass = pass, pass
-	m.choose(cp)
+	cn.ClientID = ""
+	m.choose(m.newDraft(cn))
 }
 
 // copyName is the name of a copy of a connection called name: 「name 副本」,
@@ -929,24 +905,18 @@ func (a *app) deleteConn(id string) {
 func (a *app) saveConn() {
 	m := &a.conn
 	s := m.cur()
-	s.formErr, s.formErrField, s.formNote = "", "", ""
-	fail := func(cleared int, err error) {
-		s.formNote = clearedNote(cleared)
-		if err == nil {
-			return
-		}
-		s.formErr = err.Error()
-		var fe fieldError
-		if errors.As(err, &fe) {
-			s.formErrField = fe.field
-			s.groups.reveal(fe.field)
-		}
-	}
-	if m.isSaved(s.id) {
-		fail(m.keep(s.id, s.form))
+	s.formErr, s.formErrField = "", ""
+	if s.form.Endpoint == "" {
+		s.formErr = msgPickEndpointFirst()
 		return
 	}
-	name := connName(s.form.Name, s.form.host)
+	if m.isSaved(s.id) {
+		if err := m.keep(s.id, s.form); err != nil {
+			s.formErr = err.Error()
+		}
+		return
+	}
+	name := connName(s.form.Name, a.connTitleOf(s.form))
 	if m.nameTaken(name, s.id) {
 		s.startRename()
 		s.nameDraft = name
@@ -957,42 +927,16 @@ func (a *app) saveConn() {
 	if s.hasSession() {
 		s.liveForm.Name = name
 	}
-	fail(m.keep(s.id, s.form))
-}
-
-// keepPass saves the password typed for s, if one was: what was typed
-// replaces the saved one, and nothing typed after clearing it drops it. The
-// field shows the saved one again, as dots. A protected connection's goes
-// to the keychain only.
-func (m *connState) keepPass(s *connSession, protected bool) error {
-	if s.passKept {
-		return nil
+	if err := m.keep(s.id, s.form); err != nil {
+		s.formErr = err.Error()
 	}
-	if s.pass == "" {
-		m.dropSecret(s.id)
-		return nil
-	}
-	if err := m.setSecret(s.id, s.pass, protected); err != nil {
-		return err
-	}
-	s.pass, s.passKept = "", true
-	return nil
-}
-
-// passChanged reports whether the password differs from the one saved.
-func (m *connState) passChanged(s *connSession) bool {
-	if s.passKept {
-		return false
-	}
-	saved, _ := m.secret(s.id)
-	return s.pass != saved
 }
 
 // formChanged reports whether the form differs from the saved connection.
 func (m *connState) formChanged() bool {
 	s := m.cur()
 	if i := m.savedIndex(s.id); i >= 0 {
-		return m.saved[i] != s.form || m.passChanged(s)
+		return m.saved[i] != s.form
 	}
 	return true
 }
@@ -1090,11 +1034,10 @@ func (a *app) commitSideRename() {
 	a.cancelSideRename()
 }
 
-// startNaming opens the session's 「保存连接」, the name defaulting to the
-// address.
+// startNaming opens the session's 「保存连接」; left empty, the name is
+// 客户端 @ 接入点.
 func (s *connSession) startNaming() {
-	s.naming, s.namingErr = true, ""
-	s.namingDraft = s.liveForm.host
+	s.naming, s.namingErr, s.namingDraft = true, "", ""
 }
 
 func (s *connSession) cancelNaming() { s.naming, s.namingErr = false, "" }
@@ -1110,14 +1053,14 @@ func (a *app) cancelNaming() { a.conn.cur().cancelNaming() }
 func (a *app) commitNaming() {
 	m := &a.conn
 	s := m.cur()
-	name := connName(s.namingDraft, s.liveForm.host)
+	name := connName(s.namingDraft, a.connTitleOf(s.liveForm))
 	if m.nameTaken(name, s.id) {
 		s.namingErr = msgDuplicateConn(name)
 		return
 	}
 	live := s.liveForm
 	live.Name = name
-	if _, err := m.keep(s.id, live); err != nil {
+	if err := m.keep(s.id, live); err != nil {
 		s.namingErr = err.Error()
 		return
 	}
@@ -1265,7 +1208,7 @@ func msgSubsNotSaved(err error) string { return fmt.Sprintf("%s：%v", msgSubsNo
 func (a *app) publish(now time.Time) {
 	s := a.conn.cur()
 	topic := strings.TrimSpace(s.pubTopic)
-	if topic == "" || (s.form.Protected && !s.unlocked) {
+	if topic == "" || (a.connProtected(s.liveForm) && !s.unlocked) {
 		return // 受保护的连接要先「本轮解锁」才发（执行锁）
 	}
 	if s.live == nil || s.stream == nil || s.phase != connConnected {
@@ -1325,29 +1268,31 @@ func (s *connSession) selected() (session.Record, bool) {
 
 // --- 保存的连接存在哪 -----------------------------------------------------
 
-func msgFromEnvLabel(env string) string { return "来自 " + env }
 func msgConnectionDeleteFailed(err error) string {
-	return fmt.Sprintf("删除没写进连接文件，连接还在：%v", err)
+	return fmt.Sprintf("删除没写进工作台文件，连接还在：%v", err)
 }
 func msgConnectionsLoad(err error) string {
 	return fmt.Sprintf("保存的连接读不出来，这一页先不保存，免得把文件里原来的连接冲掉：%v", err)
 }
-
-// connPasswords is where connection passwords are kept; creds.Passwords is
-// one.
-type connPasswords interface {
-	Get(key string) (string, error)
-	Set(key, password string, keychainOnly bool) error
-	Delete(key string) error
+func msgPickEndpointFirst() string { return "先选一个接入点" }
+func msgClientGone() string        { return "这个客户端已经不在了" }
+func msgClientPasswordProblem(client string, err error) string {
+	if errors.Is(err, creds.ErrMiss) {
+		return "客户端 " + client + " 有用户名，但没有设置密码：在连接信息页设置"
+	}
+	return "客户端 " + client + " 的密码读不出来，需重新输入：" + err.Error()
 }
+func msgScopeNeedsEnv() string {
+	return "这个客户端用了参数模板：选一个环境（和参数集）给它取值"
+}
+func msgScopeEnvGone() string { return "选的环境已经不在了" }
 
-// connStore is the data directory the saved connections are written to,
-// and where their passwords go (paramset.ConnPasswordKey).
+// connStore is the data directory the saved connections are written to.
 type connStore struct {
 	dir string
-	// pw is asked each time, not kept: the keychain can be attached after
-	// the page was first drawn.
-	pw func() connPasswords
+	// lib is asked each time, not kept: a reload makes a new Library, and
+	// the references are checked against its config.
+	lib func() *Library
 }
 
 // attachConnStore points the 连接 page at the open data directory: its saved
@@ -1357,11 +1302,10 @@ func (a *app) attachConnStore() {
 	if a.lib == nil || a.lib.Dir == "" || (m.loadedDir == a.lib.Dir && !m.reread) {
 		return
 	}
-	conns, err := config.LoadConnections(a.lib.Dir)
 	prev := *m
 	// 会话的 Pool 跟着走：没保存的草稿连着就接着连着，它们的事件还要从这个
 	// Pool 里来。
-	*m = connState{rt: prev.rt, sessions: map[string]*connSession{}, secrets: map[string]string{}, loadedDir: a.lib.Dir}
+	*m = connState{rt: prev.rt, sessions: map[string]*connSession{}, loadedDir: a.lib.Dir}
 	defer func() {
 		// 没跟过来的（上一个目录保存的连接、第一次接上目录前的一切）正常下线：
 		// 它们从侧栏消失了，就不能还连在 broker 上。
@@ -1386,93 +1330,96 @@ func (a *app) attachConnStore() {
 			defer func() { m.sel = prev.sel }()
 		}
 	}
-	if err != nil {
-		m.loadErr = msgConnectionsLoad(err)
+	if a.lib.WorkbenchErr != nil {
+		m.loadErr = msgConnectionsLoad(a.lib.WorkbenchErr)
 		m.cur()
 		return
 	}
-	m.store = &connStore{dir: a.lib.Dir, pw: func() connPasswords { return a.passwords() }}
-	for _, c := range conns {
-		m.saved = append(m.saved, connParamsOf(c))
-		m.setSavedSubs(c.ID, c.Subscriptions)
+	m.store = &connStore{dir: a.lib.Dir, lib: func() *Library { return a.lib }}
+	for _, w := range a.lib.Workbench {
+		m.saved = append(m.saved, connParamsOfWorkbench(w))
+		m.setSavedSubs(w.ID, w.Subscriptions)
 	}
 	if len(m.saved) > 0 {
 		m.sel = m.saved[0].ID
 	}
 }
 
-// fromEnvLabel is 来自 <环境> for a connection made from environment id, or
-// "" when it was not, or that environment is gone.
-func (a *app) fromEnvLabel(id string) string {
-	if id == "" || a.lib == nil || a.lib.Cfg == nil {
-		return ""
-	}
-	if e, ok := a.lib.Cfg.Environment(id); ok {
-		return msgFromEnvLabel(e.DisplayName())
-	}
-	return ""
-}
-
-// persist writes the saved connections to the store, if there is one.
+// persist writes the saved connections to the store, if there is one, and
+// makes them the library's: 连接信息页的「被谁用」要看见它们。
 func (m *connState) persist() error {
 	if m.store == nil {
 		return nil
 	}
-	conns := make([]config.Connection, 0, len(m.saved))
-	for _, cn := range m.saved {
-		c, _, err := cn.connection()
-		if err != nil {
-			return err
-		}
-		c.Subscriptions = m.savedSubs[cn.ID]
-		conns = append(conns, c)
+	ws := m.workbench()
+	lib := m.store.lib()
+	// 重载时 workbench.yaml 读不出来：拿内存里这份去写会把文件里原来的冲掉。
+	if lib.WorkbenchErr != nil {
+		return errors.New(msgConnectionsLoad(lib.WorkbenchErr))
 	}
-	return config.SaveConnections(m.store.dir, conns)
-}
-
-// secret is connection id's saved password. With a store it is read once
-// and remembered (in secrets, with known): the view asks every frame, and
-// reading the keychain runs a command.
-func (m *connState) secret(id string) (string, bool) {
-	if m.store != nil && !m.known[id] {
-		pw, err := m.store.pw().Get(paramset.ConnPasswordKey(id))
-		if err == nil {
-			m.secrets[id] = pw
-		} else {
-			delete(m.secrets, id)
-		}
-		if m.known == nil {
-			m.known = map[string]bool{}
-		}
-		m.known[id] = true
+	if err := config.SaveWorkbench(m.store.dir, lib.Cfg, ws); err != nil {
+		return err
 	}
-	pw, ok := m.secrets[id]
-	return pw, ok
-}
-
-func (m *connState) setSecret(id, pw string, keychainOnly bool) error {
-	if m.store != nil {
-		delete(m.known, id)
-		if err := m.store.pw().Set(paramset.ConnPasswordKey(id), pw, keychainOnly); err != nil {
-			return err
-		}
-	}
-	m.secrets[id] = pw
+	lib.Workbench = ws
 	return nil
 }
 
-func (m *connState) dropSecret(id string) {
-	delete(m.secrets, id)
-	if m.store != nil {
-		delete(m.known, id)
-		_ = m.store.pw().Delete(paramset.ConnPasswordKey(id))
+// workbench is the saved connections as saved.
+func (m *connState) workbench() []config.WorkbenchConn {
+	ws := make([]config.WorkbenchConn, 0, len(m.saved))
+	for _, cn := range m.saved {
+		ws = append(ws, cn.workbenchConn(m.savedSubs[cn.ID]))
+	}
+	return ws
+}
+
+// selectSaved shows saved connection id.
+func (m *connState) selectSaved(id string) {
+	m.ensure()
+	if m.isSaved(id) {
+		m.choose(id)
 	}
 }
 
-// forgetSecrets drops what secret remembered, so the next ask reads again.
-func (m *connState) forgetSecrets() {
-	m.known = nil
-	if m.store != nil {
-		m.secrets = map[string]string{}
+// connScope is what cn's client templates are rendered with: the scope
+// environment's shared parameters with the scope set's over them. A client
+// with templates and no environment picked cannot be rendered: why says so.
+func (a *app) connScope(cn connParams) (_ vars.Scope, why string) {
+	cfg := a.lib.Cfg
+	cl, ok := cfg.Client(cn.Client)
+	if !ok || !clientTemplated(cl) {
+		return vars.Scope{}, ""
 	}
+	if cn.ScopeEnv == "" {
+		return vars.Scope{}, msgScopeNeedsEnv()
+	}
+	e, ok := cfg.Environment(cn.ScopeEnv)
+	if !ok {
+		return vars.Scope{}, msgScopeEnvGone()
+	}
+	params := map[string]string{}
+	for k, v := range e.Params {
+		params[k] = v
+	}
+	if set, ok := a.paramSetByID(cn.ScopeSet); ok && set.Applies(e.ID) {
+		for k, v := range set.For(e.ID) {
+			params[k] = v
+		}
+	}
+	return vars.Scope{Params: params, SysEnv: engine.SysEnv()}, ""
+}
+
+// clientTemplated reports whether cl reads a parameter: its client ID, user
+// name or will.
+func clientTemplated(cl config.Client) bool {
+	fields := []string{cl.ClientID, cl.Username}
+	if cl.Will != nil {
+		fields = append(fields, cl.Will.Topic, cl.Will.Payload)
+	}
+	for _, f := range fields {
+		if strings.Contains(f, "{{") {
+			return true
+		}
+	}
+	return false
 }

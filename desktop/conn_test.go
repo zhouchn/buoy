@@ -1,7 +1,7 @@
 package main
 
 import (
-	"strconv"
+	"github.com/morn/buoy/core/config"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +21,7 @@ func connectApp(t *testing.T, name string) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{section: "connect"}
 	a.mock = newMockState()
-	a.conn = testConnState(t)
+	a.conn, a.lib = testConnFixture(t)
 	if name != "" {
 		a.chooseConn(name)
 	} else {
@@ -33,7 +33,7 @@ func connectApp(t *testing.T, name string) (*app, *ui.Tester) {
 // 未连接时内容区只有表单：订阅、发布、消息流此时都用不了，不摆出来。
 func TestConnectIdleShowsOnlyTheForm(t *testing.T) {
 	_, tt := connectApp(t, "预发 欧洲")
-	if !tt.HasText("地址") || !tt.HasText("连接") {
+	if !tt.HasText("接入点") || !tt.HasText("连接") {
 		t.Fatalf("没有连接表单; texts %q", tt.Texts())
 	}
 	for _, gone := range []string{"订阅", "消息", "发布", "发送"} {
@@ -46,9 +46,9 @@ func TestConnectIdleShowsOnlyTheForm(t *testing.T) {
 // 点了连接，看得见在连，也能取消。
 func TestConnectingShowsProgressAndCancel(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	g, port := newGate(t, "127.0.0.1:"+a.conn.cur().form.port)
+	g, port := newGate(t, "127.0.0.1:"+endpointPort(a, a.conn.cur()))
 	g.hold()
-	a.conn.cur().form.port = strconv.Itoa(port)
+	pointAt(a, a.conn.cur(), port)
 	a.connectStart(a.conn.cur(), time.Now())
 	tt.Frame()
 	if !tt.HasText("连接中…") || !tt.HasText("取消") {
@@ -70,10 +70,10 @@ func TestFailedConnectSaysWhy(t *testing.T) {
 	if a.conn.cur().phase != connFailed {
 		t.Fatalf("phase = %v, want failed", a.conn.cur().phase)
 	}
-	if !tt.HasText("连接失败") || !strings.Contains(a.conn.cur().failReason, a.conn.cur().form.port) {
+	if !tt.HasText("连接失败") || !strings.Contains(a.conn.cur().failReason, endpointPort(a, a.conn.cur())) {
 		t.Errorf("没有失败原因; texts %q", tt.Texts())
 	}
-	if !tt.HasText("地址") {
+	if !tt.HasText("接入点") {
 		t.Errorf("失败之后表单不见了; texts %q", tt.Texts())
 	}
 }
@@ -90,7 +90,7 @@ func TestConnectedShowsTheWorkspace(t *testing.T) {
 			t.Errorf("缺少 %q; texts %q", want, tt.Texts())
 		}
 	}
-	if tt.HasText("Client ID") {
+	if tt.HasText("接入点") {
 		t.Errorf("连上以后表单还摊着; texts %q", tt.Texts())
 	}
 	if !tt.HasText("已连接") {
@@ -248,129 +248,21 @@ func TestSaveAsCasePairsASendWithItsReply(t *testing.T) {
 	}
 }
 
-// 高级参数默认收着：多数连接只动上面几项。
-func TestConnectAdvancedIsFoldedByDefault(t *testing.T) {
-	a, tt := connectApp(t, "预发 欧洲")
-	a.conn.cur().form.transport = transMQTTS // TLS 一组只在 mqtts / wss 时出现
-	tt.Frame()
-	for _, want := range []string{"协议版本", "传输", "Client ID", "密码", "会话", "TLS", "遗嘱 · 未设置"} {
-		if !tt.HasText(want) {
-			t.Errorf("缺少 %q; texts %q", want, tt.Texts())
-		}
-	}
-	if tt.HasText("Keep Alive") {
-		t.Errorf("会话组没收着; texts %q", tt.Texts())
-	}
-}
-
-// 字段按版本换：3.1.1 叫 Clean Session、没有 v5 独有项；5 叫 Clean Start。
-func TestConnectFieldsFollowTheVersion(t *testing.T) {
-	a, tt := connectApp(t, "预发 欧洲")
-	m := a.conn.cur()
-	m.groups.session, m.groups.will = true, true
-
-	m.form.protocol = mqttV311
-	tt.Frame()
-	if !tt.HasText("Clean Session") || !tt.HasText("Keep Alive") {
-		t.Errorf("3.1.1 缺会话项; texts %q", tt.Texts())
-	}
-	for _, v5 := range []string{"Clean Start", "Session Expiry", "Receive Max", "Will Delay", "属性"} {
-		if tt.HasText(v5) {
-			t.Errorf("3.1.1 出现了 v5 的 %q", v5)
-		}
-	}
-
-	m.form.protocol = mqttV5
-	tt.Frame()
-	for _, v5 := range []string{"Clean Start", "Session Expiry", "Receive Max", "Will Delay", "属性"} {
-		if !tt.HasText(v5) {
-			t.Errorf("5 缺少 %q", v5)
-		}
-	}
-}
-
-// TLS 只在 mqtts / wss 下出现，路径只在 ws / wss 下出现。
-func TestConnectFieldsFollowTheTransport(t *testing.T) {
-	a, tt := connectApp(t, "本地 broker") // mqtt
-	if tt.HasText("TLS") || tt.HasText("路径") {
-		t.Errorf("明文 mqtt 出现了 TLS 或路径; texts %q", tt.Texts())
-	}
-	a.conn.cur().form.transport = transWSS
-	tt.Frame()
-	if !tt.HasText("TLS") || !tt.HasText("路径") {
-		t.Errorf("wss 缺 TLS 或路径; texts %q", tt.Texts())
-	}
-}
-
-// 切传输时端口跟着换到惯用端口；自己填过的端口不动。
-func TestRetargetKeepsAPortTheUserTyped(t *testing.T) {
-	cn := newConnParams("", "h", transMQTT, "", "")
-	cn.transport = transMQTTS
-	cn.retarget(transMQTT)
-	if cn.port != "8883" {
-		t.Errorf("mqtt → mqtts 端口 = %q, want 8883", cn.port)
-	}
-	cn.port = "18883"
-	old := cn.transport
-	cn.transport = transWSS
-	cn.retarget(old)
-	if cn.port != "18883" {
-		t.Errorf("自己填的端口被改成了 %q", cn.port)
-	}
-	if cn.path != "" || cn.wsPath() != "/mqtt" {
-		t.Errorf("wss 的路径留空即默认 /mqtt，得到 path %q wsPath %q", cn.path, cn.wsPath())
-	}
-}
-
-// 密码默认是圆点，眼睛按钮切明文、再点藏回去。
-//
-// 测试器读不到输入框里显示的内容，这里只查状态和按钮的切换；圆点本身
-// 由工具包的 Password() 负责。
-func TestPasswordEyeRevealsIt(t *testing.T) {
-	a, tt := connectApp(t, "本地 broker") // 没存密码：眼睛看的是新输的
-	if a.conn.cur().showPass || !tt.HasText("显示密码") {
-		t.Fatalf("密码默认不是圆点; texts %q", tt.Texts())
-	}
-	if err := tt.Click("显示密码"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !a.conn.cur().showPass || !tt.HasText("隐藏密码") {
-		t.Errorf("点了眼睛没切成明文; texts %q", tt.Texts())
-	}
-	if err := tt.Click("隐藏密码"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.conn.cur().showPass {
-		t.Error("再点一次没藏回去")
-	}
-	// 换一条连接，明文不能带过去。
-	a.conn.cur().showPass = true
-	a.chooseConn("已下线的 broker")
-	if a.conn.cur().showPass {
-		t.Error("换了连接，密码还是明文")
-	}
-}
-
-// 保存再选回来，高级参数一个不丢。密码跟着这条连接留在内存里（切回来还
-// 在），但不进保存的连接：connParams 没有密码字段，存的就是它。
+// 保存再选回来，选的东西一个不丢：客户端、接入点、自动重连。
 func TestSavedConnectionKeepsEveryParameter(t *testing.T) {
 	a, _ := connectApp(t, "预发 欧洲")
 	m := a.conn.cur()
-	m.form.keepAlive = "15"
-	m.form.willTopic = "devices/x/lwt"
-	m.form.expiry = "3600"
-	m.pass = "pw"
+	a.pickClient(m, "cl-local")
+	m.form.AutoReconnect = true
 	a.saveConn()
 
 	a.chooseConn("本地 broker")
 	a.chooseConn("预发 欧洲")
-	if m.form.keepAlive != "15" || m.form.willTopic != "devices/x/lwt" || m.form.expiry != "3600" {
+	if m.form.Client != "cl-local" || m.form.Endpoint != "ep-local" || !m.form.AutoReconnect {
 		t.Errorf("存了又选回来丢了参数: %+v", m.form)
 	}
-	if m.pass != "pw" {
-		t.Error("切走再切回来，密码没了")
+	if got := a.conn.workbench()[1]; got.Client != "cl-local" || !got.AutoReconnect {
+		t.Errorf("存下来的不是改过的那份: %+v", got)
 	}
 }
 
@@ -385,14 +277,14 @@ func TestDroppedCanEditTheConnection(t *testing.T) {
 		t.Fatalf("断开后没有「编辑连接」; texts %q", tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("Client ID") || !tt.HasText("返回消息流") {
+	if !tt.HasText("接入点") || !tt.HasText("返回消息流") {
 		t.Fatalf("没回到表单; texts %q", tt.Texts())
 	}
 	if err := tt.Click("返回消息流"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("重新连接") || tt.HasText("Client ID") {
+	if !tt.HasText("重新连接") || tt.HasText("接入点") {
 		t.Errorf("没回到消息流; texts %q", tt.Texts())
 	}
 }
@@ -409,8 +301,8 @@ func TestConnectedHasNoEdit(t *testing.T) {
 // 重新连接时页面停在消息流上，状态写在顶栏，不闪回表单。
 func TestReconnectStaysOnTheStream(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	g, port := newGate(t, "127.0.0.1:"+a.conn.cur().form.port)
-	a.conn.cur().form.port = strconv.Itoa(port)
+	g, port := newGate(t, "127.0.0.1:"+endpointPort(a, a.conn.cur()))
+	pointAt(a, a.conn.cur(), port)
 	connectNow(t, a, tt)
 	publishNow(t, a, tt, "devices/SN123/battery")
 	a.disconnect()
@@ -420,7 +312,7 @@ func TestReconnectStaysOnTheStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tt.HasText("Client ID") {
+	if tt.HasText("接入点") {
 		t.Fatalf("重新连接闪回了表单; texts %q", tt.Texts())
 	}
 	if !tt.HasText("连接中…") || !tt.HasText("devices/SN123/battery") {
@@ -442,13 +334,14 @@ func TestFailedReconnectKeepsTheStream(t *testing.T) {
 	connectNow(t, a, tt)
 	publishNow(t, a, tt, "devices/SN123/battery")
 	a.disconnect()
-	gone := strconv.Itoa(closedPort(t)) // 让它连不上，地址变了先不管
-	a.conn.cur().form.port, a.conn.cur().liveForm.port = gone, gone
+	s := a.conn.cur()
+	pointAt(a, s, closedPort(t)) // 让它连不上，地址变了先不管
+	s.liveAddr = a.connAddr(s.form)
 	connectNow(t, a, tt)
 	if a.conn.cur().phase != connFailed {
 		t.Fatalf("phase = %v", a.conn.cur().phase)
 	}
-	if tt.HasText("Client ID") || !tt.HasText("devices/SN123/battery") || !tt.HasText("连接失败") {
+	if tt.HasText("接入点") || !tt.HasText("devices/SN123/battery") || !tt.HasText("连接失败") {
 		t.Errorf("重连失败把消息流换成了表单或没说原因; texts %q", tt.Texts())
 	}
 	if !tt.HasText("编辑连接") || !tt.HasText("重新连接") {
@@ -467,19 +360,19 @@ func TestEditingTheAddressStartsTheStreamOver(t *testing.T) {
 
 	a.disconnect()
 	m.editing = true
-	m.form.keepAlive = "15"
+	a.pickClient(m, "cl-local") // 换个身份，地址没变
 	tt.Frame()
 	if !tt.HasText("地址没改，连接后消息流接着记") {
 		t.Errorf("没说清消息流会怎样; texts %q", tt.Texts())
 	}
 	connectNow(t, a, tt)
 	if !hasTopic(m, "kept/after/edit") {
-		t.Fatal("只改了 Keep Alive，消息流被清空了")
+		t.Fatal("只换了客户端，消息流被清空了")
 	}
 
 	a.disconnect()
 	m.editing = true
-	m.form.port = "18883"
+	pointAt(a, m, 18883)
 	tt.Frame()
 	if !tt.HasText("地址改了，连接后消息流从头开始") {
 		t.Errorf("改了地址没提醒; texts %q", tt.Texts())
@@ -496,17 +389,19 @@ func TestHeaderShowsTheLiveAddress(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	connectNow(t, a, tt)
 	a.disconnect()
-	port := a.conn.cur().form.port
-	a.conn.cur().form.host = "half.typed"
+	s := a.conn.cur()
+	port := endpointPort(a, s)
+	a.lib.Cfg.Endpoints = append(a.lib.Cfg.Endpoints, config.Endpoint{ID: "ep-half", Host: "half.typed", Port: 1883})
+	s.form.Endpoint = "ep-half"
 	tt.Frame()
-	if !tt.HasText("mqtt://127.0.0.1:" + port + " · MQTT 5 · dev") {
+	if !tt.HasText("预发 欧洲 · mqtt://127.0.0.1:" + port) {
 		t.Errorf("顶栏的地址不是连着的那份; texts %q", tt.Texts())
 	}
-	if !tt.HasText("地址改成了 mqtt://half.typed:" + port + "，重新连接后消息流从头开始") {
+	if !tt.HasText("地址改成了 mqtt://half.typed:1883，重新连接后消息流从头开始") {
 		t.Errorf("没提醒重新连接会用改过的地址; texts %q", tt.Texts())
 	}
-	a.conn.cur().form.host = "127.0.0.1"
-	a.conn.cur().form.keepAlive = "15"
+	s.form.Endpoint = "ep-local"
+	s.form.Client = "cl-local"
 	tt.Frame()
 	if !tt.HasText("参数改过了，重新连接时生效") {
 		t.Errorf("改了非地址参数没提醒; texts %q", tt.Texts())
@@ -589,7 +484,7 @@ func TestNewConnectionTakesItsNameOnSave(t *testing.T) {
 	if !tt.HasText("新连接") {
 		t.Fatalf("新连接的标题不对; texts %q", tt.Texts())
 	}
-	m.form.host = "broker.local" // 存下来的连接要有地址
+	m.form.Endpoint = "ep-local" // 存下来的连接要有接入点
 	a.startRename()
 	m.nameDraft = "本地 broker"
 	a.commitRename()
@@ -634,7 +529,8 @@ func TestRenameInputIsNotClippedOnTheLeft(t *testing.T) {
 	}
 }
 
-// 没保存的连接连上以后，顶栏给「保存连接」：就地起名（默认是地址），存完
+// 没保存的连接连上以后，顶栏给「保存连接」：就地起名（不填就是「客户端 @
+// 接入点」，写在占位里），存完
 // 会话不断、消息不清，侧栏多出这一项，按钮消失。
 func TestSaveFromTheSession(t *testing.T) {
 	a, tt := connectApp(t, "")
@@ -646,8 +542,8 @@ func TestSaveFromTheSession(t *testing.T) {
 		t.Fatalf("顶栏没有「保存连接」; texts %q", tt.Texts())
 	}
 	tt.Frame()
-	if !m.naming || m.namingDraft != "127.0.0.1" {
-		t.Fatalf("没打开起名框或默认名不是地址: naming=%v draft=%q", m.naming, m.namingDraft)
+	if !m.naming || m.namingDraft != "" || a.connTitleOf(m.liveForm) != "匿名 @ 本地" {
+		t.Fatalf("没打开起名框或默认名不对: naming=%v draft=%q default=%q", m.naming, m.namingDraft, a.connTitleOf(m.liveForm))
 	}
 	tt.Frame()
 	tt.TypeKey(ui.Cmd, ui.KeyA, "")
@@ -700,12 +596,12 @@ func TestSaveFromTheSessionSavesTheLiveParameters(t *testing.T) {
 	connectNow(t, a, tt)
 	m := a.conn.cur()
 	a.disconnect()
-	m.form.keepAlive = "5" // 编辑过又返回消息流，还没重连
+	m.form.Client = "cl-local" // 编辑过又返回消息流，还没重连
 	a.startNaming()
 	m.namingDraft = "x"
 	a.commitNaming()
-	if got := a.conn.saved[len(a.conn.saved)-1]; got.keepAlive != m.liveForm.keepAlive {
-		t.Errorf("存下来的 Keep Alive = %v，want 连着的 %v", got.keepAlive, m.liveForm.keepAlive)
+	if got := a.conn.saved[len(a.conn.saved)-1]; got.Client != m.liveForm.Client || got.Client != "" {
+		t.Errorf("存下来的客户端 = %q，want 连着的 %q", got.Client, m.liveForm.Client)
 	}
 }
 
@@ -760,6 +656,7 @@ func TestTwoConnectionsLiveAtOnce(t *testing.T) {
 // 没保存的连接连着时切走，侧栏里还点得回来。原来它不在侧栏里，切走就丢了。
 func TestUnsavedLiveConnectionStaysReachable(t *testing.T) {
 	a, tt := connectApp(t, "")
+	useBroker(a)
 	connectNow(t, a, tt)
 	draft := a.conn.sel
 	if err := tt.Click("预发 欧洲"); err != nil {
@@ -788,7 +685,7 @@ func TestNewConnection(t *testing.T) {
 	}
 	tt.Frame()
 	m := a.conn
-	if len(m.ids()) != before+1 || m.isSaved(m.sel) || m.cur().form.host != "" {
+	if len(m.ids()) != before+1 || m.isSaved(m.sel) || m.cur().form.Endpoint != "" {
 		t.Fatalf("没开出一条空白的新连接: ids=%v sel=%q", m.ids(), m.sel)
 	}
 	blank := m.sel
@@ -799,7 +696,7 @@ func TestNewConnection(t *testing.T) {
 
 	a.newConn()
 	typed := a.conn.sel
-	a.conn.cur().form.host = "dev.local"
+	a.conn.cur().form.Endpoint = "ep-local"
 	a.chooseConn("本地 broker")
 	if a.conn.session(typed) == nil {
 		t.Error("填过东西的新连接切走就没了")
@@ -863,7 +760,7 @@ func TestDeleteConnection(t *testing.T) {
 	}
 
 	a.newConn()
-	a.conn.cur().form.host = "x"
+	a.conn.cur().form.Endpoint = "ep-local"
 	draft := a.conn.sel
 	a.deleteConn(draft)
 	if a.conn.session(draft) != nil || a.delAsk.open {
@@ -878,11 +775,11 @@ func TestConnectionsOnOneBrokerHearEachOther(t *testing.T) {
 	device := a.conn.cur()
 
 	// 第二条连同一个 broker，扮后端。ClientID 要另起：同一个 broker 上相同
-	// 的两个会互相踢下线。
+	// 的两个会互相踢下线——匿名连，ClientID 自己生成。
 	a.newConn()
 	backend := a.conn.cur()
 	backend.form = device.form
-	backend.form.Name, backend.form.ID, backend.form.clientID = "", backend.id, randomClientID()
+	backend.form.Name, backend.form.ID, backend.form.Client, backend.form.ClientID = "", backend.id, "", randomClientID()
 	connectNow(t, a, tt)
 	subscribeNow(t, a, tt, "devices/+/up")
 
@@ -890,7 +787,8 @@ func TestConnectionsOnOneBrokerHearEachOther(t *testing.T) {
 	host, port := testbroker.Start(t)
 	a.chooseConn("本地 broker")
 	other := a.conn.cur()
-	other.form.host, other.form.port = host, strconv.Itoa(port)
+	a.lib.Cfg.Endpoints = append(a.lib.Cfg.Endpoints, config.Endpoint{ID: "ep-other", Host: host, Port: port})
+	other.form.Client, other.form.Endpoint = "", "ep-other"
 	connectNow(t, a, tt)
 	subscribeNow(t, a, tt, "devices/+/up")
 
@@ -1063,12 +961,13 @@ func menuLabels(tt *ui.Tester) []string {
 	return out
 }
 
-// 复制：一条未保存的副本，参数和密码照搬，ClientID 换新的——同一个 broker
-// 上两个一样的 ClientID 会互相踢下线。打开它的表单，不自动连；没动过就切走，
-// 和新建的一样不留。
+// 复制：一条未保存的副本，客户端和接入点照搬，生成过的 ClientID 清空、连接
+// 时重新生成——同一个 broker 上两个一样的 ClientID 会互相踢下线。打开它的
+// 表单，不自动连；没动过就切走，和新建的一样不留。
 func TestCopyConnection(t *testing.T) {
 	a, tt := connectApp(t, "本地 broker")
 	m := &a.conn
+	m.session("预发 欧洲").form.ClientID = "buoy-made1234" // 上次连接时生成的
 	src := *m.session("预发 欧洲")
 	if err := tt.RightClick("预发 欧洲"); err != nil {
 		t.Fatal(err)
@@ -1085,24 +984,18 @@ func TestCopyConnection(t *testing.T) {
 	if cp.form.Name != "预发 欧洲 副本" {
 		t.Errorf("副本名 %q", cp.form.Name)
 	}
-	if cp.form.host != src.form.host || cp.form.username != src.form.username || cp.form.transport != src.form.transport {
+	if cp.form.Client != src.form.Client || cp.form.Endpoint != src.form.Endpoint || cp.form.AutoReconnect != src.form.AutoReconnect {
 		t.Errorf("参数没照搬: %+v", cp.form)
 	}
-	if cp.form.clientID == src.form.clientID || !strings.HasPrefix(cp.form.clientID, "buoy-") {
-		t.Errorf("ClientID 没换: %q", cp.form.clientID)
-	}
-	if cp.pass != "stg-9f3k2-secret" || cp.passKept {
-		t.Errorf("密码没带过来: pass=%q kept=%v", cp.pass, cp.passKept)
-	}
-	if _, ok := m.secrets[cp.id]; ok {
-		t.Error("副本还没保存，密码就进了钥匙串")
+	if cp.form.ClientID != "" {
+		t.Errorf("生成过的 ClientID 没清空: %q", cp.form.ClientID)
 	}
 	if cp.phase != connIdle || cp.showsSession() {
 		t.Errorf("副本不该自己连: phase %v", cp.phase)
 	}
 
 	// 再复制一次：名字不和上一个副本撞。
-	cp.form.host = "changed" // 动过，切走也留着
+	cp.form.AutoReconnect = !cp.form.AutoReconnect // 动过，切走也留着
 	a.copyConn("预发 欧洲")
 	if n := m.cur().form.Name; n != "预发 欧洲 副本 2" {
 		t.Errorf("第二个副本名 %q", n)
@@ -1340,7 +1233,7 @@ func TestMoreMenuKeys(t *testing.T) {
 func TestConnectOpensOnTheFirstSavedConnection(t *testing.T) {
 	a := &app{section: "connect"}
 	a.mock = newMockState()
-	a.conn = testConnState(t)
+	a.conn, a.lib = testConnFixture(t)
 	tt := ui.NewTester(a.view, 1100, 700)
 	m := &a.conn
 	if m.sel != "本地 broker" {
@@ -1358,78 +1251,8 @@ func TestConnectOpensOnTheFirstSavedConnection(t *testing.T) {
 	m.sessions = map[string]*connSession{}
 	m.sel = ""
 	tt.Frame()
-	if !tt.HasText("地址") || !tt.HasText("保存连接") {
+	if !tt.HasText("接入点") || !tt.HasText("保存连接") {
 		t.Errorf("没有保存的连接时没给空白表单: %q", tt.Texts())
-	}
-}
-
-// 已保存的密码显示成固定的一排点，和它多长无关；明文按钮不给看它。点进框
-// 里不输就离开，还是原来那个；输了就替换它，保存后又成一排点。
-func TestSavedPasswordShowsAFixedMask(t *testing.T) {
-	a, tt := connectApp(t, "预发 欧洲")
-	m := &a.conn
-	s := m.cur()
-	if !s.passKept || s.pass != "" {
-		t.Fatalf("保存了密码的连接没用上它: kept=%v pass=%q", s.passKept, s.pass)
-	}
-	if !tt.HasText("已保存的密码不显示") {
-		t.Errorf("保存的密码还能点眼睛看: %q", tt.Texts())
-	}
-	// 「密码」两个字是表单行的标签；框在眼睛按钮的左边。
-	eye, _ := tt.Find("已保存的密码不显示")
-	field := ui.Rect{X: eye.X - 200, Y: eye.Y, W: 200, H: eye.H}
-	clickField := func() {
-		tt.ClickAt(eye.X-40, eye.Y+eye.H/2)
-		tt.Frame()
-	}
-	// 点数固定，和密码长度无关：换一个长得多的密码，框里还是那一排。
-	img := func() string {
-		var b []byte
-		im := tt.Image()
-		for x := int(field.X); x < int(field.X+field.W); x++ {
-			p := im.RGBAAt(x, int(field.Y+field.H/2))
-			b = append(b, p.R, p.G, p.B)
-		}
-		return string(b)
-	}
-	before := img()
-	m.secrets["预发 欧洲"] = strings.Repeat("x", 40)
-	tt.Frame()
-	if img() != before {
-		t.Error("保存的密码变长了，框里的点也跟着变了")
-	}
-
-	// 点进去：点清掉，等着输。什么都不输就离开，还用原来那个。
-	clickField()
-	if !s.passFocus {
-		t.Fatal("点了密码框没拿到焦点")
-	}
-	if !s.passKept || s.pass != "" {
-		t.Fatalf("点进框里就丢了保存的密码: kept=%v", s.passKept)
-	}
-	if m.formChanged() {
-		t.Error("只是点了一下密码框，就算有改动了")
-	}
-	tt.Click("地址")
-	tt.Frame()
-	if !s.passKept {
-		t.Error("没输就离开，保存的密码没了")
-	}
-
-	// 输了就替换：可以保存，保存后又是一排点。
-	clickField()
-	tt.Type("new-pw")
-	tt.Frame()
-	if s.passKept || s.pass != "new-pw" {
-		t.Fatalf("输入没替换保存的密码: kept=%v pass=%q", s.passKept, s.pass)
-	}
-	if !m.formChanged() {
-		t.Error("换了密码却不能保存")
-	}
-	a.saveConn()
-	tt.Frame()
-	if m.secrets["预发 欧洲"] != "new-pw" || !s.passKept || s.pass != "" {
-		t.Errorf("保存后: secret=%q kept=%v pass=%q", m.secrets["预发 欧洲"], s.passKept, s.pass)
 	}
 }
 
@@ -1497,45 +1320,6 @@ func findIn(tt *ui.Tester, s string, r ui.Rect) (ui.Rect, bool) {
 		return b, true
 	}
 	return ui.Rect{}, false
-}
-
-// 连接页的数字框（端口、Keep Alive 这类）只收数字，和环境页一样。
-func TestConnNumberFieldsTakeDigitsOnly(t *testing.T) {
-	a, tt := connectApp(t, "")
-	f := &a.conn.cur().form
-	typeAfter := func(caption, text string) {
-		t.Helper()
-		r, ok := tt.Find(caption)
-		if !ok {
-			t.Fatalf("找不到 %q; texts %q", caption, tt.Texts())
-		}
-		// 输入框紧跟在文字后面（间距 8）。
-		tt.ClickAt(r.X+r.W+8+12, r.Y+r.H/2)
-		tt.Frame()
-		tt.TypeKey(ui.Cmd, ui.KeyA, "")
-		tt.Type(text)
-		tt.Frame()
-	}
-	typeAfter("端口", "18x8y3")
-	if f.port != "1883" {
-		t.Errorf("端口应只留下数字 1883，得到 %q", f.port)
-	}
-	a.conn.cur().groups.session = true // 展开「会话」那一组
-	tt.Frame()
-	tt.Advance(time.Second) // 等展开的动画走完
-	tt.Frame()
-	r, ok := tt.Find("Keep Alive")
-	if !ok {
-		t.Fatalf("展开会话后应有 Keep Alive; texts %q", tt.Texts())
-	}
-	tt.ClickAt(r.X+112+8+12, r.Y+r.H/2)
-	tt.Frame()
-	tt.TypeKey(ui.Cmd, ui.KeyA, "")
-	tt.Type("9a0")
-	tt.Frame()
-	if f.keepAlive != "90" {
-		t.Errorf("Keep Alive 应只认数字 90，得到 %q", f.keepAlive)
-	}
 }
 
 // 一条很长的消息选中后，详情只占这一栏的一部分、正文在里面滚：消息流还

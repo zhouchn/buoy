@@ -23,7 +23,6 @@ func msgSetNotApplicable(set, env string) string {
 }
 func msgPickSetToOpen() string { return "选一个参数集，在工作台打开…" }
 func msgEnvGone() string       { return "这个环境已经不在了" }
-func msgFillFromEnv() string   { return "从环境填入" }
 func msgReproduce() string     { return "在工作台复现" }
 func msgNothingSent() string   { return "这一格没有发出过消息，发布框留空" }
 func msgNoRunForCell() string  { return "这一格还没有运行结果" }
@@ -32,12 +31,6 @@ func msgTopicUnrendered(topic string) string {
 }
 func msgFillByHand(topic string) string {
 	return "等待的主题引用了前面步骤的结果，要手动填：" + topic
-}
-func msgNoPasswordForEnv(env string) string {
-	return "「" + env + "」有用户名，本机却没存它的密码：连接会不带密码"
-}
-func msgEnvSavedPasswordFailed(err error) string {
-	return "环境已保存，密码没存上：" + err.Error() + "。在这里重新输入密码"
 }
 func msgCorrelationByHand() string {
 	return "这一步按关联数据认领回包，没有主题可订：工作台里要自己看回包"
@@ -55,34 +48,9 @@ func msgSetGone() string      { return "这个参数集已经不在了" }
 
 // ---------------------------------------------------------------------------
 // 矩阵 → 工作台（主界面改版 spec §7）：从一个环境加一个参数集建一条工作台
-// 会话。连接参数由 engine.ConnectionFromEnv 填实（身份、遗嘱模板）；会话不
-// 保存，所以从环境那一层取来的密码只放进会话的内存，不写任何存储。
+// 会话。会话只记引用——环境的接入点、这一格 Identify 出的客户端、取模板值
+// 用的环境和参数集——不抄地址和身份，也不碰任何密码：密码跟着客户端走。
 // ---------------------------------------------------------------------------
-
-// memPasswords reads real passwords but keeps what is written in memory:
-// ConnectionFromEnv stores the connection's password under conn/<id>, and
-// a session that was never saved must leave nothing behind.
-type memPasswords struct {
-	src interface {
-		Get(key string) (string, error)
-	}
-	got map[string]string
-	// keychainOnly is what core said for each key it wrote: replayed as is
-	// when the write is made real, never recomputed here (review C2).
-	keychainOnly map[string]bool
-}
-
-func (m *memPasswords) Get(key string) (string, error) { return m.src.Get(key) }
-
-func (m *memPasswords) Set(key, pw string, keychainOnly bool) error {
-	if m.got == nil {
-		m.got, m.keychainOnly = map[string]string{}, map[string]bool{}
-	}
-	m.got[key], m.keychainOnly[key] = pw, keychainOnly
-	return nil
-}
-
-var _ engine.PasswordStore = (*memPasswords)(nil)
 
 // paramSetByID is the library's set id; with no sets at all, the empty set.
 func (a *app) paramSetByID(id string) (paramset.Set, bool) {
@@ -97,43 +65,33 @@ func (a *app) paramSetByID(id string) (paramset.Set, bool) {
 	return paramset.Set{}, false
 }
 
-// sessionFromEnv is the connection environment envID gives with set setID,
-// and its password, or why it cannot be made. note is something to say on
-// the session that does not stop it: a user name with no password kept.
-func (a *app) sessionFromEnv(envID, setID string) (cn connParams, pw, note, blocked string) {
-	e, ok := a.lib.Cfg.Environment(envID)
+// sessionFromEnv is the connection environment envID gives with set setID
+// — its endpoint, the client the cell connects as, the scope its templates
+// are rendered for — or why it cannot be made.
+func (a *app) sessionFromEnv(envID, setID string) (cn connParams, blocked string) {
+	cfg := a.lib.Cfg
+	e, ok := cfg.Environment(envID)
 	if !ok {
-		return connParams{}, "", "", msgEnvGone()
+		return connParams{}, msgEnvGone()
 	}
 	set, ok := a.paramSetByID(setID)
 	if !ok {
-		return connParams{}, "", "", msgSetGone()
+		return connParams{}, msgSetGone()
 	}
 	if !set.Applies(e.ID) {
-		return connParams{}, "", "", msgSetNotApplicable(paramSetLabel(set), e.DisplayName())
+		return connParams{}, msgSetNotApplicable(paramSetLabel(set), e.DisplayName())
 	}
-	mp := &memPasswords{src: a.passwords()}
-	const id = "draft"
-	conn, blocked, err := engine.ConnectionFromEnv(e, set, engine.SysEnv(), id, mp, a.lib.Cfg.ClientIDPrefix)
-	if err != nil {
-		return connParams{}, "", "", err.Error() // 读密码出错；「没有密码」不算错，下面另说
-	}
-	if blocked != "" {
-		return connParams{}, "", "", blocked
-	}
-	cn = connParamsOf(conn)
-	cn.ID = ""
-	pw, kept := mp.got[paramset.ConnPasswordKey(id)]
-	if conn.Connect.Username != "" && !kept {
-		note = msgNoPasswordForEnv(e.DisplayName())
-	}
-	return cn, pw, note, ""
+	pick := paramset.Identify(cfg, e, set)
+	cn = connParams{Client: pick.ClientID, Endpoint: e.Endpoint, ScopeEnv: e.ID, ScopeSet: set.ID}
+	// 客户端没有模板时范围用不上，照样记着：它也说明这条会话来自哪个环境
+	// （不再提供「存成环境」）。
+	return cn, ""
 }
 
 // openInWorkbench opens a new, unsaved workbench session on environment
 // envID with set setID, and shows it; blocked says why it could not.
 func (a *app) openInWorkbench(envID, setID string) (blocked string) {
-	cn, pw, note, blocked := a.sessionFromEnv(envID, setID)
+	cn, blocked := a.sessionFromEnv(envID, setID)
 	if blocked != "" {
 		return blocked
 	}
@@ -141,8 +99,6 @@ func (a *app) openInWorkbench(envID, setID string) (blocked string) {
 	m := &a.conn
 	id := m.newDraft(cn)
 	s := m.session(id)
-	s.pass, s.initPass = pw, pw
-	s.note = note
 	// mock 会话自带一条演示用的发布内容；从环境来的会话不该带着它（复现时
 	// 那会被当成失败那一步发的东西）。
 	s.pubTopic, s.pubBody = "", ""
@@ -217,67 +173,6 @@ func (a *app) drawerOpenRow(c *ui.Context, e config.Environment) {
 	widget.Dropdown(c, a.t(), &a.dropdownState, "drawer-open-wb-pick", msgPickSetToOpen(), entries)
 }
 
-// fillFromEnv replaces s's form with what environment envID gives with set
-// setID, keeping the session's ID and name; its password goes into the
-// session. 阻塞时表单不动，原因进 formErr。
-func (a *app) fillFromEnv(s *connSession, envID, setID string) (blocked string) {
-	cn, pw, note, blocked := a.sessionFromEnv(envID, setID)
-	if blocked != "" {
-		s.formErr, s.formErrField = blocked, ""
-		return blocked
-	}
-	s.note = note
-	cn.ID = s.form.ID
-	if s.form.Name != "" {
-		cn.Name = s.form.Name
-	}
-	s.form, s.pass, s.passKept = cn, pw, false
-	s.formErr, s.formErrField = "", ""
-	return ""
-}
-
-// fillRow is the top of a fresh, never-connected draft's form: pick an
-// environment and a parameter set and fill the form from them.
-func (a *app) fillRow(c *ui.Context, s *connSession) {
-	if a.lib == nil || a.lib.Cfg == nil || len(a.lib.Cfg.Environments) == 0 {
-		return
-	}
-	envLabel := msgFillEnvLabel()
-	if e, ok := a.lib.Cfg.Environment(s.fillEnv); ok {
-		envLabel = e.DisplayName()
-	}
-	setLabel := msgPickSet()
-	if set, ok := a.paramSetByID(s.fillSet); ok && s.fillSet != "" {
-		setLabel = paramSetLabel(set)
-	}
-	a.connRow(c, msgFillFromEnv(), func() {
-		var envs []widget.MenuItem
-		for _, e := range a.tableEnvs() {
-			envs = append(envs, widget.MenuItem{Key: e.ID, Label: e.DisplayName(), Checked: e.ID == s.fillEnv, Do: func() {
-				s.fillEnv = e.ID
-				if set, ok := a.paramSetByID(s.fillSet); ok && !set.Applies(e.ID) {
-					s.fillSet = ""
-				}
-			}})
-		}
-		widget.Dropdown(c, a.t(), &a.dropdownState, "fill-env", envLabel, envs)
-		if len(a.lib.ParamSets) > 0 {
-			var sets []widget.MenuItem
-			for _, set := range a.lib.ParamSets {
-				if s.fillEnv == "" || set.Applies(s.fillEnv) {
-					sets = append(sets, widget.MenuItem{Key: set.ID, Label: paramSetLabel(set),
-						Checked: set.ID == s.fillSet, Do: func() { s.fillSet = set.ID }})
-				}
-			}
-			widget.Dropdown(c, a.t(), &a.dropdownState, "fill-set", setLabel, sets)
-		}
-		ready := s.fillEnv != "" && (len(a.lib.ParamSets) == 0 || s.fillSet != "")
-		if widget.Button(c.Key("fill-do"), a.t(), "填入").Disabled(!ready).Clicked() {
-			a.fillFromEnv(s, s.fillEnv, s.fillSet)
-		}
-	})
-}
-
 // reproduce opens the failed cell k of rep in the workbench (spec §7 第二座
 // 桥、§10): the session of its environment and parameter set, the publish
 // box filled with what the failing step sent, and a subscription to the
@@ -342,8 +237,8 @@ func (a *app) reproduce(rep reportView, k cellKey) (blocked string) {
 	return ""
 }
 
-// addNote adds a line to the session's note, after what it already says:
-// 复现的提示不能盖掉打开会话时说的（「没存密码」）（review M3）。
+// addNote adds a line to the session's note, after what it already says
+// (review M3).
 func (s *connSession) addNote(n string) {
 	if s.note != "" {
 		s.note += "；"

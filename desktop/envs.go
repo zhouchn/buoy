@@ -46,12 +46,9 @@ func msgEnvHost() string       { return "地址" }
 func msgEnvPort() string       { return "端口" }
 func msgEnvClientID() string   { return "Client ID" }
 func msgEnvUsername() string   { return "用户名" }
-func msgSharedSessionNote() string {
-	return "关掉了 clean：同一环境的用例会共享会话，上一条留下的订阅可能把消息带进下一条"
-}
-func msgEnvEndpoint() string { return "接入点" }
-func msgEnvClient() string   { return "默认客户端" }
-func msgEnvNoClient() string { return "无（匿名）" }
+func msgEnvEndpoint() string   { return "接入点" }
+func msgEnvClient() string     { return "默认客户端" }
+func msgEnvNoClient() string   { return "无（匿名）" }
 func msgEnvClientHint() string {
 	return "参数集没点名客户端时用它连；只列允许这个接入点的客户端"
 }
@@ -80,7 +77,6 @@ func msgSaveNewEnv() string           { return "保存环境" }
 func msgCancelNewEnv() string         { return "取消" }
 func msgBadPort() string              { return "端口要是 1–65535 之间的整数" }
 func msgHostRequired() string         { return "连接地址必填" }
-func msgEnvNoHost() string            { return "还没填连接地址，这个环境连不上" }
 func msgRequired() string             { return "必填" }
 func msgBadTimeout() string           { return "超时要是正整数（毫秒），或者留空" }
 func msgEnvParamDup(k string) string {
@@ -351,14 +347,6 @@ func (a *app) saveEnvDraft() {
 	ed.err, ed.errField = "", ""
 	ed.orig = ed.draft
 	ed.orig.params = append([]envParamDraft(nil), ed.draft.params...)
-}
-
-// clearedNote is the note after a save that dropped n MQTT 5 fields.
-func clearedNote(n int) string {
-	if n == 0 {
-		return ""
-	}
-	return msgClearedV5(n)
 }
 
 // envDeleteBlockers is the sets that run on id only: deleting id would leave

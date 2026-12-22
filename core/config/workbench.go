@@ -42,6 +42,7 @@ func msgWorkbenchBad(name string, err error) string {
 func msgUnknownClient(id string) string   { return fmt.Sprintf("客户端 %s 不存在", id) }
 func msgUnknownEndpoint(id string) string { return fmt.Sprintf("接入点 %s 不存在", id) }
 func msgWhereWorkbench() string           { return "工作台连接" }
+func msgAnonymousClient() string          { return "匿名" }
 
 // WorkbenchFile is where the 工作台's saved connections are kept.
 const WorkbenchFile = "workbench.yaml"
@@ -50,9 +51,10 @@ const WorkbenchFile = "workbench.yaml"
 // as and which endpoint to connect to, plus the 工作台's own state. It has
 // no address or identity of its own (spec 2026-12-22 §5.5).
 type WorkbenchConn struct {
-	ID       string `yaml:"id"`
-	Name     string `yaml:"name,omitempty"`
-	Client   string `yaml:"client"`
+	ID   string `yaml:"id"`
+	Name string `yaml:"name,omitempty"`
+	// Client is who it connects as; "" connects anonymously.
+	Client   string `yaml:"client,omitempty"`
 	Endpoint string `yaml:"endpoint"`
 	// Scope is the environment and parameter set a client with templates is
 	// rendered for; nil when it has none.
@@ -104,6 +106,9 @@ func (w WorkbenchConn) Title(c *Config) string {
 		return w.Name
 	}
 	cl, ep := w.Client, w.Endpoint
+	if cl == "" {
+		cl = msgAnonymousClient()
+	}
 	if x, ok := c.Client(w.Client); ok {
 		cl = x.DisplayName()
 	}
@@ -171,14 +176,19 @@ func checkWorkbench(ws []WorkbenchConn, cfg *Config) error {
 	return nil
 }
 
+// check checks w's references. No client is an anonymous connection, as
+// an environment with no default client is.
 func (w WorkbenchConn) check(cfg *Config) error {
-	cl, ok := cfg.Client(w.Client)
-	if !ok {
-		return errors.New(msgUnknownClient(w.Client))
-	}
 	ep, ok := cfg.Endpoint(w.Endpoint)
 	if !ok {
 		return errors.New(msgUnknownEndpoint(w.Endpoint))
+	}
+	if w.Client == "" {
+		return checkSubscriptions(w.Subscriptions)
+	}
+	cl, ok := cfg.Client(w.Client)
+	if !ok {
+		return errors.New(msgUnknownClient(w.Client))
 	}
 	if !cl.Allows(ep.ID) {
 		return errors.New(msgClientNotAllowed(cl.DisplayName(), ep.DisplayName(), msgWhereWorkbench()))

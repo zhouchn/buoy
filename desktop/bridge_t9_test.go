@@ -1,44 +1,12 @@
 package main
 
 import (
-	"errors"
 	"testing"
 
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/message"
 	"github.com/morn/buoy/core/suite"
 )
-
-// failingKeychain refuses every write.
-type failingKeychain struct{ fakeKeychain }
-
-func (failingKeychain) Set(string, creds.Credential) error {
-	return errors.New("钥匙串拒绝写入")
-}
-
-// 环境写成了、密码没写成：环境已经在了，再点一次「保存环境」只会撞名。照样
-// 去抽屉，抽屉里说密码没存上、让人在那里重输。
-func TestSaveAsEnvPasswordFailureStillOpensDrawer(t *testing.T) {
-	a, _, s := tempSession(t)
-	a.api = &API{keychain: failingKeychain{fakeKeychain{}}}
-	a.startSaveAsEnv(s)
-	s.saveEnv.region, s.saveEnv.name, s.saveEnv.protected = "lab", "实验室", true // 受保护：密码只进钥匙串
-	_ = a.commitSaveAsEnv(s)
-	e, ok := a.lib.Cfg.Environment(a.drawerEnv)
-	if !ok || e.Name != "实验室" {
-		t.Fatalf("环境应已存好、抽屉开在它上面: drawer %q", a.drawerEnv)
-	}
-	if s.saveEnv.open {
-		t.Error("面板应已关上：环境存好了")
-	}
-	if a.section != "reports" {
-		t.Errorf("应回到矩阵: %q", a.section)
-	}
-	if a.envEdit.err != msgEnvSavedPasswordFailed(errors.New("钥匙串拒绝写入")) {
-		t.Errorf("抽屉应说密码没存上: %q", a.envEdit.err)
-	}
-}
 
 // 复现带上失败那一步的 QoS 和 retain。
 func TestReproduceCarriesQoSRetain(t *testing.T) {
@@ -100,19 +68,21 @@ func TestReproNoteFollowsCell(t *testing.T) {
 	}
 }
 
-// 复制环境：区域来自被复制的那个；新建：区域来自点的那一组。
+// 复制环境：接入点（连同它的区域）来自被复制的那个；新建：接入点来自点的
+// 那一组。
 func TestCopyEnvKeepsRegion(t *testing.T) {
 	a, _ := drawerApp(t)
 	e, _ := a.lib.Cfg.Environment("beta")
 	a.requestCopyEnv(e)
-	if a.envEdit.draft.region != e.Labels["region"] {
-		t.Errorf("复制的区域 %q，要 %q", a.envEdit.draft.region, e.Labels["region"])
+	if a.envEdit.draft.endpoint != e.Endpoint {
+		t.Errorf("复制的接入点 %q，要 %q", a.envEdit.draft.endpoint, e.Endpoint)
 	}
 	a.envEdit = envEditing{}
 	a.drawerEnv = ""
-	a.requestNewEnv("欧洲")
-	if a.envEdit.draft.region != "欧洲" {
-		t.Errorf("新建的区域 %q", a.envEdit.draft.region)
+	alpha, _ := a.lib.Cfg.Environment("alpha")
+	a.requestNewEnv(alpha.Endpoint)
+	if a.envEdit.draft.endpoint != alpha.Endpoint {
+		t.Errorf("新建的接入点 %q，要 %q", a.envEdit.draft.endpoint, alpha.Endpoint)
 	}
 }
 

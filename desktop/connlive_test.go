@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -64,8 +62,19 @@ func TestDeniedSubscriptionShowsReason(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
 	host, port := testbroker.StartWithAuth(t, "dev", "pw", []string{"deny"})
 	m := a.conn.cur()
-	m.form.host, m.form.port = host, strconv.Itoa(port)
-	m.pass, m.passKept = "pw", false
+	// 预发 欧洲的客户端 cl-scratch 用户名是 dev：密码换成这个 broker 认的。
+	pw, err := a.lib.Passwords.Seal("pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range a.lib.Cfg.Clients {
+		if a.lib.Cfg.Clients[i].ID == m.form.Client {
+			a.lib.Cfg.Clients[i].Password = pw
+			a.lib.Cfg.Clients[i].Endpoints = append(a.lib.Cfg.Clients[i].Endpoints, "ep-auth")
+		}
+	}
+	a.lib.Cfg.Endpoints = append(a.lib.Cfg.Endpoints, config.Endpoint{ID: "ep-auth", Host: host, Port: port})
+	m.form.Endpoint = "ep-auth"
 	connectNow(t, a, tt)
 	if m.phase != connConnected {
 		t.Fatalf("没连上: %s", m.failReason)
@@ -73,18 +82,6 @@ func TestDeniedSubscriptionShowsReason(t *testing.T) {
 	subscribeNow(t, a, tt, "deny")
 	if !tt.HasText("broker 拒绝订阅") && !tt.HasText("无权限") && !tt.HasText("未授权") {
 		t.Errorf("订阅被拒没写原因; texts %q", tt.Texts())
-	}
-}
-
-// 只有旧凭据别名的连接不拨号，直接说为什么。
-func TestCredentialRefRefusedBeforeDial(t *testing.T) {
-	a, tt := connectApp(t, "预发 欧洲")
-	m := a.conn.cur()
-	m.form.cred = "legacy-alias"
-	a.connectStart(m, time.Now())
-	tt.Frame()
-	if m.phase != connFailed || m.live != nil || !strings.Contains(m.failReason, "连接不用 credentialRef") {
-		t.Errorf("phase %v live %v reason %q", m.phase, m.live != nil, m.failReason)
 	}
 }
 
@@ -145,9 +142,9 @@ func TestDrainConnHasAFrameBudget(t *testing.T) {
 // dialPeer is a plain client on the fixture's broker.
 func dialPeer(t *testing.T, a *app) mqttx.Client {
 	t.Helper()
-	port, _ := strconv.Atoi(a.conn.saved[0].port)
+	ep, _ := a.lib.Cfg.Endpoint(a.conn.saved[0].Endpoint)
 	c, err := mqttx.Dial(context.Background(), mqttx.Options{ConnectParams: config.ConnectParams{
-		Transport: config.TransportMQTT, Host: a.conn.saved[0].host, Port: port, Protocol: "5",
+		Transport: config.TransportMQTT, Host: ep.Host, Port: ep.Port, Protocol: "5",
 		ClientID: mqttx.NewClientID("peer")}})
 	if err != nil {
 		t.Fatal(err)

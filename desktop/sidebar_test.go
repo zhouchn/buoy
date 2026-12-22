@@ -301,14 +301,17 @@ func TestReloadKeepsSidebarHidden(t *testing.T) {
 func TestChoosingASavedConnectionFillsTheForm(t *testing.T) {
 	a := &app{section: "connect"}
 	a.mock = newMockState()
-	a.conn = testConnState(t)
+	a.conn, a.lib = testConnFixture(t)
 	tt := ui.NewTester(a.view, 1100, 700)
-	if err := tt.Click("本地 broker"); err != nil {
+	if err := tt.Click("预发 欧洲"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if f := a.conn.cur().form; f.host != "127.0.0.1" || f.port != a.conn.saved[0].port {
-		t.Errorf("表单没换: host=%q port=%q", f.host, f.port)
+	if f := a.conn.cur().form; f.Client != "cl-scratch" || f.Endpoint != a.conn.saved[1].Endpoint {
+		t.Errorf("表单没换: client=%q endpoint=%q", f.Client, f.Endpoint)
+	}
+	if !tt.HasText("预发客户端") {
+		t.Errorf("表单上不是这条连接的客户端; texts %q", tt.Texts())
 	}
 }
 
@@ -317,7 +320,7 @@ func TestSidebarHasThreeMainItems(t *testing.T) {
 	for _, it := range sidebarItems {
 		got = append(got, it.id+":"+it.label)
 	}
-	if strings.Join(got, ",") != "reports:矩阵,connect:工作台,cases:用例" {
+	if strings.Join(got, ",") != "reports:矩阵,connect:工作台,cases:用例,catalog:连接信息" {
 		t.Fatalf("sidebarItems = %v", got)
 	}
 }

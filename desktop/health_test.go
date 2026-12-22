@@ -17,17 +17,28 @@ import (
 	"github.com/morn/buoy/core/paramset"
 )
 
+// envEndpoint is the endpoint environment id of cfg connects to, to change
+// in place. Each fixture environment has an endpoint of its own.
+func envEndpoint(t *testing.T, cfg *config.Config, id string) *config.Endpoint {
+	t.Helper()
+	e, ok := cfg.Environment(id)
+	if !ok {
+		t.Fatalf("没有环境 %s", id)
+	}
+	for i := range cfg.Endpoints {
+		if cfg.Endpoints[i].ID == e.Endpoint {
+			return &cfg.Endpoints[i]
+		}
+	}
+	t.Fatalf("环境 %s 的接入点 %s 不在", id, e.Endpoint)
+	return nil
+}
+
 // pointEnv makes environment id of a's library connect to host:port.
 func pointEnv(t *testing.T, a *app, id, host string, port int) {
 	t.Helper()
-	for i := range a.lib.Cfg.Environments {
-		e := &a.lib.Cfg.Environments[i]
-		if e.ID == id {
-			e.Connect = config.ConnectParams{Host: host, Port: port, Protocol: "5"}
-			return
-		}
-	}
-	t.Fatalf("没有环境 %s", id)
+	ep := envEndpoint(t, a.lib.Cfg, id)
+	ep.Host, ep.Port = host, port
 }
 
 // waitHealth drains until none of ids is being checked, or fails after 5s.
@@ -156,8 +167,8 @@ func TestAutoHealthCheckOnOpen(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
 	a.mock = newMockState()
 	a.conn = testConnState(t)
-	for i := range a.lib.Cfg.Environments {
-		a.lib.Cfg.Environments[i].Connect = config.ConnectParams{Host: "127.0.0.1", Port: 1, Protocol: "5"}
+	for _, e := range a.lib.Cfg.Environments {
+		pointEnv(t, a, e.ID, "127.0.0.1", 1)
 	}
 	tt := ui.NewTester(a.view, 1100, 700)
 	for _, e := range a.lib.Cfg.Environments {
@@ -228,14 +239,8 @@ func TestEditedEnvForgetsOldHealth(t *testing.T) {
 	a.startHealthCheck([]string{"alpha"}, time.Now()) // 在途
 
 	cfg := a.lib.Cfg.Clone()
-	for i := range cfg.Environments {
-		switch cfg.Environments[i].ID {
-		case "alpha":
-			cfg.Environments[i].Connect.Port = 18830
-		case "beta":
-			cfg.Environments[i].Connect.Host = "moved.local"
-		}
-	}
+	envEndpoint(t, cfg, "alpha").Port = 18830
+	envEndpoint(t, cfg, "beta").Host = "moved.local"
 	if err := a.saveEnvs(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -305,11 +310,12 @@ func TestReloadReleasesInFlightChecks(t *testing.T) {
 	host, port := hungListener(t)
 	a.lib.Cfg.ConnectTimeoutMS = 60_000
 	var ids []string
+	a.lib.Cfg.Endpoints = append(a.lib.Cfg.Endpoints, config.Endpoint{ID: "ep-hung", Host: host, Port: port})
+	a.lib.Cfg.Clients = append(a.lib.Cfg.Clients, config.Client{ID: "cl-hung", Protocol: "5", Endpoints: []string{"ep-hung"}})
 	for i := 0; i < 10; i++ {
 		id := "hung-" + strconv.Itoa(i)
 		ids = append(ids, id)
-		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments, config.Environment{ID: id,
-			Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5"}})
+		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments, config.Environment{ID: id, Endpoint: "ep-hung", Client: "cl-hung"})
 	}
 	base := runtime.NumGoroutine()
 	for _, id := range ids { // 一批一个：10 批，比通道的缓冲（8）多

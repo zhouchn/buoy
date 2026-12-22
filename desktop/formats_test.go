@@ -128,10 +128,9 @@ func shoot(t *testing.T, tt *ui.Tester, name string) {
 // 来源；编不出来的不让发，原因写在框里。
 func TestWorkbenchFollowsTopicFormats(t *testing.T) {
 	a, tt := connectApp(t, "预发 欧洲")
-	a.lib = &Library{Dir: t.TempDir(), Cfg: &config.Config{TopicFormats: []config.TopicFormat{
-		{Topic: "dev/+/cmd", Codec: "hex"},
-	}}}
-	a.conn.loadedDir = a.lib.Dir // 留着种子连接，不从空目录读 connections.yaml
+	a.lib.Dir = t.TempDir()
+	a.lib.Cfg.TopicFormats = []config.TopicFormat{{Topic: "dev/+/cmd", Codec: "hex"}}
+	a.conn.loadedDir = a.lib.Dir // 留着种子连接，不从空目录读 workbench.yaml
 	connectNow(t, a, tt)
 	subscribeNow(t, a, tt, "dev/#")
 	m := a.conn.cur()
