@@ -23,7 +23,7 @@ func (s *lockedKeychain) Resolve(a string) (Credential, error) {
 	return c, nil
 }
 func (s *lockedKeychain) Set(a string, c Credential) error { s.m[a] = c; return nil }
-func (s *lockedKeychain) Delete(a string) error           { delete(s.m, a); return nil }
+func (s *lockedKeychain) Delete(a string) error            { delete(s.m, a); return nil }
 
 func TestMasterKeyKeychainCreatesOnce(t *testing.T) {
 	kc := &lockedKeychain{m: map[string]Credential{}}

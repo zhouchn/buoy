@@ -3,6 +3,8 @@ package creds
 import (
 	"fmt"
 	"os"
+	"strings"
+	"unicode"
 
 	"github.com/morn/buoy/core/config"
 )
@@ -37,4 +39,16 @@ func (p ClientPasswords) Get(c config.Client) (string, error) {
 // Seal is plain sealed with p's key, to store as Client.Password.
 func (p ClientPasswords) Seal(plain string) (string, error) {
 	return Seal(p.Key, plain)
+}
+
+// PasswordEnvName is the environment variable that gives a password by
+// key — a client ID: BUOY_PASSWORD_ and the key upper-cased, everything but
+// letters and digits turned into _.
+func PasswordEnvName(key string) string {
+	return "BUOY_PASSWORD_" + strings.Map(func(r rune) rune {
+		if r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			return unicode.ToUpper(r)
+		}
+		return '_'
+	}, key)
 }

@@ -34,3 +34,9 @@ func TestClientPasswordsUndecryptable(t *testing.T) {
 		t.Errorf("应 ErrUndecryptable，得到 %v", err)
 	}
 }
+
+func TestPasswordEnvName(t *testing.T) {
+	if got := PasswordEnvName("fw21-test-device"); got != "BUOY_PASSWORD_FW21_TEST_DEVICE" {
+		t.Errorf("got %q", got)
+	}
+}

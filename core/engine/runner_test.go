@@ -12,7 +12,6 @@ import (
 
 	"github.com/morn/buoy/core/assert"
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/mqttx/testbroker"
 	"github.com/morn/buoy/core/suite"
@@ -118,13 +117,6 @@ func startCorrelationResponder(t *testing.T, host string, port int, reqTopic, pr
 
 // intPtr is a helper to create *int.
 func intPtr(v int) *int { return &v }
-
-// noopCreds is a Store that always returns not-found.
-type noopCreds struct{}
-
-func (noopCreds) Resolve(alias string) (creds.Credential, error) {
-	return creds.Credential{}, &creds.NotFoundError{Alias: alias}
-}
 
 // deadPort returns a port guaranteed to have nothing listening.
 func deadPort(t *testing.T) int {
@@ -1044,18 +1036,6 @@ func TestSysEnvResolves(t *testing.T) {
 // --------------------------------------------------------------------------
 // helpers
 // --------------------------------------------------------------------------
-
-type staticCreds struct {
-	creds map[string]creds.Credential
-}
-
-func (s *staticCreds) Resolve(alias string) (creds.Credential, error) {
-	c, ok := s.creds[alias]
-	if !ok {
-		return creds.Credential{}, &creds.NotFoundError{Alias: alias}
-	}
-	return c, nil
-}
 
 func stepErrors(steps []StepRun) []string {
 	var errs []string
