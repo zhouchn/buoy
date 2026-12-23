@@ -18,7 +18,6 @@ import (
 // 的生效）。消息流按它解码显示，发送框按它编码，用例和 CLI 读的是同一份。
 // 这里是工作台那一半：规则怎么用、怎么从发送框里改。
 
-func msgFormatAsWritten() string         { return "原样" }
 func msgFormatByRule(name string) string { return "按规则 · " + name }
 func msgFormatAuto() string              { return "自动" }
 func msgFormatSetDefault(filter string) string {
@@ -32,7 +31,7 @@ func msgFormatRuleTag() string               { return "规则" }
 func formatLabel(name string) string {
 	switch name {
 	case "text":
-		return "文本"
+		return "Text"
 	case "hex":
 		return "Hex"
 	case "base64":
@@ -107,19 +106,22 @@ func withoutTopicFormat(fs []config.TopicFormat, filter string) []config.TopicFo
 
 // pubFormatState is what the composer encodes with.
 type pubFormatState struct {
-	codec  string             // "" 原样发送
+	codec  string             // never "": text when nothing else says
 	rule   config.TopicFormat // the rule that matched the topic, if any
 	ruled  bool               // a rule matched
 	chosen bool               // codec was picked in the composer, not by the rule
 }
 
 // pubFormat is the composer's format for its topic: the one picked for this
-// topic, else the topic's rule, else as written.
+// topic, else the topic's rule, else text (the body's own bytes).
 func (a *app) pubFormat(s *connSession) pubFormatState {
 	t := strings.TrimSpace(s.pubTopic)
 	var st pubFormatState
 	st.rule, st.ruled = a.rules().FormatFor(t)
-	st.codec = st.rule.Codec
+	st.codec = "text"
+	if st.ruled {
+		st.codec = st.rule.Codec
+	}
 	if s.pubFormat != "" && s.pubFormatFor == t {
 		st.codec, st.chosen = s.pubFormat, true
 	}
@@ -127,34 +129,27 @@ func (a *app) pubFormat(s *connSession) pubFormatState {
 }
 
 // choosePubFormat picks name for the composer's current topic; "" goes back
-// to the rule.
+// to the rule, or to text without one.
 func (s *connSession) choosePubFormat(name string) {
 	s.pubFormat, s.pubFormatFor = name, strings.TrimSpace(s.pubTopic)
 }
 
 // encodePub is the composer's body as the bytes to send.
 func (a *app) encodePub(s *connSession) ([]byte, error) {
-	name := a.pubFormat(s).codec
-	if name == "" {
-		return []byte(s.pubBody), nil
-	}
-	c, err := codec.Get(name)
+	c, err := codec.Get(a.pubFormat(s).codec)
 	if err != nil {
 		return nil, err
 	}
 	return c.Encode(s.pubBody)
 }
 
-// pubFormatChip is the composer's format menu: the topic's rule first, the
-// codecs, then making the choice the topic's rule — or dropping the rule.
+// pubFormatChip is the composer's format menu: the topic's rule first if it
+// has one, the codecs, then making the choice the topic's rule — or dropping the rule.
 // 收起时写当前格式，规则给的后面带个「规则」：一眼看得出为什么是它。
 func (a *app) pubFormatChip(c *ui.Context, s *connSession) {
 	const key = "mk-pub-fmt"
 	f := a.pubFormat(s)
-	label := msgFormatAsWritten()
-	if f.codec != "" {
-		label = formatLabel(f.codec)
-	}
+	label := formatLabel(f.codec)
 	b := widget.ChipButton(c.Key(key), a.t(), label)
 	b.Children(func() {
 		ui.Text(c, label).FontSize(a.t().Text.Meta).SingleLine()
@@ -163,14 +158,14 @@ func (a *app) pubFormatChip(c *ui.Context, s *connSession) {
 		}
 		ui.Icon(c, widget.ChevronIcon).Size(10, 10)
 	})
-	first := msgFormatAsWritten()
+	var items []widget.MenuItem
 	if f.ruled {
-		first = msgFormatByRule(formatLabel(f.rule.Codec))
+		items = append(items, widget.MenuItem{Key: "rule", Label: msgFormatByRule(formatLabel(f.rule.Codec)), Checked: !f.chosen,
+			Do: func() { s.choosePubFormat("") }})
 	}
-	items := []widget.MenuItem{{Key: "rule", Label: first, Checked: !f.chosen, Do: func() { s.choosePubFormat("") }}}
 	for i, name := range codec.Names() {
-		items = append(items, widget.MenuItem{Key: name, Label: formatLabel(name), SepAbove: i == 0,
-			Checked: f.chosen && f.codec == name, Do: func() { s.choosePubFormat(name) }})
+		items = append(items, widget.MenuItem{Key: name, Label: formatLabel(name), SepAbove: i == 0 && f.ruled,
+			Checked: f.codec == name && (f.chosen || !f.ruled), Do: func() { s.choosePubFormat(name) }})
 	}
 	if a.rules() != nil {
 		t := strings.TrimSpace(s.pubTopic)

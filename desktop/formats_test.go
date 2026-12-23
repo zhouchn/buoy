@@ -19,7 +19,7 @@ func formatsApp(t *testing.T, fs ...config.TopicFormat) *app {
 	return &app{lib: &Library{Dir: t.TempDir(), Cfg: &config.Config{TopicFormats: fs}}}
 }
 
-// 发送框的格式：手选的只对选它时的主题算数，换了主题回到规则；没有规则就原样。
+// 发送框的格式：手选的只对选它时的主题算数，换了主题回到规则；没有规则就是 text。
 func TestPubFormatFollowsRuleUnlessChosenForThisTopic(t *testing.T) {
 	a := formatsApp(t, config.TopicFormat{Topic: "dev/+/cmd", Codec: "hex"})
 	s := &connSession{pubTopic: "dev/SN1/cmd", pubBody: "70 6f"}
@@ -41,7 +41,7 @@ func TestPubFormatFollowsRuleUnlessChosenForThisTopic(t *testing.T) {
 	}
 
 	s.pubTopic, s.pubBody = "other", "hello"
-	if f := a.pubFormat(s); f.codec != "" {
+	if f := a.pubFormat(s); f.codec != "text" || f.chosen {
 		t.Errorf("no rule: %+v", f)
 	}
 	if raw, err := a.encodePub(s); err != nil || string(raw) != "hello" {
@@ -159,7 +159,7 @@ func TestWorkbenchFollowsTopicFormats(t *testing.T) {
 	m.viewAs = "text"
 	tt.Frame()
 	if !tt.HasText("pong") {
-		t.Errorf("显示为 文本 should show pong; texts %q", tt.Texts())
+		t.Errorf("显示为 Text should show pong; texts %q", tt.Texts())
 	}
 	shoot(t, tt, "2-view-as-text")
 
@@ -177,4 +177,20 @@ func TestWorkbenchFollowsTopicFormats(t *testing.T) {
 	}
 	tt.Frame()
 	shoot(t, tt, "4-menu")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// 没有规则的主题：默认就是 Text，菜单里没有另一个「原样」。
+	// 先收起详情，免得点到它的「显示为」。
+	m.msgSel, m.viewAs = 0, ""
+	m.pubTopic, m.pubBody = "other", "hello"
+	tt.Frame()
+	if err := tt.Click("Text"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Base64") || tt.HasText("原样") || tt.HasText("按规则 · Hex") {
+		t.Errorf("menu without a rule; texts %q", tt.Texts())
+	}
+	shoot(t, tt, "5-menu-no-rule")
 }
