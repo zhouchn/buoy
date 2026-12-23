@@ -82,14 +82,14 @@ func psReport(cases ...engine.CaseRun) engine.RunReport {
 func assertNoTargetOnBothSides(t *testing.T, divs []Divergence) {
 	t.Helper()
 	for _, d := range divs {
-		failed := make(map[string]bool, len(d.FailedTargets))
-		for _, id := range d.FailedTargets {
+		failed := make(map[string]bool, len(ids(d.Failed)))
+		for _, id := range ids(d.Failed) {
 			failed[id] = true
 		}
-		for _, id := range d.PassedTargets {
+		for _, id := range ids(d.Passed) {
 			if failed[id] {
 				t.Fatalf("target %q appears in both FailedTargets %v and PassedTargets %v (divergence %+v)",
-					id, d.FailedTargets, d.PassedTargets, d)
+					id, ids(d.Failed), ids(d.Passed), d)
 			}
 		}
 	}
@@ -186,11 +186,11 @@ func TestAttributeFindsDivergenceWithinOneParamSet(t *testing.T) {
 	if d.Client != "set-b" {
 		t.Fatalf("Divergence.Client = %q, want \"set-b\"", d.Client)
 	}
-	if len(d.FailedTargets) != 1 || d.FailedTargets[0] != "tgt-eu" {
-		t.Fatalf("FailedTargets = %v, want [tgt-eu]", d.FailedTargets)
+	if len(ids(d.Failed)) != 1 || ids(d.Failed)[0] != "tgt-eu" {
+		t.Fatalf("FailedTargets = %v, want [tgt-eu]", ids(d.Failed))
 	}
-	if strings.Join(d.PassedTargets, ",") != "tgt-cn,tgt-us" {
-		t.Fatalf("PassedTargets = %v, want [tgt-cn tgt-us]", d.PassedTargets)
+	if strings.Join(ids(d.Passed), ",") != "tgt-cn,tgt-us" {
+		t.Fatalf("PassedTargets = %v, want [tgt-cn tgt-us]", ids(d.Passed))
 	}
 	if !strings.Contains(d.Summary, "仅") {
 		t.Fatalf("Summary missing 仅-x-不一致 conclusion: %q", d.Summary)
@@ -251,11 +251,11 @@ func TestAttributeConnectionDivergenceIsPerParamSet(t *testing.T) {
 	if conn[0].Client != "set-b" {
 		t.Fatalf("connection divergence Client = %q, want \"set-b\"", conn[0].Client)
 	}
-	if strings.Join(conn[0].FailedTargets, ",") != "tgt-eu" {
-		t.Fatalf("FailedTargets = %v, want [tgt-eu]", conn[0].FailedTargets)
+	if strings.Join(ids(conn[0].Failed), ",") != "tgt-eu" {
+		t.Fatalf("FailedTargets = %v, want [tgt-eu]", ids(conn[0].Failed))
 	}
-	if strings.Join(conn[0].PassedTargets, ",") != "tgt-us" {
-		t.Fatalf("PassedTargets = %v, want [tgt-us]", conn[0].PassedTargets)
+	if strings.Join(ids(conn[0].Passed), ",") != "tgt-us" {
+		t.Fatalf("PassedTargets = %v, want [tgt-us]", ids(conn[0].Passed))
 	}
 }
 

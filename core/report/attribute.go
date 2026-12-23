@@ -11,19 +11,21 @@ import (
 )
 
 // Divergence describes a cross-target inconsistency at one
-// (CaseID, Client, StepIndex) point. StepIndex is -1 for
+// (CaseID, Role or Client, StepIndex) point. StepIndex is ConnStep for
 // connection-layer divergences.
 //
-// Client 是结论成立的前提，不是装饰：差异只在同一客户端内部成立，
-// 一条不带客户端的结论会被贴到另一个客户端的格子上，而那一格可能根本没出问题。
+// Role / Client 是结论成立的前提，不是装饰：差异只在同一角色（没设角色时是
+// 同一客户端）内部成立。有角色时 Client 是空串，各环境实际用的客户端在
+// Failed / Passed 里。
 type Divergence struct {
-	CaseID        string
-	Client        string
-	StepIndex     int // -1 = connection-layer divergence
-	StepName      string
-	FailedTargets []string
-	PassedTargets []string
-	Summary       string // 面向人的一句话，可直接贴入缺陷单
+	CaseID    string
+	Role      string
+	Client    string
+	StepIndex int // ConnStep = connection-layer divergence
+	StepName  string
+	Failed    []Member
+	Passed    []Member
+	Summary   string // 面向人的一句话，可直接贴入缺陷单
 }
 
 // ---------------------------------------------------------------------------
@@ -63,30 +65,14 @@ func msgStatusFallback(s engine.Status) string {
 // stepIndex 参与分组：两个同名步骤（或两个都没命名的步骤）必须是两个归因点，
 // 否则会被折叠成一个，报出一条根本不存在的差异。
 //
-// client 同理，而且后果更重：差异的定义是「同一客户端下，一些环境通过而
-// 另一些失败」。跨客户端的差别是参数差异，不是环境差异，不归 Attribute 管。
-// 少了这一维，同一个环境会在一组里同时以「通过」和「失败」出现，split() 把它
-// 既放进 failed 又放进 passed，报出一条根本不存在的跨环境差异。
+// group 同理，而且后果更重：差异的定义是「同一角色（或同一客户端）下，一些
+// 环境通过而另一些失败」。少了这一维，同一个环境会在一组里同时以「通过」和
+// 「失败」出现，报出一条根本不存在的跨环境差异。
 type groupKey struct {
+	group     groupID
 	caseID    string
-	client    string
 	stepIndex int
 	stepName  string
-}
-
-// connKey identifies the connection-layer aggregation point: one outcome per
-// (环境, 客户端)。
-type connKey struct {
-	targetID string
-	client   string
-}
-
-// envOutcome records one target's result for a groupKey.
-type envOutcome struct {
-	targetID string
-	name     string // 环境给人看的名字（CaseRun.EnvDisplay）
-	passed   bool
-	detail   string // first failed assertion message, or connection error
 }
 
 // Attribute analyses a RunReport and returns divergences: points where
@@ -95,87 +81,42 @@ type envOutcome struct {
 // not divergences — they indicate a code-level issue, not an environment
 // inconsistency.
 func Attribute(rep engine.RunReport) []Divergence {
-	// Collect outcomes grouped by (caseID, client, stepIndex, stepName).
-	groups := make(map[groupKey][]envOutcome)
-
-	// 连接层按 (环境, 客户端) 聚合，而不是按 (环境, 用例, 客户端)：一个连不上的
-	// 环境跑 N 条用例会产出 N 条一模一样的结论，对读的人毫无增量。这个去重理由
-	// 在一个客户端内部照样成立，但不跨客户端——换一套参数可能换一个 broker。
-	connByKey := make(map[connKey]*envOutcome)
-	var connOrder []connKey
-	var clientOrder []string
-	seenClient := make(map[string]bool)
+	groups := make(map[groupKey][]Member)
+	var order []groupID
+	seen := make(map[groupID]bool)
 
 	for _, cr := range rep.Cases {
 		// Blocked targets do not participate in attribution at all.
 		if cr.Status == engine.Blocked {
 			continue
 		}
-
-		if !seenClient[cr.Client] {
-			seenClient[cr.Client] = true
-			clientOrder = append(clientOrder, cr.Client)
+		g := groupOf(cr)
+		if !seen[g] {
+			seen[g] = true
+			order = append(order, g)
 		}
-
-		// Connection-layer attribution: one outcome per (target, param set).
-		ck := connKey{targetID: cr.EnvID, client: cr.Client}
-		o, seen := connByKey[ck]
-		if !seen {
-			o = &envOutcome{targetID: cr.EnvID, name: cr.EnvDisplay(), passed: true}
-			connByKey[ck] = o
-			connOrder = append(connOrder, ck)
-		}
-		if cr.Connection.Status != engine.Pass {
-			o.passed = false
-			if o.detail == "" {
-				o.detail = cr.Connection.Error
-			}
-		}
-
-		// Step-level attribution.
 		for i, step := range cr.Steps {
-			// Skipped steps do not participate in that step's attribution.
-			if step.Status == engine.Skipped {
-				continue
+			if m, ok := stepMember(cr, i); ok {
+				k := groupKey{group: g, caseID: cr.CaseID, stepIndex: i, stepName: step.Name}
+				groups[k] = append(groups[k], m)
 			}
-
-			sk := groupKey{
-				caseID:    cr.CaseID,
-				client:    cr.Client,
-				stepIndex: i,
-				stepName:  step.Name,
-			}
-			passed := step.Status == engine.Pass
-			var detail string
-			if !passed {
-				detail = firstFailedMessage(step)
-			}
-			groups[sk] = append(groups[sk], envOutcome{
-				targetID: cr.EnvID,
-				name:     cr.EnvDisplay(),
-				passed:   passed,
-				detail:   detail,
-			})
 		}
 	}
 
 	var divs []Divergence
 
-	// Connection layer: at most one divergence per param set.
-	connByClient := make(map[string][]envOutcome, len(clientOrder))
-	for _, ck := range connOrder {
-		connByClient[ck.client] = append(connByClient[ck.client], *connByKey[ck])
-	}
-	for _, clID := range clientOrder {
-		failed, passed, _, ok := split(connByClient[clID])
-		if !ok {
+	// Connection layer: at most one divergence per group.
+	for _, g := range order {
+		failed, passed, v := judge(connMembers(rep.Cases, g))
+		if v != Differs {
 			continue
 		}
 		divs = append(divs, Divergence{
-			Client:        clID,
-			StepIndex:     -1,
-			FailedTargets: ids(failed),
-			PassedTargets: ids(passed),
+			Role:      g.role,
+			Client:    g.client,
+			StepIndex: ConnStep,
+			Failed:    failed,
+			Passed:    passed,
 			Summary: msgConnDivergence(
 				joinTargets(displays(failed)),
 				joinTargets(displays(passed)),
@@ -185,32 +126,36 @@ func Attribute(rep engine.RunReport) []Divergence {
 	}
 
 	// Step layer.
-	for key, outcomes := range groups {
-		failed, passed, firstDetail, ok := split(outcomes)
-		if !ok {
+	for key, ms := range groups {
+		failed, passed, v := judge(ms)
+		if v != Differs {
 			continue
 		}
 		divs = append(divs, Divergence{
-			CaseID:        key.caseID,
-			Client:        key.client,
-			StepIndex:     key.stepIndex,
-			StepName:      key.stepName,
-			FailedTargets: ids(failed),
-			PassedTargets: ids(passed),
+			CaseID:    key.caseID,
+			Role:      key.group.role,
+			Client:    key.group.client,
+			StepIndex: key.stepIndex,
+			StepName:  key.stepName,
+			Failed:    failed,
+			Passed:    passed,
 			Summary: msgStepDivergence(
 				joinTargets(displays(failed)),
-				firstDetail,
+				failed[0].Detail,
 				joinTargets(displays(passed)),
 				len(failed),
 			),
 		})
 	}
 
-	// Stable ordering: connection layer first, then by CaseID, Client,
+	// Stable ordering: connection layer first, then by CaseID, Role, Client,
 	// StepIndex, StepName.
 	sort.Slice(divs, func(i, j int) bool {
 		if divs[i].CaseID != divs[j].CaseID {
 			return divs[i].CaseID < divs[j].CaseID
+		}
+		if divs[i].Role != divs[j].Role {
+			return divs[i].Role < divs[j].Role
 		}
 		if divs[i].Client != divs[j].Client {
 			return divs[i].Client < divs[j].Client
@@ -221,51 +166,26 @@ func Attribute(rep engine.RunReport) []Divergence {
 		if divs[i].StepName != divs[j].StepName {
 			return divs[i].StepName < divs[j].StepName
 		}
-		return strings.Join(divs[i].FailedTargets, ",") < strings.Join(divs[j].FailedTargets, ",")
+		return strings.Join(ids(divs[i].Failed), ",") < strings.Join(ids(divs[j].Failed), ",")
 	})
 
 	return divs
 }
 
-// split separates outcomes into failed and passed, sorted by target ID.
-// ok is false when the results are uniform (all pass or all fail) — a uniform
-// failure is a code-level issue, not an environment inconsistency.
-func split(outcomes []envOutcome) (failed, passed []envOutcome, firstDetail string, ok bool) {
-	for _, o := range outcomes {
-		if o.passed {
-			passed = append(passed, o)
-		} else {
-			failed = append(failed, o)
-		}
-	}
-	if len(failed) == 0 || len(passed) == 0 {
-		return nil, nil, "", false
-	}
-	sort.Slice(failed, func(i, j int) bool { return failed[i].targetID < failed[j].targetID })
-	sort.Slice(passed, func(i, j int) bool { return passed[i].targetID < passed[j].targetID })
-	for _, o := range failed {
-		if o.detail != "" {
-			firstDetail = o.detail
-			break
-		}
-	}
-	return failed, passed, firstDetail, true
-}
-
-// ids returns the stable machine keys (target IDs) for a set of outcomes.
-func ids(outcomes []envOutcome) []string {
-	out := make([]string, len(outcomes))
-	for i, o := range outcomes {
-		out[i] = o.targetID
+// ids returns the stable machine keys (target IDs) for a set of members.
+func ids(ms []Member) []string {
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = m.EnvID
 	}
 	return out
 }
 
-// displays returns the human-facing names for a set of outcomes.
-func displays(outcomes []envOutcome) []string {
-	out := make([]string, len(outcomes))
-	for i, o := range outcomes {
-		out[i] = o.name
+// displays returns the human-facing names for a set of members.
+func displays(ms []Member) []string {
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = m.EnvName
 	}
 	return out
 }

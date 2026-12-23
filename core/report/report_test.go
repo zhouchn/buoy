@@ -138,11 +138,11 @@ func TestAttributeFindsLoneFailure(t *testing.T) {
 	if d.StepName != "check-ttl" {
 		t.Errorf("StepName = %q, want %q", d.StepName, "check-ttl")
 	}
-	if len(d.FailedTargets) != 1 || d.FailedTargets[0] != "eu-prod" {
-		t.Errorf("FailedTargets = %v, want [eu-prod]", d.FailedTargets)
+	if len(ids(d.Failed)) != 1 || ids(d.Failed)[0] != "eu-prod" {
+		t.Errorf("FailedTargets = %v, want [eu-prod]", ids(d.Failed))
 	}
-	if len(d.PassedTargets) != 2 {
-		t.Errorf("PassedTargets = %v, want 2 entries", d.PassedTargets)
+	if len(ids(d.Passed)) != 2 {
+		t.Errorf("PassedTargets = %v, want 2 entries", ids(d.Passed))
 	}
 
 	// Summary 必须同时提到失败环境和其他环境正常
@@ -196,12 +196,12 @@ func TestAttributeBlockedNotParticipating(t *testing.T) {
 	d := divs[0]
 
 	// us-prod (blocked) 不应出现在任何列表中
-	for _, tgt := range d.FailedTargets {
+	for _, tgt := range ids(d.Failed) {
 		if tgt == "us-prod" {
 			t.Error("Blocked 环境 us-prod 不应出现在 FailedTargets")
 		}
 	}
-	for _, tgt := range d.PassedTargets {
+	for _, tgt := range ids(d.Passed) {
 		if tgt == "us-prod" {
 			t.Error("Blocked 环境 us-prod 不应出现在 PassedTargets")
 		}
@@ -273,8 +273,8 @@ func TestAttributeConnectionFailure(t *testing.T) {
 	if connDiv == nil {
 		t.Fatal("连接层失败应产出 Divergence（StepName 为空）")
 	}
-	if len(connDiv.FailedTargets) != 1 || connDiv.FailedTargets[0] != "eu-prod" {
-		t.Errorf("FailedTargets = %v, want [eu-prod]", connDiv.FailedTargets)
+	if len(ids(connDiv.Failed)) != 1 || ids(connDiv.Failed)[0] != "eu-prod" {
+		t.Errorf("FailedTargets = %v, want [eu-prod]", ids(connDiv.Failed))
 	}
 	t.Logf("连接层 Summary: %s", connDiv.Summary)
 }
@@ -475,8 +475,8 @@ func TestDivergenceSummaryNamesTheEnvironments(t *testing.T) {
 		t.Errorf("结论里不该出现内部 id: %q", d.Summary)
 	}
 	// ID 仍然是稳定的机器键。
-	if len(d.FailedTargets) != 1 || d.FailedTargets[0] != "tgt-b" {
-		t.Errorf("FailedTargets = %v，期望 [tgt-b]", d.FailedTargets)
+	if len(ids(d.Failed)) != 1 || ids(d.Failed)[0] != "tgt-b" {
+		t.Errorf("FailedTargets = %v，期望 [tgt-b]", ids(d.Failed))
 	}
 }
 

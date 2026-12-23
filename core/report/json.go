@@ -225,8 +225,8 @@ func toJSONDivergences(divs []Divergence) []jsonDivergence {
 			Client:        d.Client,
 			StepIndex:     d.StepIndex,
 			StepName:      d.StepName,
-			FailedTargets: d.FailedTargets,
-			PassedTargets: d.PassedTargets,
+			FailedTargets: ids(d.Failed),
+			PassedTargets: ids(d.Passed),
 			Summary:       d.Summary,
 		}
 	}

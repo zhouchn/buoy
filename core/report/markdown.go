@@ -49,7 +49,7 @@ type Selection struct {
 	EnvID     string
 	CaseID    string
 	Client    string
-	StepIndex int // -1 = connection-layer failure
+	StepIndex int // ConnStep = connection-layer failure
 }
 
 // ---------------------------------------------------------------------------
@@ -213,17 +213,15 @@ func Match(divs []Divergence, sel Selection) *Divergence {
 		if d.StepIndex != sel.StepIndex {
 			continue
 		}
-		// Connection-layer divergences (StepIndex == -1) have empty CaseID
-		// because they are target-wide, not case-specific. 客户端不在豁免之列：
-		// 结论只在它成立的那个客户端里成立。
-		if d.Client != sel.Client {
+		// Connection-layer divergences have empty CaseID because they are
+		// target-wide, not case-specific.
+		if sel.StepIndex != ConnStep && d.CaseID != sel.CaseID {
 			continue
 		}
-		if sel.StepIndex != -1 && d.CaseID != sel.CaseID {
-			continue
-		}
-		for _, t := range d.FailedTargets {
-			if t == sel.EnvID {
+		// 环境和客户端都要对上：结论只属于失败的那一格，同一环境里别的
+		// 客户端那一格可能根本没出问题。
+		for _, m := range d.Failed {
+			if m.EnvID == sel.EnvID && m.Client == sel.Client {
 				return d
 			}
 		}

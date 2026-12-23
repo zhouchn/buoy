@@ -86,12 +86,12 @@ func TestMarkdownBusinessFailure(t *testing.T) {
 	rep := mdReport(started, cr)
 
 	divs := []Divergence{{
-		CaseID:        "reboot-test",
-		StepIndex:     1,
-		StepName:      "verify-response",
-		FailedTargets: []string{"target-alpha"},
-		PassedTargets: []string{"target-beta", "target-gamma"},
-		Summary:       "Alpha/staging（target-alpha） 失败，同一时刻 Beta/staging · Gamma/staging 正常 → 仅 Alpha/staging（target-alpha） 不一致",
+		CaseID:    "reboot-test",
+		StepIndex: 1,
+		StepName:  "verify-response",
+		Failed:    []Member{{EnvID: "target-alpha"}},
+		Passed:    []Member{{EnvID: "target-beta"}, {EnvID: "target-gamma"}},
+		Summary:   "Alpha/staging（target-alpha） 失败，同一时刻 Beta/staging · Gamma/staging 正常 → 仅 Alpha/staging（target-alpha） 不一致",
 	}}
 
 	sel := Selection{EnvID: "target-alpha", CaseID: "reboot-test", StepIndex: 1}
@@ -151,12 +151,12 @@ func TestMarkdownIncludesDivergenceLine(t *testing.T) {
 	rep := mdReport(started, failCase, passCase1, passCase2)
 
 	divs := []Divergence{{
-		CaseID:        "case-1",
-		StepIndex:     0,
-		StepName:      "step-a",
-		FailedTargets: []string{"tgt-x"},
-		PassedTargets: []string{"tgt-y", "tgt-z"},
-		Summary:       "X-land（tgt-x） 失败，同一时刻 Y-land（tgt-y） · Z-land（tgt-z） 正常 → 仅 X-land（tgt-x） 不一致",
+		CaseID:    "case-1",
+		StepIndex: 0,
+		StepName:  "step-a",
+		Failed:    []Member{{EnvID: "tgt-x"}},
+		Passed:    []Member{{EnvID: "tgt-y"}, {EnvID: "tgt-z"}},
+		Summary:   "X-land（tgt-x） 失败，同一时刻 Y-land（tgt-y） · Z-land（tgt-z） 正常 → 仅 X-land（tgt-x） 不一致",
 	}}
 
 	sel := Selection{EnvID: "tgt-x", CaseID: "case-1", StepIndex: 0}
@@ -210,12 +210,12 @@ func TestMarkdownConnectionFailure(t *testing.T) {
 	rep := mdReport(started, cr)
 
 	divs := []Divergence{{
-		CaseID:        "",
-		StepIndex:     -1,
-		StepName:      "",
-		FailedTargets: []string{"tgt-north"},
-		PassedTargets: []string{"tgt-south"},
-		Summary:       "North/prod（tgt-north） 连接失败，同一时刻 South/prod（tgt-south） 连接正常 → 仅 North/prod（tgt-north） 不一致",
+		CaseID:    "",
+		StepIndex: -1,
+		StepName:  "",
+		Failed:    []Member{{EnvID: "tgt-north"}},
+		Passed:    []Member{{EnvID: "tgt-south"}},
+		Summary:   "North/prod（tgt-north） 连接失败，同一时刻 South/prod（tgt-south） 连接正常 → 仅 North/prod（tgt-north） 不一致",
 	}}
 
 	sel := Selection{EnvID: "tgt-north", CaseID: "case-conn", StepIndex: -1}
@@ -372,12 +372,12 @@ func TestMarkdownDivergenceMatchesByStepIndex(t *testing.T) {
 
 	// Only step index 1 has a divergence.
 	divs := []Divergence{{
-		CaseID:        "case-dup",
-		StepIndex:     1,
-		StepName:      "",
-		FailedTargets: []string{"tgt-q"},
-		PassedTargets: []string{"tgt-r"},
-		Summary:       "Q-land（tgt-q） 失败，同一时刻 R-land（tgt-r） 正常 → 仅 Q-land（tgt-q） 不一致",
+		CaseID:    "case-dup",
+		StepIndex: 1,
+		StepName:  "",
+		Failed:    []Member{{EnvID: "tgt-q"}},
+		Passed:    []Member{{EnvID: "tgt-r"}},
+		Summary:   "Q-land（tgt-q） 失败，同一时刻 R-land（tgt-r） 正常 → 仅 Q-land（tgt-q） 不一致",
 	}}
 
 	// Step 0: no divergence line.
