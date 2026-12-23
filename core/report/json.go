@@ -30,6 +30,7 @@ type jsonCaseRun struct {
 	CaseID     string            `json:"case_id"`
 	Client     string            `json:"client"`
 	ClientName string            `json:"client_name,omitempty"`
+	Role       string            `json:"role,omitempty"`
 	Connection jsonConnResult    `json:"connection"`
 	Steps      []jsonStepRun     `json:"steps"`
 	Status     string            `json:"status"`
@@ -89,8 +90,10 @@ type jsonSummary struct {
 }
 
 type jsonDivergence struct {
-	CaseID        string   `json:"case_id"`
+	CaseID string `json:"case_id"`
+	// Client 在按角色得出的差异里是空串：各环境用的客户端不同，去 cases 里查。
 	Client        string   `json:"client"`
+	Role          string   `json:"role,omitempty"`
 	StepIndex     int      `json:"step_index"`
 	StepName      string   `json:"step_name,omitempty"`
 	FailedTargets []string `json:"failed_targets"`
@@ -146,6 +149,7 @@ func toJSONCaseRun(c engine.CaseRun) jsonCaseRun {
 		CaseID:     c.CaseID,
 		Client:     c.Client,
 		ClientName: c.ClientName,
+		Role:       c.ClientRole,
 		Connection: jsonConnResult{
 			Dialed:     c.Connection.Dialed,
 			Connected:  c.Connection.Connected,
@@ -223,6 +227,7 @@ func toJSONDivergences(divs []Divergence) []jsonDivergence {
 		out[i] = jsonDivergence{
 			CaseID:        d.CaseID,
 			Client:        d.Client,
+			Role:          d.Role,
 			StepIndex:     d.StepIndex,
 			StepName:      d.StepName,
 			FailedTargets: ids(d.Failed),

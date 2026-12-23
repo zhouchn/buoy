@@ -73,8 +73,10 @@ func msgCaseResultWithClient(env, caseID, client string, status engine.Status, e
 	return fmt.Sprintf("  [%s] %s / %s / %s（%s）", msgStatusLabel(status), env, caseID, client, elapsed)
 }
 
-func msgDivergenceLineWithClient(client, summary string) string {
-	return fmt.Sprintf("  ⚠ [%s] %s", client, summary)
+// msgDivergenceLineWithClient marks a conclusion with who it holds for: a
+// role, or a client.
+func msgDivergenceLineWithClient(who, summary string) string {
+	return fmt.Sprintf("  ⚠ [%s] %s", who, summary)
 }
 
 func msgJSONWriteError(path string, err error) string {
@@ -234,7 +236,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout)
 		fmt.Fprintln(stdout, msgDivergenceHeader())
 		for _, d := range divs {
-			if multi && d.Client != "" {
+			if d.Role != "" {
+				fmt.Fprintln(stdout, msgDivergenceLineWithClient(d.Role, d.Summary))
+			} else if multi && d.Client != "" {
 				fmt.Fprintln(stdout, msgDivergenceLineWithClient(clientName(cfg, d.Client), d.Summary))
 			} else {
 				fmt.Fprintln(stdout, msgDivergenceLine(d.Summary))

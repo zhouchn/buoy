@@ -3,6 +3,7 @@ package report
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/morn/buoy/core/engine"
@@ -13,18 +14,19 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgEnv() string        { return "环境" }
-func msgCase() string       { return "用例" }
-func msgSent() string       { return "发出" }
-func msgReceived() string   { return "收到" }
-func msgNoResponse() string { return "未收到响应" }
-func msgAssertFail() string { return "断言失败" }
-func msgActual() string     { return "实际" }
-func msgConnFailed() string { return "连接失败" }
-func msgNotRun() string     { return "未执行" }
-func msgDetail() string     { return "详细信息" }
-func msgNoReason() string   { return "没有拿到失败原因" }
-func msgCrossEnv() string   { return "同一时刻其他环境" }
+func msgEnv() string         { return "环境" }
+func msgCase() string        { return "用例" }
+func msgSent() string        { return "发出" }
+func msgReceived() string    { return "收到" }
+func msgNoResponse() string  { return "未收到响应" }
+func msgAssertFail() string  { return "断言失败" }
+func msgActual() string      { return "实际" }
+func msgConnFailed() string  { return "连接失败" }
+func msgNotRun() string      { return "未执行" }
+func msgDetail() string      { return "详细信息" }
+func msgNoReason() string    { return "没有拿到失败原因" }
+func msgCrossEnv() string    { return "同一时刻其他环境" }
+func msgClientsUsed() string { return "各环境的客户端" }
 
 func msgStepRef(name string, index int) string {
 	if name != "" {
@@ -92,6 +94,14 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 	// 是让读的人一眼看到结论（规格 §5.7 的样子）。
 	if d := Match(div, sel); d != nil {
 		fmt.Fprintf(&b, "**%s**:%s\n", CrossTargetLabel(), CrossTargetLine(d))
+		// 客户端不同，差异就不一定是环境的：看缺陷单的人要知道各用了谁。
+		if all := slices.Concat(d.Failed, d.Passed); clientsDiffer(all) {
+			used := make([]string, len(all))
+			for i, m := range all {
+				used[i] = m.EnvName + " " + m.ClientName
+			}
+			fmt.Fprintf(&b, "**%s**:%s\n%s\n", msgClientsUsed(), strings.Join(used, " · "), msgClientsDiffer())
+		}
 	}
 
 	return b.String(), true
