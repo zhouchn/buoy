@@ -111,16 +111,13 @@ func (t Environment) Timeout(def time.Duration) time.Duration {
 	return time.Duration(*t.TimeoutMS) * time.Millisecond
 }
 
-// Config is everything about where and how to connect: the endpoints
-// (endpoints.yaml), the clients (clients.yaml) and the environments with the
-// workspace settings (environments.yaml). LoadDir reads all three and checks
-// that every reference resolves.
+// Config is everything about where and how to connect, kept in one file
+// (ConfigFile): the workspace settings, the endpoints, the clients and the
+// environments. They refer to each other, so they are read, checked and
+// written together.
 type Config struct {
-	Endpoints        []Endpoint    `yaml:"-"`
-	Clients          []Client      `yaml:"-"`
-	Environments     []Environment `yaml:"environments"`
-	DefaultTimeoutMS int           `yaml:"defaultTimeoutMs,omitempty"`
-	ClientIDPrefix   string        `yaml:"clientIdPrefix,omitempty"`
+	DefaultTimeoutMS int    `yaml:"defaultTimeoutMs,omitempty"`
+	ClientIDPrefix   string `yaml:"clientIdPrefix,omitempty"`
 	// ConnectTimeoutMS 是连接（含握手）的期限，两种协议共用。
 	// 零值交给 mqttx 的默认值。
 	ConnectTimeoutMS int `yaml:"connectTimeoutMs,omitempty"`
@@ -129,6 +126,10 @@ type Config struct {
 	// MatrixGroupBy is the endpoint tag the matrix groups its columns by;
 	// "" is "region".
 	MatrixGroupBy string `yaml:"matrixGroupBy,omitempty"`
+
+	Endpoints    []Endpoint    `yaml:"endpoints,omitempty"`
+	Clients      []Client      `yaml:"clients,omitempty"`
+	Environments []Environment `yaml:"environments"`
 }
 
 // GroupBy is the tag key the matrix groups by.
@@ -203,31 +204,30 @@ var validProtocols = map[string]bool{
 	"5":     true,
 }
 
-// EnvironmentsFile is the file a workspace keeps its environments in.
-const EnvironmentsFile = "environments.yaml"
+// ConfigFile is the file in the data directory that holds the Config.
+// Clients' passwords are in it, sealed, so it is written 0600.
+const ConfigFile = "buoy.yaml"
 
-// LoadDir loads the endpoints, clients and environments in dir and checks
-// them together. A directory with none of them has nothing yet, which is not
-// an error.
+// LoadDir loads dir/ConfigFile. A data directory without it has nothing
+// yet, which is not an error.
 func LoadDir(dir string) (*Config, error) {
-	path := filepath.Join(dir, EnvironmentsFile)
+	cfg, err := Load(filepath.Join(dir, ConfigFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return &Config{}, nil
+	}
+	return cfg, err
+}
 
-	var cfg Config
+// Load reads the config file at path and checks that everything in it
+// fits together.
+func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", msgReadFailed(path), err)
-	default:
-		if err := goyaml.Unmarshal(data, &cfg); err != nil {
-			return nil, fmt.Errorf("%s: %w", msgParseFailed(path), err)
-		}
 	}
-	if cfg.Endpoints, err = LoadEndpoints(dir); err != nil {
-		return nil, err
-	}
-	if cfg.Clients, err = LoadClients(dir, cfg.Endpoints); err != nil {
-		return nil, err
+	var cfg Config
+	if err := goyaml.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("%s: %w", msgParseFailed(path), err)
 	}
 	if err := validate(&cfg); err != nil {
 		return nil, err

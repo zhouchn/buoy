@@ -43,7 +43,7 @@ type ConnectParams struct {
 	// ClientID 为空时由引擎按 clientIdPrefix 生成一个唯一 ID。
 	ClientID string `yaml:"clientId,omitempty"`
 	// Username 是连接用户名，可以写 {{params.x}}；为空表示匿名。密码不在这里：
-	// 跟着客户端加密存在 clients.yaml（2026-12-22 spec）。
+	// 跟着客户端加密存在 buoy.yaml（2026-12-22 spec）。
 	Username string `yaml:"username,omitempty"`
 
 	TLS     *TLSParams     `yaml:"tlsOptions,omitempty"`

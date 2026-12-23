@@ -100,12 +100,12 @@ func TestEndpointSaveWritesFile(t *testing.T) {
 	if !a.saveEndpoint() {
 		t.Fatalf("保存失败: %s", a.catalog.ep.err)
 	}
-	data, err := os.ReadFile(filepath.Join(a.lib.Dir, config.EndpointsFile))
+	data, err := os.ReadFile(filepath.Join(a.lib.Dir, config.ConfigFile))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(data), "eu.example.com") || !strings.Contains(string(data), "region: eu") {
-		t.Errorf("endpoints.yaml = %s", data)
+		t.Errorf("buoy.yaml = %s", data)
 	}
 	if len(a.lib.Cfg.Endpoints) != 1 || a.catalog.sel != a.lib.Cfg.Endpoints[0].ID {
 		t.Errorf("保存后应选中新接入点: sel %q cfg %+v", a.catalog.sel, a.lib.Cfg.Endpoints)
@@ -124,7 +124,7 @@ func TestEndpointTagEditorRejectsBadKey(t *testing.T) {
 	if !strings.Contains(a.catalog.ep.err, "Bad Key") {
 		t.Errorf("错误 = %q，应点名那个键", a.catalog.ep.err)
 	}
-	if _, err := os.Stat(filepath.Join(a.lib.Dir, config.EndpointsFile)); err == nil {
+	if _, err := os.Stat(filepath.Join(a.lib.Dir, config.ConfigFile)); err == nil {
 		t.Error("存失败却写了文件")
 	}
 }

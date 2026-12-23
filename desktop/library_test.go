@@ -10,7 +10,7 @@ import (
 func TestLoadLibraryLoadsTargetsAndSuites(t *testing.T) {
 	dir := t.TempDir()
 
-	// Write a environments.yaml with two targets.
+	// Write a buoy.yaml with two targets.
 	writeConfig(t, dir, config.Config{DefaultTimeoutMS: 5000},
 		testEnv{ID: "alpha", Host: "broker-alpha.local", Port: 1883, Protocol: "5", Tags: config.Tags{"region": "north"}},
 		testEnv{ID: "beta", Host: "broker-beta.local", Port: 1883, Protocol: "3.1.1", Tags: config.Tags{"region": "south"}})
@@ -59,7 +59,7 @@ cases:
 func TestLoadLibraryPartialFailure(t *testing.T) {
 	dir := t.TempDir()
 
-	// No environments.yaml — that's fine, we're testing suite partial failure.
+	// No buoy.yaml — that's fine, we're testing suite partial failure.
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestLoadLibraryEmptyDir(t *testing.T) {
 func TestLoadLibraryMissingTargetsFile(t *testing.T) {
 	dir := t.TempDir()
 
-	// Create a suites dir with one suite, but no environments.yaml.
+	// Create a suites dir with one suite, but no buoy.yaml.
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ cases:
 
 	lib, warnings, err := LoadLibrary(dir)
 	if err != nil {
-		t.Fatalf("missing environments.yaml should not error: %v", err)
+		t.Fatalf("missing buoy.yaml should not error: %v", err)
 	}
 	if len(warnings) != 0 {
 		t.Errorf("unexpected warnings: %v", warnings)

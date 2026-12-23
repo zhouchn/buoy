@@ -38,14 +38,14 @@ func TestRenameKeepsClientID(t *testing.T) {
 	eps := testEndpoints()
 	dir := t.TempDir()
 	cs := []Client{{ID: "dev-a", Name: "设备 A", Protocol: "5", Endpoints: []string{"ep-us"}}}
-	if err := SaveClients(dir, cs, eps); err != nil {
+	if err := saveParts(dir, eps, cs); err != nil {
 		t.Fatal(err)
 	}
 	cs[0].Name = "设备 A（改名）"
-	if err := SaveClients(dir, cs, eps); err != nil {
+	if err := saveParts(dir, eps, cs); err != nil {
 		t.Fatal(err)
 	}
-	out, err := LoadClients(dir, eps)
+	out, err := loadClients(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,10 +108,10 @@ func TestClientRoundTrip(t *testing.T) {
 		{ID: "anon", Name: "匿名", Protocol: "3.1.1", Endpoints: []string{"ep-us"}},
 	}
 	dir := t.TempDir()
-	if err := SaveClients(dir, in, eps); err != nil {
+	if err := saveParts(dir, eps, in); err != nil {
 		t.Fatal(err)
 	}
-	out, err := LoadClients(dir, eps)
+	out, err := loadClients(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

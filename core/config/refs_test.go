@@ -88,7 +88,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 func TestLoadDirRejectsOldShape(t *testing.T) {
 	dir := t.TempDir()
 	old := "environments:\n  - id: e1\n    connect: {host: h, port: 1, protocol: \"5\"}\n"
-	if err := os.WriteFile(filepath.Join(dir, EnvironmentsFile), []byte(old), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ConfigFile), []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadDir(dir); err == nil || !strings.Contains(err.Error(), "没有选接入点") {
@@ -149,5 +149,46 @@ func TestValidateRefsWorkbench(t *testing.T) {
 	bad := []WorkbenchConn{{ID: "w1", Client: "dev-a", Endpoint: "ep-x"}}
 	if err := cfg.ValidateRefs(bad); err == nil {
 		t.Error("dev-a 不允许 ep-x，应报错")
+	}
+}
+
+// saveParts saves a config of just endpoints and clients.
+func saveParts(dir string, eps []Endpoint, cs []Client) error {
+	return Save(dir, &Config{Endpoints: eps, Clients: cs})
+}
+
+func loadEndpoints(dir string) ([]Endpoint, error) {
+	cfg, err := LoadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	return cfg.Endpoints, nil
+}
+
+func loadClients(dir string) ([]Client, error) {
+	cfg, err := LoadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	return cfg.Clients, nil
+}
+
+// 接入点、客户端、环境存进同一个 buoy.yaml：一次写完，权限 0600（里面有
+// 加密后的密码），目录里不会多出别的文件。
+func TestSaveWritesOneFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := Save(dir, refsCfg()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != ConfigFile {
+		t.Fatalf("目录里应只有 %s，得到 %v", ConfigFile, entries)
+	}
+	info, _ := entries[0].Info()
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("权限 %v，想要 0600", info.Mode().Perm())
 	}
 }

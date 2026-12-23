@@ -36,12 +36,12 @@ const (
 
 func msgUsage() string {
 	return `用法:
-  buoy run <suite.yaml> [--config environments.yaml] [--env 名字,名字|--all] [--tag smoke]
+  buoy run <suite.yaml> [--config buoy.yaml] [--env 名字,名字|--all] [--tag smoke]
                         [--param k=v ...] [--unlock 名字,名字|all]
                         [--json out.json]
-  buoy check [--config environments.yaml] [--env 名字,名字|--all]
+  buoy check [--config buoy.yaml] [--env 名字,名字|--all]
 
-不给 --config 时读数据目录（$BUOY_DATA_DIR，否则 ~/.config/buoy）里的 environments.yaml，
+不给 --config 时读数据目录（$BUOY_DATA_DIR，否则 ~/.config/buoy）里的 buoy.yaml，
 和桌面版是同一份。`
 }
 
@@ -53,12 +53,8 @@ func msgConfigLoad(path string, err error) string {
 	return fmt.Sprintf("加载配置文件 %s 失败: %v", path, err)
 }
 
-func msgConfigNotEnvironments(path string) string {
-	return fmt.Sprintf("--config 要指向数据目录里的 environments.yaml（接入点、客户端在它旁边），给的是 %s", path)
-}
-
 func msgCwdConfigNotUsed(path string) string {
-	return fmt.Sprintf("提示：当前目录的 environments.yaml 没有被使用，读的是 %s；要用当前目录的请加 --config environments.yaml", path)
+	return fmt.Sprintf("提示：当前目录的 buoy.yaml 没有被使用，读的是 %s；要用当前目录的请加 --config buoy.yaml", path)
 }
 
 // ---------------------------------------------------------------------------
@@ -107,17 +103,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// configPath is the environments file to load: --config when given, else
+// configPath is the config file to load: --config when given, else
 // the one in the data directory the desktop app uses too (spec §7.12).
 //
-// 当前目录有 environments.yaml 时不去猜用哪个——两个都说得通，猜错了跑的就
+// 当前目录有 buoy.yaml 时不去猜用哪个——两个都说得通，猜错了跑的就
 // 是另一套环境——只说一声现在读的是哪里。
 func configPath(given string, stderr io.Writer) string {
 	if given != "" {
 		return given
 	}
-	path := filepath.Join(config.DataDir(), config.EnvironmentsFile)
-	if cwd, err := filepath.Abs(config.EnvironmentsFile); err == nil {
+	path := filepath.Join(config.DataDir(), config.ConfigFile)
+	if cwd, err := filepath.Abs(config.ConfigFile); err == nil {
 		if abs, err := filepath.Abs(path); err == nil && abs != cwd {
 			if _, err := os.Stat(cwd); err == nil {
 				fmt.Fprintln(stderr, msgCwdConfigNotUsed(path))
@@ -132,7 +128,7 @@ func configPath(given string, stderr io.Writer) string {
 var loadMasterKey = creds.LoadOrCreateMasterKey
 
 // passwords gives clients' passwords: BUOY_PASSWORD_<客户端 id> first (CI has
-// no master key), then the sealed value in clients.yaml, opened with this
+// no master key), then the sealed value in buoy.yaml, opened with this
 // installation's master key. The key is read only when a sealed password is
 // needed, so a run that has every password in the environment never touches
 // the keychain.
@@ -160,14 +156,9 @@ func (p *passwords) Get(c config.Client) (string, error) {
 	return creds.ClientPasswords{Key: p.key}.Get(c)
 }
 
-// loadConfig loads the data directory the environments file at cfgPath is
-// in.
+// loadConfig loads the config file at cfgPath.
 func loadConfig(cfgPath string, stderr io.Writer) (*config.Config, int, bool) {
-	if filepath.Base(cfgPath) != config.EnvironmentsFile {
-		fmt.Fprintln(stderr, msgConfigNotEnvironments(cfgPath))
-		return nil, exitUsageError, false
-	}
-	cfg, err := config.LoadDir(filepath.Dir(cfgPath))
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		fmt.Fprintln(stderr, msgConfigLoad(cfgPath, err))
 		return nil, exitUsageError, false

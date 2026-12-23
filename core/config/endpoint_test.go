@@ -17,10 +17,10 @@ func TestEndpointRoundTrip(t *testing.T) {
 		{ID: "ep-000002", Name: "本机", Transport: TransportWS, Host: "localhost", Port: 8083, Path: "/mqtt"},
 	}
 	dir := t.TempDir()
-	if err := SaveEndpoints(dir, in); err != nil {
+	if err := saveParts(dir, in, nil); err != nil {
 		t.Fatal(err)
 	}
-	out, err := LoadEndpoints(dir)
+	out, err := loadEndpoints(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,10 +83,10 @@ func TestLoadEndpointsDuplicates(t *testing.T) {
 		"名字": "endpoints:\n  - {id: ep-1, name: 甲, host: h, port: 1883}\n  - {id: ep-2, name: 甲, host: h, port: 1883}\n",
 	} {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, EndpointsFile), []byte(yaml), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, ConfigFile), []byte(yaml), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := LoadEndpoints(dir)
+		_, err := loadEndpoints(dir)
 		if err == nil || !strings.Contains(err.Error(), "ep-1") && !strings.Contains(err.Error(), "甲") {
 			t.Errorf("%s 重复应报错并说出是谁，得到 %v", name, err)
 		}
@@ -94,7 +94,7 @@ func TestLoadEndpointsDuplicates(t *testing.T) {
 }
 
 func TestLoadEndpointsMissingFile(t *testing.T) {
-	got, err := LoadEndpoints(t.TempDir())
+	got, err := loadEndpoints(t.TempDir())
 	if err != nil || got != nil {
 		t.Errorf("空目录应得 nil, nil，得到 %v, %v", got, err)
 	}

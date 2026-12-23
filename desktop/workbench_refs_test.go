@@ -116,7 +116,7 @@ func TestOpenFromEnvUsesRefs(t *testing.T) {
 	cfg := wbCfg()
 	a := wbApp(t, cfg)
 	before := map[string][]byte{}
-	for _, f := range []string{config.EndpointsFile, config.ClientsFile, "environments.yaml"} {
+	for _, f := range []string{config.ConfigFile, "workbench.yaml"} {
 		before[f], _ = os.ReadFile(filepath.Join(a.lib.Dir, f))
 	}
 	if blocked := a.openInWorkbench("us-dev", "dev"); blocked != "" {

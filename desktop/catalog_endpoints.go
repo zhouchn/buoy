@@ -291,7 +291,7 @@ func (a *app) endpointOf(e *endpointEditing) (config.Endpoint, error) {
 	return ep, ep.Validate()
 }
 
-// saveEndpoint saves the form to endpoints.yaml; false, with the reason on
+// saveEndpoint saves the form to buoy.yaml; false, with the reason on
 // the form, when it cannot.
 func (a *app) saveEndpoint() bool {
 	e := &a.catalog.ep

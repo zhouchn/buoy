@@ -64,13 +64,12 @@ cases:
 	}
 }
 
-// 在编辑器里改了 clients.yaml，「重新载入」之后界面读到的是新文件。
+// 在编辑器里改了 buoy.yaml，「重新载入」之后界面读到的是新文件。
 func TestReloadPicksUpEditedClients(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("BUOY_DATA_DIR", dir)
 	write := func(sn string) {
-		writeFile(t, filepath.Join(dir, "endpoints.yaml"), "endpoints:\n  - id: ep\n    host: h\n    port: 1883\n")
-		writeFile(t, filepath.Join(dir, "clients.yaml"),
+		writeFile(t, filepath.Join(dir, "buoy.yaml"), "endpoints:\n  - id: ep\n    host: h\n    port: 1883\n"+
 			"clients:\n  - id: dev\n    protocol: \"5\"\n    endpoints: [ep]\n    params: {sn: "+sn+"}\n")
 	}
 	write("SN-A")

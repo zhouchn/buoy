@@ -177,7 +177,7 @@ func (a *app) reload() {
 	dir := config.DataDir()
 	lib, warnings, err := LoadLibrary(dir)
 	if err != nil {
-		// Total failure (e.g. environments.yaml unreadable): enter the interface
+		// Total failure (e.g. buoy.yaml unreadable): enter the interface
 		// with the error shown as a warning, not a blank screen.
 		// 什么都没载入：每一份文件都当「读不出来」，哪一页都不许写——拿空
 		// 内容去存，会盖掉磁盘上那份还没修好的文件。

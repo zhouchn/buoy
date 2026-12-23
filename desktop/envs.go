@@ -257,7 +257,7 @@ func sortedMapKeys(m map[string]string) []string {
 // Saving
 // ---------------------------------------------------------------------------
 
-// envsWritable reports whether environments can be changed: environments.yaml
+// envsWritable reports whether environments can be changed: buoy.yaml
 // loaded (a library whose environments failed to load has no Cfg, and saving
 // would replace the file it could not read).
 func (a *app) envsWritable() bool {

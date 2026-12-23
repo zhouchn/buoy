@@ -36,9 +36,9 @@ func TestFailedLoadLeavesFilesWritableNowhere(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("BUOY_DATA_DIR", dir)
 	files := map[string]string{
-		config.EnvironmentsFile: "environments:\n  - id: e1\n    endpoint: gone\n",
-		"plans.yaml":            "plans:\n  - id: p1\n    name: 冒烟\n",
-		config.WorkbenchFile:    "connections:\n  - id: w1\n    endpoint: gone\n",
+		config.ConfigFile:    "environments:\n  - id: e1\n    endpoint: gone\n",
+		"plans.yaml":         "plans:\n  - id: p1\n    name: 冒烟\n",
+		config.WorkbenchFile: "connections:\n  - id: w1\n    endpoint: gone\n",
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {

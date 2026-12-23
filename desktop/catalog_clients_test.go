@@ -101,12 +101,12 @@ func TestClientPasswordSealedOnSave(t *testing.T) {
 	if !a.saveClient() {
 		t.Fatalf("保存失败: %s", a.catalog.cl.err)
 	}
-	data, err := os.ReadFile(filepath.Join(a.lib.Dir, config.ClientsFile))
+	data, err := os.ReadFile(filepath.Join(a.lib.Dir, config.ConfigFile))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(data), "enc:v1:") || strings.Contains(string(data), "s3cret") {
-		t.Errorf("clients.yaml = %s", data)
+		t.Errorf("buoy.yaml = %s", data)
 	}
 	cl, _ := a.lib.Cfg.Client("dev")
 	if pw, err := (creds.ClientPasswords{Key: testMasterKey}).Get(cl); err != nil || pw != "s3cret" {
@@ -152,7 +152,7 @@ func TestNewClientIDStableForChineseName(t *testing.T) {
 	}
 }
 
-// 客户端的参数在表单里改、存进 clients.yaml，再打开时原样回到表单；名字
+// 客户端的参数在表单里改、存进 buoy.yaml，再打开时原样回到表单；名字
 // 不合规的不存，标在参数那一栏。
 func TestClientParamsRoundTrip(t *testing.T) {
 	cfg := clientCfg()
@@ -179,7 +179,7 @@ func TestClientParamsRoundTrip(t *testing.T) {
 	}
 	want := map[string]string{"sn": "SN2", "region": "eu"}
 	if cl, _ := disk.Client("dev"); !maps.Equal(cl.Params, want) {
-		t.Errorf("clients.yaml 里的参数 = %v, want %v", cl.Params, want)
+		t.Errorf("buoy.yaml 里的参数 = %v, want %v", cl.Params, want)
 	}
 	a.openClient("dev")
 	if got := a.catalog.cl.params; !slices.Equal(got, []paramDraft{{"region", "eu"}, {"sn", "SN2"}}) {

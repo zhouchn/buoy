@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,7 +20,7 @@ import (
 // writeConfig writes a data directory from fixture, environments written
 // the old way — each with its own connect and protected — as one endpoint
 // (ep-<id>) and one client (cl-<id>) per environment, and returns the
-// environments.yaml path. 样例照旧写在一处好读；落盘的是新格式。
+// buoy.yaml path. 样例照旧写在一处好读；落盘的是新格式。
 func writeConfig(t *testing.T, dir, fixture string) string {
 	t.Helper()
 	var f struct {
@@ -61,7 +62,7 @@ func writeConfig(t *testing.T, dir, fixture string) string {
 	if err := config.Save(dir, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(dir, config.EnvironmentsFile)
+	return filepath.Join(dir, config.ConfigFile)
 }
 
 // fakeKeychain keeps the test off the login keychain: a fixed master key.
@@ -87,17 +88,28 @@ environments:
 	}
 }
 
-// --config 现在指的是一个数据目录（接入点、客户端、环境三个文件在一起）：
-// 给别的文件名不能悄悄改读同目录的 environments.yaml。
-func TestCLIConfigMustBeEnvironmentsFile(t *testing.T) {
+// --config 给哪个文件就读哪个，文件名随意；文件不存在要报错，不能当成空配置
+// 「一格也没跑」地报绿。
+func TestCLIConfigReadsTheNamedFile(t *testing.T) {
+	host, port := testbroker.Start(t)
 	dir := t.TempDir()
-	writeConfig(t, dir, "environments: []\n")
-	other := writeFile(t, dir, "buoy.yaml", "environments: []\n")
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"check", "--config", other}, &stdout, &stderr); code != exitUsageError {
-		t.Errorf("exit %d，想要 %d", code, exitUsageError)
+	writeConfig(t, dir, configYAML(host, port, "local"))
+	other := filepath.Join(dir, "staging.yaml")
+	data, err := os.ReadFile(filepath.Join(dir, config.ConfigFile))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(stderr.String(), "environments.yaml") {
-		t.Errorf("stderr = %q", stderr.String())
+	writeFile(t, dir, "staging.yaml", string(data))
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"check", "--config", other}, &stdout, &stderr); code != exitOK {
+		t.Errorf("任意文件名应能读，exit %d\n%s", code, stderr.String())
+	}
+	stderr.Reset()
+	missing := filepath.Join(dir, "nope.yaml")
+	if code := run([]string{"check", "--config", missing}, &stdout, &stderr); code != exitUsageError {
+		t.Errorf("文件不存在 exit %d，想要 %d", code, exitUsageError)
+	}
+	if !strings.Contains(stderr.String(), "nope.yaml") {
+		t.Errorf("stderr 应说出是哪个文件: %q", stderr.String())
 	}
 }

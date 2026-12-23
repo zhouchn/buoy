@@ -358,7 +358,7 @@ func (a *app) clientOf(e *clientEditing) (config.Client, error) {
 	return cl, cl.Validate(a.lib.Cfg.Endpoints)
 }
 
-// saveClient saves the form to clients.yaml; false, with the reason on the
+// saveClient saves the form to buoy.yaml; false, with the reason on the
 // form, when it cannot — an endpoint taken off the allowed list that an
 // environment or workbench connection still connects to through this client
 // among them, said as the check says it.

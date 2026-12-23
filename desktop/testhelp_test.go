@@ -27,7 +27,7 @@ func testLibrary(t *testing.T) *Library {
 	t.Helper()
 	dir := t.TempDir()
 
-	writeFile(t, filepath.Join(dir, "endpoints.yaml"), `
+	writeFile(t, filepath.Join(dir, "buoy.yaml"), `
 endpoints:
   - id: ep-alpha
     host: broker-alpha.local
@@ -37,8 +37,6 @@ endpoints:
     host: broker-beta.local
     port: 1883
     tags: {region: south}
-`)
-	writeFile(t, filepath.Join(dir, "clients.yaml"), `
 clients:
   - id: cl-v5
     protocol: "5"
@@ -46,8 +44,6 @@ clients:
   - id: cl-v311
     protocol: "3.1.1"
     endpoints: [ep-beta]
-`)
-	writeFile(t, filepath.Join(dir, "environments.yaml"), `
 environments:
   - id: alpha
     endpoint: ep-alpha
@@ -331,7 +327,7 @@ type testEnv struct {
 
 // writeConfig writes settings (its timeouts, prefix and the like; its
 // endpoints, clients and environments are ignored) with envs to dir in the
-// new format: endpoints.yaml, clients.yaml, environments.yaml.
+// new format (buoy.yaml).
 func writeConfig(t *testing.T, dir string, settings config.Config, envs ...testEnv) {
 	t.Helper()
 	cfg := settings

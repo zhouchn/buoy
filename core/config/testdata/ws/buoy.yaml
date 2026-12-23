@@ -1,0 +1,43 @@
+defaultTimeoutMs: 5000
+clientIdPrefix: "buoy-test"
+endpoints:
+  - id: ep-cn
+    name: 中国线上
+    host: broker-a.example.com
+    port: 1883
+    tags: {region: 中国, env: 线上}
+  - id: ep-eu
+    name: 欧洲线上
+    transport: mqtts
+    host: broker-b.example.com
+    port: 8883
+    protected: true
+    tags: {region: 欧洲, env: 线上}
+clients:
+  - id: device
+    name: 设备
+    protocol: "5"
+    clientId: SN001-buoy
+    username: acct-001
+    endpoints: [ep-cn]
+    params: {sn: SN001}
+  - id: ops-eu
+    name: 欧洲运维
+    protocol: "5"
+    username: ops
+    endpoints: [ep-eu]
+environments:
+  - id: tgt-a
+    endpoint: ep-cn
+    clients: [device]
+    params:
+      expected_ttl: "300"
+      expected_region: cn
+      topicPrefix: cn
+  - id: tgt-b
+    endpoint: ep-eu
+    clients: [ops-eu]
+    params:
+      expected_ttl: "600"
+      expected_region: eu
+    timeoutMs: 9000

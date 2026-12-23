@@ -117,7 +117,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	cfgPath := fs.String("config", "", "环境配置文件路径（默认是数据目录里的 environments.yaml）")
+	cfgPath := fs.String("config", "", "配置文件路径（默认是数据目录里的 buoy.yaml）")
 	envFlag := fs.String("env", "", "环境，写名字或 id（逗号分隔）")
 	allFlag := fs.Bool("all", false, "对所有环境执行")
 	tagFlag := fs.String("tag", "", "按标签过滤用例（逗号分隔）")

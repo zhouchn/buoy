@@ -10,7 +10,7 @@ import (
 	"github.com/morn/buoy/core/mqttx/testbroker"
 )
 
-// twoEnvYAML builds environments.yaml with environments a and b on one broker.
+// twoEnvYAML builds buoy.yaml with environments a and b on one broker.
 func twoEnvYAML(host string, port int, protected bool) string {
 	return fmt.Sprintf(`defaultTimeoutMs: 3000
 clientIdPrefix: buoy-test
@@ -162,7 +162,7 @@ func TestRunDefaultsToDataDir(t *testing.T) {
 	}
 }
 
-// 当前目录有 environments.yaml 却没给 --config：不去猜，但说一声现在读的是哪里。
+// 当前目录有 buoy.yaml 却没给 --config：不去猜，但说一声现在读的是哪里。
 func TestRunHintsWhenCwdHasConfig(t *testing.T) {
 	data := t.TempDir()
 	t.Setenv("BUOY_DATA_DIR", data)
@@ -173,7 +173,7 @@ func TestRunHintsWhenCwdHasConfig(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	run([]string{"check"}, &stdout, &stderr)
-	if !strings.Contains(stderr.String(), filepath.Join(data, "environments.yaml")) {
+	if !strings.Contains(stderr.String(), filepath.Join(data, "buoy.yaml")) {
 		t.Errorf("应提示读的是数据目录里的文件:\n%s", stderr.String())
 	}
 }

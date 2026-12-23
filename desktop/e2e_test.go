@@ -23,7 +23,7 @@ import (
 // Shared e2e helpers
 // ---------------------------------------------------------------------------
 
-// e2eLibrary writes environments.yaml and a suite file into a temp dir and
+// e2eLibrary writes buoy.yaml and a suite file into a temp dir and
 // returns the dir path. The single target points at the given broker.
 // If protected is true, the target is marked as protected.
 func e2eLibrary(t *testing.T, host string, port int, protected bool) string {

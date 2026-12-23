@@ -5,27 +5,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
-
-	goyaml "github.com/goccy/go-yaml"
-
-	"github.com/morn/buoy/core/fsutil"
 )
 
 // ---------------------------------------------------------------------------
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgEndpointsRead(path string, err error) string {
-	return fmt.Sprintf("读取接入点文件 %s 失败: %v", path, err)
-}
-func msgEndpointsParse(path string, err error) string {
-	return fmt.Sprintf("解析接入点文件 %s 失败: %v", path, err)
-}
-func msgEndpointsSave(err error) string { return fmt.Sprintf("保存接入点失败: %v", err) }
 func msgEndpointNoID(i int) string      { return fmt.Sprintf("第 %d 个接入点缺少 id", i) }
 func msgEndpointDupID(id string) string { return fmt.Sprintf("接入点 id %q 重复了", id) }
 func msgEndpointDupName(name string) string {
@@ -39,9 +26,6 @@ func msgBadTagKey(k string) string {
 	return fmt.Sprintf("tag 名 %q 不合法：只能用小写字母、数字、- 和 _，并以字母或数字开头", k)
 }
 func msgEmptyTagValue(k string) string { return fmt.Sprintf("tag %s 的值不能为空", k) }
-
-// EndpointsFile is where the endpoints are kept, in the data directory.
-const EndpointsFile = "endpoints.yaml"
 
 // Tags are an endpoint's or a client's labels: region, stage, or whatever a
 // team wants to group by. 区域只是一个约定俗成的键，不是主键，也不写死取值。
@@ -124,45 +108,6 @@ func (e Endpoint) Validate() error {
 		return err
 	}
 	return e.Tags.validate()
-}
-
-type endpointsFile struct {
-	Endpoints []Endpoint `yaml:"endpoints"`
-}
-
-// LoadEndpoints reads dir/endpoints.yaml. No file is no endpoints.
-func LoadEndpoints(dir string) ([]Endpoint, error) {
-	path := filepath.Join(dir, EndpointsFile)
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errors.New(msgEndpointsRead(path, err))
-	}
-	var f endpointsFile
-	if err := goyaml.Unmarshal(data, &f); err != nil {
-		return nil, errors.New(msgEndpointsParse(path, err))
-	}
-	if err := checkEndpoints(f.Endpoints); err != nil {
-		return nil, err
-	}
-	return f.Endpoints, nil
-}
-
-// SaveEndpoints checks eps and writes them to dir/endpoints.yaml whole.
-func SaveEndpoints(dir string, eps []Endpoint) error {
-	if err := checkEndpoints(eps); err != nil {
-		return err
-	}
-	data, err := goyaml.Marshal(endpointsFile{Endpoints: eps})
-	if err != nil {
-		return errors.New(msgEndpointsSave(err))
-	}
-	if err := fsutil.WriteAtomic(filepath.Join(dir, EndpointsFile), data, 0o644); err != nil {
-		return errors.New(msgEndpointsSave(err))
-	}
-	return nil
 }
 
 func checkEndpoints(eps []Endpoint) error {

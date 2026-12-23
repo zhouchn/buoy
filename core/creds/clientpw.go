@@ -15,7 +15,7 @@ func msgClientNoPassword(name string) string {
 
 // ClientPasswords gives a client's password: the process environment first
 // (BUOY_PASSWORD_<ID>, for CI, which has no master key), then the sealed
-// value in clients.yaml.
+// value in buoy.yaml.
 type ClientPasswords struct {
 	Key MasterKey
 }

@@ -36,7 +36,7 @@ func TestFormatForFirstMatchWins(t *testing.T) {
 func loadInline(t *testing.T, yaml string) (*Config, error) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, EnvironmentsFile), []byte(yaml), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ConfigFile), []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return LoadDir(dir)

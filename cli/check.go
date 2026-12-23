@@ -46,7 +46,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	cfgPath := fs.String("config", "", "环境配置文件路径（默认是数据目录里的 environments.yaml）")
+	cfgPath := fs.String("config", "", "配置文件路径（默认是数据目录里的 buoy.yaml）")
 	envFlag := fs.String("env", "", "环境，写名字或 id（逗号分隔）")
 	allFlag := fs.Bool("all", false, "检查所有环境")
 

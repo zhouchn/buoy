@@ -5,30 +5,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-
-	goyaml "github.com/goccy/go-yaml"
-
-	"github.com/morn/buoy/core/fsutil"
 )
 
 // ---------------------------------------------------------------------------
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgClientsRead(path string, err error) string {
-	return fmt.Sprintf("读取客户端文件 %s 失败: %v", path, err)
-}
-func msgClientsParse(path string, err error) string {
-	return fmt.Sprintf("解析客户端文件 %s 失败: %v", path, err)
-}
-func msgClientsSave(err error) string { return fmt.Sprintf("保存客户端失败: %v", err) }
-func msgClientNoID(i int) string      { return fmt.Sprintf("第 %d 个客户端缺少 id", i) }
+func msgClientNoID(i int) string { return fmt.Sprintf("第 %d 个客户端缺少 id", i) }
 func msgClientBadID(id string) string {
 	return fmt.Sprintf("客户端 id %q 只能用小写字母、数字和 -（CI 里按它找密码变量）", id)
 }
@@ -49,9 +36,6 @@ func msgClientNoEndpoints() string { return "至少要允许连接一个接入�
 func msgClientUnknownEndpoint(id string) string {
 	return fmt.Sprintf("允许的接入点 %s 不存在", id)
 }
-
-// ClientsFile is where the clients are kept, in the data directory.
-const ClientsFile = "clients.yaml"
 
 // ClientTLS is the client's own certificate, for mutual TLS: it is who
 // connects, so it belongs here and not on the Endpoint.
@@ -141,46 +125,6 @@ func (c Client) Validate(endpoints []Endpoint) error {
 		}
 	}
 	return c.Tags.validate()
-}
-
-type clientsFile struct {
-	Clients []Client `yaml:"clients"`
-}
-
-// LoadClients reads dir/clients.yaml, checking it against endpoints. No
-// file is no clients.
-func LoadClients(dir string, endpoints []Endpoint) ([]Client, error) {
-	path := filepath.Join(dir, ClientsFile)
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errors.New(msgClientsRead(path, err))
-	}
-	var f clientsFile
-	if err := goyaml.Unmarshal(data, &f); err != nil {
-		return nil, errors.New(msgClientsParse(path, err))
-	}
-	if err := checkClients(f.Clients, endpoints); err != nil {
-		return nil, err
-	}
-	return f.Clients, nil
-}
-
-// SaveClients checks cs and writes them to dir/clients.yaml whole.
-func SaveClients(dir string, cs []Client, endpoints []Endpoint) error {
-	if err := checkClients(cs, endpoints); err != nil {
-		return err
-	}
-	data, err := goyaml.Marshal(clientsFile{Clients: cs})
-	if err != nil {
-		return errors.New(msgClientsSave(err))
-	}
-	if err := fsutil.WriteAtomic(filepath.Join(dir, ClientsFile), data, 0o600); err != nil {
-		return errors.New(msgClientsSave(err))
-	}
-	return nil
 }
 
 // clientIDRe is what a client ID may be: it names the client's password in

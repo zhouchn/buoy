@@ -36,7 +36,7 @@ func msgPlanUnknownEnv(planID, targetID string) string {
 // Library is everything the app knows: targets, cases and plans. It lives in one fixed data directory (see dataDir) — there is no
 // workspace to pick, open or switch.
 //
-// 磁盘布局与原先的工作区相同：environments.yaml、suites/*.yaml，再加
+// 磁盘布局与原先的工作区相同：buoy.yaml、suites/*.yaml，再加
 // plans.yaml。只是目录不再由用户选择，而是应用自己的数据目录。
 type Library struct {
 	Dir    string
@@ -116,7 +116,7 @@ func (l *Library) PlanCases(p plan.Plan) []suite.Case {
 	return out
 }
 
-// PlanEnvs is the targets the plan runs against, in environments.yaml order.
+// PlanEnvs is the targets the plan runs against, in buoy.yaml order.
 func (l *Library) PlanEnvs(p plan.Plan) []config.Environment {
 	if l.Cfg == nil {
 		return nil
@@ -203,7 +203,7 @@ func (l *Library) checkPlans(plans []plan.Plan) []string {
 	return warnings
 }
 
-// loadEnvironments loads dir/environments.yaml; see config.LoadDir.
+// loadEnvironments loads dir/buoy.yaml; see config.LoadDir.
 func loadEnvironments(dir string) (*config.Config, error) {
 	return config.LoadDir(dir)
 }
