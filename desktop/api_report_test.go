@@ -175,7 +175,7 @@ func TestRunInvalidatesPreviousReport(t *testing.T) {
 	}
 
 	rec := newRecorder()
-	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	t.Cleanup(func() {
@@ -201,7 +201,7 @@ func TestReloadSupersedesTheRunInFlight(t *testing.T) {
 	api := openRunnableLibrary(t, 30000)
 	rec := newRecorder()
 
-	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	waitForEvents(t, rec, 1, 5*time.Second)

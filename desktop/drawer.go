@@ -8,7 +8,6 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/desktop/widget"
 )
 
@@ -22,12 +21,15 @@ func msgCountsOf(report string, s engine.Summary) string {
 	return report + "：" + msgSummaryCounts(s)
 }
 func msgLensSection(name string) string {
-	return "参数集「" + name + "」在这里的值"
+	return "以「" + name + "」跑时用例拿到的参数"
 }
-func msgLensNotApplicable() string     { return "这个参数集不在这个环境上跑" }
-func msgEditInParamView() string       { return "在参数视图里改" }
+func msgLensClient() string            { return "客户端" }
+func msgPasswordLabel() string         { return "密码" }
+func msgFromCell() string              { return "选中的格子" }
+func msgFromDefaultClient() string     { return "默认" }
+func msgFromClient() string            { return "客户端给的" }
+func msgFromEnv() string               { return "环境给的" }
 func msgDeleteEnvButton() string       { return "删除环境" }
-func msgFromThisEnv() string           { return "这个环境" }
 func msgDrawerStatus() string          { return "状态" }
 func msgDrawerConnect() string         { return "连接" }
 func msgNewEnvIn(region string) string { return "在「" + region + "」新建环境" }
@@ -95,7 +97,7 @@ func (a *app) requestCopyEnv(from config.Environment) {
 }
 
 // switchDrawer runs apply, after a yes when the drawer holds unsaved edits.
-// 抽屉换了内容，上一次「在工作台打开」的原因和参数集选择都不再作数。
+// 抽屉换了内容，上一次「在工作台打开」的原因不再作数。
 func (a *app) switchDrawer(apply func()) {
 	inner := apply
 	apply = func() {
@@ -213,42 +215,43 @@ func (a *app) drawerPanel(c *ui.Context) (closing bool) {
 	return closing
 }
 
-// lensValue is one value the lens parameter set gives an environment, and
-// which layer gave it.
+// lensValue is one value a client is run with on an environment, and who
+// gave it.
 type lensValue struct {
 	Label, Value, From string
 	Muted              bool
 }
 
-// lensValues is what set gives e: the client first (resolved as a run
-// would — paramset.Identify, 受保护环境不吃「所有环境」那一层) and whether its
-// password is there, then the parameters by name. Highest layer wins: 这个
-// 环境, 所有环境, then the environment's own. Muted is a value that falls
-// back from a lower layer than 这个环境, or nothing (spec §5.4「回落值淡显并
-// 标来源」).
-func (a *app) lensValues(e config.Environment, set paramset.Set) []lensValue {
-	cfg := a.lib.Cfg
-	pick := paramset.Identify(cfg, e, set)
-	show := pickText(cfg, pick)
-	from := show.tag
-	if pick.From == paramset.FromSetEnv {
-		from = msgFromThisEnv() // 参数那几行同一层也这么标
+// lensClient is the client the drawer's lens shows e run as: the selected
+// cell's when it is in e's column, else e's default — and what says so.
+func (a *app) lensClient(e config.Environment) (id, from string) {
+	if k := a.selectedCell; k != nil && k.EnvID == e.ID {
+		return k.Client, msgFromCell()
 	}
-	out := []lensValue{{Label: msgClientRowLabel(), Value: show.text, From: from, Muted: show.tone == toneMuted}}
-	if cl, ok := cfg.Client(pick.ClientID); ok && cl.Username != "" {
+	return defaultClient(e), msgFromDefaultClient()
+}
+
+// lensValues is what e run as client clientID gives the cases: the client
+// first and whether its password is there, then the parameters by name —
+// the client's own over the environment's (engine.CellScope's order). Muted
+// is a value that falls back to the environment's, or nothing (spec §5.4
+// 「回落值淡显并标来源」).
+func (a *app) lensValues(e config.Environment, clientID, from string) []lensValue {
+	cfg := a.lib.Cfg
+	cl, ok := cfg.Client(clientID)
+	out := []lensValue{{Label: msgLensClient(), Value: clientName(cfg, clientID), From: from, Muted: !ok}}
+	if ok && cl.Username != "" {
 		out = append(out, lensValue{Label: msgPasswordLabel(), Value: a.passwordState(cl).String(), Muted: true})
 	}
 	keys := map[string]string{}
-	for _, m := range []map[string]string{e.Params, set.Params, set.Environments[e.ID]} {
+	for _, m := range []map[string]string{e.Params, cl.Params} {
 		for k := range m {
 			keys[k] = ""
 		}
 	}
 	for _, k := range sortedMapKeys(keys) {
-		if v, ok := set.Environments[e.ID][k]; ok {
-			out = append(out, lensValue{Label: k, Value: v, From: msgFromThisEnv()})
-		} else if v, ok := set.Params[k]; ok {
-			out = append(out, lensValue{Label: k, Value: v, From: msgFromAllEnvs(), Muted: true})
+		if v, ok := cl.Params[k]; ok {
+			out = append(out, lensValue{Label: k, Value: v, From: msgFromClient()})
 		} else {
 			out = append(out, lensValue{Label: k, Value: e.Params[k], From: msgFromEnv(), Muted: true})
 		}
@@ -256,12 +259,12 @@ func (a *app) lensValues(e config.Environment, set paramset.Set) []lensValue {
 	return out
 }
 
-// envRunSummary counts the verdicts of environment envID's column. 待定与
-// 不适用不算：它们不是结论。
+// envRunSummary counts the verdicts of environment envID's columns, all its
+// clients'. 待定不算：它不是结论。
 func envRunSummary(cells map[cellKey]cellState, envID string) engine.Summary {
 	var s engine.Summary
 	for k, st := range cells {
-		if k.EnvID != envID || st.NotApplicable {
+		if k.EnvID != envID {
 			continue
 		}
 		switch st.Status {
@@ -283,35 +286,25 @@ func envRunSummary(cells map[cellKey]cellState, envID string) engine.Summary {
 	return s
 }
 
-// lensSection is the drawer's 本参数集的值: read-only, with a way to the
-// 参数 view where they are edited (spec §5.4 第 3 段).
+// lensSection is the drawer's read-only view of what the cases get on e as
+// one client (lensClient): the client, its password, the parameters and
+// whose they are. 改在上面的表单和连接信息页。
 func (a *app) lensSection(c *ui.Context, e config.Environment) {
 	t := c.Theme()
 	meta := a.t().Text.Meta
-	set, ok := a.lensSet()
-	if !ok {
-		ui.Text(c, msgPickOneSet()).FontSize(meta).TextColor(t.TextMuted).Wrap()
-		return
-	}
-	ui.Text(c, msgLensSection(paramSetLabel(set))).FontSize(meta).TextColor(t.TextMuted)
-	if !set.Applies(e.ID) {
-		ui.Text(c, msgLensNotApplicable()).TextColor(t.TextMuted).Wrap()
-	} else {
-		for _, v := range a.lensValues(e, set) {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, v.Label).Width(112).Shrink(0).SingleLine().TextColor(t.TextMuted)
-				col := t.Text
-				if v.Muted {
-					col = t.TextMuted
-				}
-				ui.Text(c, v.Value).Grow(1).MinWidth(0).SingleLine().TextColor(col).Tooltip(v.Value)
-				if v.From != "" {
-					ui.Text(c, v.From).FontSize(meta).TextColor(t.TextMuted).Shrink(0)
-				}
-			})
-		}
-	}
-	if widget.Button(c.Key("drawer-edit-params"), a.t(), msgEditInParamView()).Clicked() {
-		a.matrixMode = modeParams
+	id, from := a.lensClient(e)
+	ui.Text(c, msgLensSection(clientName(a.lib.Cfg, id))).FontSize(meta).TextColor(t.TextMuted)
+	for _, v := range a.lensValues(e, id, from) {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, v.Label).Width(112).Shrink(0).SingleLine().TextColor(t.TextMuted)
+			col := t.Text
+			if v.Muted {
+				col = t.TextMuted
+			}
+			ui.Text(c, v.Value).Grow(1).MinWidth(0).SingleLine().TextColor(col).Tooltip(v.Value)
+			if v.From != "" {
+				ui.Text(c, v.From).FontSize(meta).TextColor(t.TextMuted).Shrink(0)
+			}
+		})
 	}
 }

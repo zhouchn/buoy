@@ -7,7 +7,6 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 	"github.com/morn/buoy/desktop/widget"
 )
@@ -20,7 +19,7 @@ func msgStartRun() string  { return "跑一轮" }
 func msgCancelRun() string { return "取消" }
 func msgRunning() string   { return "正在运行…" }
 func msgNothingToRun() string {
-	return "没有可跑的：这个计划里没有用例或环境，或者参数集一个都没选"
+	return "没有可跑的：这个计划里没有用例或环境"
 }
 
 // ---------------------------------------------------------------------------
@@ -93,7 +92,7 @@ func (in *runInbox) take() (runs []engine.CaseRun, rep *engine.RunReport, finish
 // ---------------------------------------------------------------------------
 
 // startRun kicks off a run of the selected plan's cases against its targets,
-// once per selected parameter set, and returns at once. Progress arrives through the inbox; the matrix lights up
+// once per client of each, and returns at once. Progress arrives through the inbox; the matrix lights up
 // cell by cell as the frames that drain it are built.
 func (a *app) startRun() {
 	if a.lib == nil || a.api == nil || a.running {
@@ -102,19 +101,15 @@ func (a *app) startRun() {
 	p := a.currentPlan()
 	cases := a.lib.PlanCases(p)
 	targets := a.lib.PlanEnvs(p)
-	sets, ok := a.runParamSets()
 	// 计划列了环境却一个也没对上（全拼错了）：不能退回「空 = 全部」去跑所有
 	// 环境，那正是这个计划想避开的。
 	noTargets := len(p.Envs) > 0 && len(targets) == 0
-	if len(cases) == 0 || noTargets || !ok {
+	if len(cases) == 0 || noTargets {
 		a.warnings = []string{msgNothingToRun()}
 		return
 	}
 
-	opts := engine.RunOptions{
-		ParamSets: sets,
-	}
-	opts.Unlock = a.unlockedEnvs(targets)
+	opts := engine.RunOptions{Unlock: a.unlockedEnvs(targets)}
 	// 解锁只管这一轮（spec §7.9「当轮显式解锁」）：交出去就清掉，下次跑一轮
 	// 要重新解锁，不会变成一劳永逸的开关。
 	a.unlocked = nil
@@ -163,7 +158,7 @@ func (a *app) startRun() {
 // beginRun clears the previous run's verdicts and arms a fresh inbox.
 //
 // 上一轮的格子必须在这一刻清空，而不是等新结论逐格盖上去：两轮的环境集合和
-// 参数集可能不同，留下的旧格子会在新矩阵里冒充这一轮的结论。
+// 客户端可能不同，留下的旧格子会在新矩阵里冒充这一轮的结论。
 func (a *app) beginRun() *runInbox {
 	in := &runInbox{}
 	a.inbox = in
@@ -195,8 +190,7 @@ func (a *app) drainRun() {
 			a.cells = make(map[cellKey]cellState, len(runs))
 		}
 		for _, cr := range runs {
-			a.cells[cellKey{CaseID: cr.CaseID, ParamSetID: cr.ParamSetID, EnvID: cr.EnvID}] =
-				cellState{Status: cr.Status, Note: cr.Note}
+			a.cells[runCell(cr)] = cellState{Status: cr.Status, Note: cr.Note}
 		}
 		// 摘要用 engine.Summarize，不在这里另数一遍：桶的定义（尤其是未知
 		// 状态计入 Total 却不进任何具名桶）是 engine 的事，复制一份迟早分叉。
@@ -209,7 +203,7 @@ func (a *app) drainRun() {
 		// 报告是本轮的全部真相，包括从未发过事件的那些条目（比如拼错的
 		// 环境 ID）。摘要以它为准。
 		for _, cr := range rep.Cases {
-			k := cellKey{CaseID: cr.CaseID, ParamSetID: cr.ParamSetID, EnvID: cr.EnvID}
+			k := runCell(cr)
 			if _, seen := a.cells[k]; seen {
 				continue
 			}
@@ -241,26 +235,6 @@ func (a *app) cancelRun() {
 	a.inbox = nil
 }
 
-// runParamSets is the parameter sets the next run covers. ok is false when
-// the library has sets but the user has deselected all of them — there is
-// nothing to run, which is not the same as 「没有参数集」.
-func (a *app) runParamSets() (sets []paramset.Set, ok bool) {
-	if a.lib == nil || len(a.lib.ParamSets) == 0 {
-		// 没有参数集：引擎把它当成一个匿名空参数集，矩阵也是。
-		return nil, true
-	}
-	if len(a.selectedSets) == 0 {
-		// 零值即全选。
-		return a.lib.ParamSets, true
-	}
-	for _, s := range a.lib.ParamSets {
-		if a.selectedSets[s.ID] {
-			sets = append(sets, s)
-		}
-	}
-	return sets, len(sets) > 0
-}
-
 // unlockedEnvs is the protected environments among envs that the user has
 // unlocked for this run. 解锁是按环境的：只解锁了 eu-prod，us-prod 照样挡住。
 func (a *app) unlockedEnvs(envs []config.Environment) []string {
@@ -278,8 +252,8 @@ func (a *app) unlockedEnvs(envs []config.Environment) []string {
 // ---------------------------------------------------------------------------
 
 // runBar is the one control this task owns: 跑一轮, which becomes 取消 while a
-// run is in flight. The full toolbar (parameter-set picking, target filters)
-// is Task 8; this is the part that has to exist for a run to be startable and
+// run is in flight. The rest of the toolbar (plan picking, health check)
+// is shell.go's; this is the part that has to exist for a run to be startable and
 // stoppable at all.
 //
 // 运行中「跑一轮」不是变灰而是整个消失，换成「取消」：一个同时提供两种时间线

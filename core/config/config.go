@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	goyaml "github.com/goccy/go-yaml"
@@ -40,6 +41,10 @@ func msgClientNotAllowed(client, endpoint, where string) string {
 	return fmt.Sprintf("%s：客户端 %s 不允许连接入点 %s", where, client, endpoint)
 }
 
+func msgEnvDupClient(env, client string) string {
+	return fmt.Sprintf("环境 %s 把客户端 %s 列了两次", env, client)
+}
+
 func msgWhereEnv(env string) string { return "环境 " + env }
 
 func msgEmptyEnvID(index int) string {
@@ -67,11 +72,12 @@ type Environment struct {
 	Name string `yaml:"name,omitempty"`
 	// Endpoint is the ID of the endpoint the environment connects to.
 	Endpoint string `yaml:"endpoint"`
-	// Client is the ID of the client it connects as when no parameter set
-	// names one; "" is the built-in anonymous default.
-	Client string `yaml:"client,omitempty"`
-	// Params 是这个环境的共用参数：所有参数集在这个环境上都一样的值（如 topic
-	// 前缀）。解析顺序里它是第 2 层，参数集的值盖在它上面。
+	// Clients are the clients the environment is tested as, each in turn:
+	// every case runs once per client. None runs once, anonymously. The
+	// first is the default — the health check and 在工作台打开 use it.
+	Clients []string `yaml:"clients,omitempty"`
+	// Params 是这个环境共用的参数（如 topic 前缀）；客户端自己的 params 同名
+	// 时盖在它上面。
 	Params    map[string]string `yaml:"params,omitempty"`
 	TimeoutMS *int              `yaml:"timeoutMs,omitempty"`
 }
@@ -293,10 +299,13 @@ func validate(cfg *Config) error {
 		if !ok {
 			return errors.New(msgEnvUnknownEndpoint(t.DisplayName(), t.Endpoint))
 		}
-		if t.Client != "" {
-			cl, ok := cfg.Client(t.Client)
+		for i, id := range t.Clients {
+			if slices.Contains(t.Clients[:i], id) {
+				return errors.New(msgEnvDupClient(t.DisplayName(), id))
+			}
+			cl, ok := cfg.Client(id)
 			if !ok {
-				return errors.New(msgEnvUnknownClient(t.DisplayName(), t.Client))
+				return errors.New(msgEnvUnknownClient(t.DisplayName(), id))
 			}
 			if !cl.Allows(ep.ID) {
 				return errors.New(msgClientNotAllowed(cl.DisplayName(), ep.DisplayName(), msgWhereEnv(t.DisplayName())))

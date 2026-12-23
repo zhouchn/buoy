@@ -1,14 +1,11 @@
 package engine
 
 import (
-	"context"
 	"strings"
 	"testing"
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/mqttx"
-	"github.com/morn/buoy/core/mqttx/testbroker"
-	"github.com/morn/buoy/core/suite"
 )
 
 func fullParams() config.ConnectParams {
@@ -39,20 +36,5 @@ func TestCheckOptionsExceptions(t *testing.T) {
 	}
 	if in.Session.ExpirySec != 120 || in.Will == nil {
 		t.Error("checkOptions 改了传入的值")
-	}
-}
-
-func TestWillTemplateMissingParamBlocks(t *testing.T) {
-	h, p, ids := testbroker.StartWithClientIDs(t)
-	cfg := &config.Config{DefaultTimeoutMS: 1000, ClientIDPrefix: "buoy-test"}
-	target := tenv{ID: "tgt-w", Connect: config.ConnectParams{Host: h, Port: p, Protocol: "5",
-		Will: &config.WillParams{Topic: "lwt", Payload: "{{params.sn}}"}}}
-	tc := suite.Case{ID: "c1", Steps: []suite.Step{{Name: "s1", Wait: suite.Wait{Mode: "subscribe", Topic: "x"}}}}
-	res := (&Runner{Cfg: cfg}).RunCase(context.Background(), add(cfg, target), tc, nil)
-	if res.Status != Blocked || !strings.Contains(res.Note, "sn") {
-		t.Errorf("想要 Blocked 且说明缺 sn，得到 %s %q", res.Status, res.Note)
-	}
-	if len(ids.All()) != 0 {
-		t.Errorf("缺遗嘱参数却拨了号: %v", ids.All())
 	}
 }

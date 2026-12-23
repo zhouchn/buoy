@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -17,17 +18,11 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// 「环境」页：每个环境是一台 broker——连哪里、怎么连、受不受保护。侧栏列出全部
-// 环境，内容区是选中那个的表单。
+// 环境抽屉：每个环境是一个接入点，加上轮流拿来测它的客户端——连哪里、以谁
+// 的身份、受不受保护。
 //
-// 原先环境不单独成项，画成参数集表格的列，点列头在表格下面展开它的表单。用起
-// 来读不懂〔2026-11-24 使用者反馈〕：页标题是「固件 2.1」，下面的表单却不属于
-// 固件 2.1，只好贴一行「共享的环境配置，改动影响所有参数集」来解释。要靠一行
-// 警告解释的界面就是放错了地方。现在环境自己一页，参数集表格的列头只是跳过来
-// 的链接。
-//
-// 和参数集的格子不同，环境改完要点「保存修改」才生效：环境是所有参数集共用的，
-// 改错了影响面大，多一步确认是刻意的。
+// 环境改完要点「保存修改」才生效：每条用例都在它上面跑，改错了影响面大，多一
+// 步确认是刻意的。
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -47,10 +42,17 @@ func msgEnvPort() string       { return "端口" }
 func msgEnvClientID() string   { return "Client ID" }
 func msgEnvUsername() string   { return "用户名" }
 func msgEnvEndpoint() string   { return "接入点" }
-func msgEnvClient() string     { return "默认客户端" }
-func msgEnvNoClient() string   { return "无（匿名）" }
-func msgEnvClientHint() string {
-	return "参数集没点名客户端时用它连；只列允许这个接入点的客户端"
+func msgEnvClients() string    { return "客户端" }
+func msgEnvNoClients() string  { return "无，匿名跑一遍" }
+func msgEnvClientsHint() string {
+	return "每条用例按这里的客户端轮流各跑一遍；第一个是默认，巡检和在工作台打开用它"
+}
+func msgEnvDefaultClient() string { return "默认" }
+func msgMakeDefault() string      { return "设为默认" }
+func msgAddEnvClient() string     { return "+ 添加客户端" }
+func msgAddEnvClientHint() string { return "只列允许这个接入点、还没加上的客户端" }
+func msgRemoveEnvClient(name string) string {
+	return "从这个环境去掉 " + name
 }
 func msgPickEndpoint() string      { return "选一个接入点" }
 func msgEditInCatalog() string     { return "编辑" }
@@ -62,28 +64,32 @@ func msgEnvProtectedByEndpoint() string {
 func msgEnvTimeout() string { return "超时（毫秒）" }
 func msgEnvParams() string  { return "环境参数" }
 func msgEnvParamsHint() string {
-	return "这个环境上所有参数集都一样的值，参数集里的值会盖过它"
+	return "这个环境上所有客户端都一样的值，客户端自己的参数会盖过它"
 }
-func msgAutoClientID() string         { return msgDefault("自动生成") + "，可写 {{params.sn}}-buoy" }
-func msgAnonymous() string            { return msgDefault("匿名") + "，可写 {{params.account}}" }
 func msgDefaultTimeout(ms int) string { return msgDefault(strconv.Itoa(ms)) }
-func msgEnvParamKey() string          { return "参数名" }
-func msgEnvParamValue() string        { return "值" }
-func msgRemoveEnvParam() string       { return "删掉这个参数" }
-func msgAddEnvParam() string          { return "+ 添加" }
-func msgSaveEnv() string              { return "保存修改" }
-func msgDiscardEnv() string           { return "放弃修改" }
-func msgSaveNewEnv() string           { return "保存环境" }
-func msgCancelNewEnv() string         { return "取消" }
-func msgBadPort() string              { return "端口要是 1–65535 之间的整数" }
-func msgHostRequired() string         { return "连接地址必填" }
-func msgRequired() string             { return "必填" }
-func msgBadTimeout() string           { return "超时要是正整数（毫秒），或者留空" }
-func msgEnvParamDup(k string) string {
-	return fmt.Sprintf("环境参数 %s 写了两遍", k)
+func msgParamKey() string             { return "参数名" }
+func msgParamValue() string           { return "值" }
+func msgRemoveParam() string          { return "删掉这个参数" }
+func msgAddParam() string             { return "+ 添加" }
+func msgBadParamKey() string {
+	return "参数名只能用字母、数字和下划线，且不以数字开头"
+}
+func msgNoValue() string             { return "—" }
+func msgCopyName(name string) string { return name + " 副本" }
+func msgCannotUndo() string          { return "删了不能恢复" }
+func msgSaveEnv() string             { return "保存修改" }
+func msgDiscardEnv() string          { return "放弃修改" }
+func msgSaveNewEnv() string          { return "保存环境" }
+func msgCancelNewEnv() string        { return "取消" }
+func msgBadPort() string             { return "端口要是 1–65535 之间的整数" }
+func msgHostRequired() string        { return "连接地址必填" }
+func msgRequired() string            { return "必填" }
+func msgBadTimeout() string          { return "超时要是正整数（毫秒），或者留空" }
+func msgParamDup(k string) string {
+	return fmt.Sprintf("参数 %s 写了两遍", k)
 }
 func msgDeleteEnvAsk(name string, plans []string) (title, detail string) {
-	detail = "所有参数集里它那一列的值会一起删掉，删了不能恢复"
+	detail = msgCannotUndo()
 	if len(plans) > 0 {
 		detail += fmt.Sprintf("；计划 %s 列出了它，删后那些计划里不再有这个环境", strings.Join(plans, "、"))
 	}
@@ -96,9 +102,6 @@ func msgProtectedDeleteDetail() string {
 	return "它连的是受保护的接入点（多半是生产）。"
 }
 func msgNoDeleteWhileRunning() string { return "正在跑一轮，跑完再删环境" }
-func msgDeleteEnvBlocked(sets []string) string {
-	return fmt.Sprintf("参数集 %s 只在这个环境上跑，先给它勾上别的环境再删", strings.Join(sets, "、"))
-}
 
 // envProtocols are the protocol versions an environment can use, in the
 // order the form's segmented control shows them.
@@ -113,16 +116,13 @@ var envProtocols = []string{"3.1.1", "5"}
 // typed in the page's title, not in the form.
 type envDraft struct {
 	name string
-	// endpoint and client are what it connects to and, by default, as:
-	// IDs from the 连接信息 page. client "" connects anonymously.
+	// endpoint is what it connects to and clients who as, in turn, the
+	// first the default: IDs from the 连接信息 page. None runs anonymously.
 	endpoint string
-	client   string
+	clients  []string
 	timeout  string
-	params   []envParamDraft
+	params   []paramDraft
 }
-
-// envParamDraft is one shared parameter row of the form.
-type envParamDraft struct{ key, value string }
 
 // envEditing is what the environment drawer is in the middle of.
 type envEditing struct {
@@ -144,29 +144,27 @@ type envEditing struct {
 	// errField is the field it is about ("name", "host", …), outlined red.
 	err      string
 	errField string
-	// menu is the endpoint and client dropdowns'.
+	// menu is the endpoint and 添加客户端 dropdowns'.
 	menu widget.MenuState
 }
 
 // draftOf is the form for e.
 func draftOf(e config.Environment) envDraft {
-	d := envDraft{name: e.DisplayName(), endpoint: e.Endpoint, client: e.Client}
+	d := envDraft{name: e.DisplayName(), endpoint: e.Endpoint, clients: slices.Clone(e.Clients),
+		params: paramDrafts(e.Params)}
 	if e.TimeoutMS != nil {
 		d.timeout = strconv.Itoa(*e.TimeoutMS)
-	}
-	for _, k := range sortedMapKeys(e.Params) {
-		d.params = append(d.params, envParamDraft{k, e.Params[k]})
 	}
 	return d
 }
 
-// changed reports whether d differs from o. An emptied parameter list is
-// the same as none.
+// changed reports whether d differs from o. An emptied list is the same as
+// none.
 func (d envDraft) changed(o envDraft) bool {
-	if !slices.Equal(d.params, o.params) {
+	if !slices.Equal(d.params, o.params) || !slices.Equal(d.clients, o.clients) {
 		return true
 	}
-	d.params, o.params = nil, nil
+	d.params, o.params, d.clients, o.clients = nil, nil, nil, nil
 	return !reflect.DeepEqual(d, o)
 }
 
@@ -177,7 +175,7 @@ func (e fieldError) Error() string { return e.msg }
 
 // apply writes d over e, or says what in d cannot be taken. The ID is not
 // d's to change; the name is checked against the others by the caller, the
-// endpoint and client against the file by saving.
+// endpoint and clients against the file by saving.
 func (d envDraft) apply(e config.Environment) (config.Environment, error) {
 	if d.endpoint == "" {
 		return e, fieldError{"endpoint", msgEndpointRequired()}
@@ -190,24 +188,53 @@ func (d envDraft) apply(e config.Environment) (config.Environment, error) {
 		}
 		timeout = &ms
 	}
+	params, err := paramsOf(d.params)
+	if err != nil {
+		return e, err
+	}
+	e.Name = strings.TrimSpace(d.name)
+	e.Endpoint = d.endpoint
+	e.Clients = nil
+	if len(d.clients) > 0 {
+		e.Clients = slices.Clone(d.clients)
+	}
+	e.Params, e.TimeoutMS = params, timeout
+	return e, nil
+}
+
+// paramDraft is one parameter row of a form: an environment's shared
+// parameters, a client's own.
+type paramDraft struct{ key, value string }
+
+// paramDrafts is m as form rows, by key.
+func paramDrafts(m map[string]string) []paramDraft {
+	var out []paramDraft
+	for _, k := range sortedMapKeys(m) {
+		out = append(out, paramDraft{k, m[k]})
+	}
+	return out
+}
+
+var paramKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// paramsOf is rows as a map, nil when there are none, or the field error
+// for a bad or doubled name. A row without a name is not written.
+func paramsOf(rows []paramDraft) (map[string]string, error) {
 	params := map[string]string{}
-	for _, p := range d.params {
+	for _, p := range rows {
 		k := strings.TrimSpace(p.key)
 		if k == "" {
 			continue // 名字没填的一行当没写
 		}
 		if !paramKeyRe.MatchString(k) {
-			return e, fieldError{"params", msgBadParamKey()}
+			return nil, fieldError{"params", msgBadParamKey()}
 		}
 		if _, dup := params[k]; dup {
-			return e, fieldError{"params", msgEnvParamDup(k)}
+			return nil, fieldError{"params", msgParamDup(k)}
 		}
 		params[k] = p.value
 	}
-	e.Name = strings.TrimSpace(d.name)
-	e.Endpoint, e.Client = d.endpoint, d.client
-	e.Params, e.TimeoutMS = nilIfEmpty(params), timeout
-	return e, nil
+	return nilIfEmpty(params), nil
 }
 
 func nilIfEmpty(m map[string]string) map[string]string {
@@ -241,13 +268,13 @@ func (a *app) envsWritable() bool {
 //
 // 换一份新的 *Config，不改原来那份：正在跑的那一轮手里拿着原来那份。
 func (a *app) saveEnvs(cfg *config.Config) error {
-	// 参数集和工作台连接也引用客户端与接入点：改了允许名单、删了东西，它们
-	// 不能悄悄指向不存在或不被允许的地方。
-	if err := cfg.ValidateRefs(a.setRefs(), a.lib.Workbench); err != nil {
+	// 工作台连接也引用客户端与接入点：改了允许名单、删了东西，它们不能悄悄
+	// 指向不存在或不被允许的地方。
+	if err := cfg.ValidateRefs(a.lib.Workbench); err != nil {
 		return err
 	}
-	// 参数集或工作台文件读不出来：它们的引用看不见，上面的检查放过的删除和
-	// 允许名单收窄可能留下悬空引用。这类改动等文件修好再做（review I3）。
+	// 工作台文件读不出来：它的引用看不见，上面的检查放过的删除和允许名单
+	// 收窄可能留下悬空引用。这类改动等文件修好再做（review I3）。
 	if err := a.refsUnknown(); err != nil && dropsRefs(a.lib.Cfg, cfg) {
 		return errors.New(msgRefsUnknown(err))
 	}
@@ -351,19 +378,8 @@ func (a *app) saveEnvDraft() {
 	}
 	ed.err, ed.errField = "", ""
 	ed.orig = ed.draft
-	ed.orig.params = append([]envParamDraft(nil), ed.draft.params...)
-}
-
-// envDeleteBlockers is the sets that run on id only: deleting id would leave
-// them listing no environment, which reads as all of them.
-func (a *app) envDeleteBlockers(id string) []string {
-	var out []string
-	for _, s := range a.lib.ParamSets {
-		if len(s.Environments) == 1 && s.Applies(id) {
-			out = append(out, paramSetLabel(s))
-		}
-	}
-	return out
+	ed.orig.params = slices.Clone(ed.draft.params)
+	ed.orig.clients = slices.Clone(ed.draft.clients)
 }
 
 // askDeleteEnv asks for the yes to delete id, or says why it cannot be.
@@ -371,10 +387,6 @@ func (a *app) askDeleteEnv(id string) {
 	// 跑着的那一轮打的就是这些环境：删了它，结果落在一个不存在的列上。
 	if a.running {
 		a.envEdit.err, a.envEdit.errField = msgNoDeleteWhileRunning(), ""
-		return
-	}
-	if blockers := a.envDeleteBlockers(id); len(blockers) > 0 {
-		a.envEdit.err, a.envEdit.errField = msgDeleteEnvBlocked(blockers), ""
 		return
 	}
 	a.envEdit.err = ""
@@ -405,10 +417,7 @@ func (a *app) plansListing(id string) []string {
 	return out
 }
 
-// deleteEnv removes environment id and its column from every set.
-//
-// 先存环境、再存参数集：环境存不上就什么都没变；参数集存不上，留下的只是
-// 「参数集列出的环境不存在」的警告，值还在，不会丢。
+// deleteEnv removes environment id.
 func (a *app) deleteEnv(id string) error {
 	cfg := a.lib.Cfg.Clone()
 	envs := cfg.Environments[:0]
@@ -423,23 +432,6 @@ func (a *app) deleteEnv(id string) error {
 	}
 	delete(a.unlocked, id)
 	a.envEdit = envEditing{}
-
-	if !a.paramSetsWritable() {
-		return nil
-	}
-	sets := slicesClone(a.lib.ParamSets)
-	touched := false
-	for i, s := range sets {
-		_, listed := s.Environments[id]
-		_, named := s.ClientsByEnv[id]
-		if listed || named {
-			sets[i] = s.WithoutEnv(id)
-			touched = true
-		}
-	}
-	if touched {
-		a.saveParamSets(sets)
-	}
 	return nil
 }
 
@@ -472,7 +464,7 @@ func (a *app) envEditFor(e config.Environment) *envEditing {
 //
 // 新环境的名字进草稿，跟着「保存环境」一起存；已有的环境改名当场存，和连接
 // 一样——名字就是侧栏里那一项，标题改了侧栏还是旧名，读起来像没改成。id
-// 不变，参数集、计划、报告的引用都不断。留空就是不改；和别的环境重名不行。
+// 不变，计划、报告的引用都不断。留空就是不改；和别的环境重名不行。
 func (a *app) envTitle(c *ui.Context, e config.Environment) {
 	ed := a.envEditFor(e)
 	title := ed.draft.name
@@ -508,8 +500,8 @@ func (a *app) envTitle(c *ui.Context, e config.Environment) {
 	}
 }
 
-// envForm is an environment's form — endpoint, default client, timeout and
-// shared parameters — with its buttons, and for a protected one the 本轮解锁
+// envForm is an environment's form — endpoint, clients, timeout and shared
+// parameters — with its buttons, and for a protected one the 本轮解锁
 // switch. 解锁放在这里而不是报告矩阵上：要多走一步、到配置这一侧来，这一步
 // 就是刻意的阻力（spec §7.9）。
 func (a *app) envForm(c *ui.Context, e config.Environment) {
@@ -536,10 +528,11 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 				id := ep.ID
 				items = append(items, widget.MenuItem{Key: id, Label: ep.DisplayName() + "  " + ep.Host, Checked: id == d.endpoint, Do: func() {
 					d.endpoint = id
-					// 默认客户端不允许新接入点：清掉，别存一个必然报错的组合。
-					if cl, ok := cfg.Client(d.client); ok && !cl.Allows(id) {
-						d.client = ""
-					}
+					// 不允许新接入点的客户端：去掉，别存一个必然报错的组合。
+					d.clients = slices.DeleteFunc(slices.Clone(d.clients), func(cid string) bool {
+						cl, ok := cfg.Client(cid)
+						return ok && !cl.Allows(id)
+					})
 				}})
 			}
 			dd := widget.Dropdown(c, a.t(), &ed.menu, "env-ep-"+e.ID, label, items).Grow(1).MinWidth(0).Disabled(!writable)
@@ -551,28 +544,7 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 				}
 			}
 		})
-		a.connRow(c, msgEnvClient(), func() {
-			label := msgEnvNoClient()
-			if cl, ok := cfg.Client(d.client); ok {
-				label = cl.DisplayName()
-			}
-			items := []widget.MenuItem{{Key: "none", Label: msgEnvNoClient(), Checked: d.client == "", Do: func() { d.client = "" }}}
-			for _, cl := range cfg.Clients {
-				if d.endpoint == "" || !cl.Allows(d.endpoint) {
-					continue
-				}
-				id := cl.ID
-				items = append(items, widget.MenuItem{Key: id, Label: cl.DisplayName(), Checked: id == d.client, Do: func() { d.client = id }})
-			}
-			dd := widget.Dropdown(c, a.t(), &ed.menu, "env-cl-"+e.ID, label, items).Grow(1).MinWidth(0).Disabled(!writable).Tooltip(msgEnvClientHint())
-			outline(dd, "client")
-			if d.client != "" {
-				id := d.client
-				if widget.QuietButton(c.Key("env-cl-edit-"+e.ID), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
-					a.showClient(id)
-				}
-			}
-		})
+		a.envClientRows(c, e.ID, writable)
 		// 接入点的 tag 原样列出：区域、阶段这些不再是环境自己的字段。
 		if ep, ok := cfg.Endpoint(d.endpoint); ok && (len(ep.Tags) > 0 || ep.Protected) {
 			a.connRow(c, msgTags(), func() {
@@ -590,7 +562,9 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 			outline(widget.DigitsInput(c.Key("env-timeout-"+e.ID), a.t(), &d.timeout).Width(140).
 				Placeholder(a.timeoutHint()).Label(msgEnvTimeout()).Disabled(!writable), "timeout")
 		})
-		a.envParamsRows(c, e.ID, writable)
+		a.labeledRow(c, msgEnvParams(), msgEnvParamsHint(), func() {
+			a.paramRows(c, "env-p-"+e.ID, &d.params, writable, ed.errField == "params")
+		})
 
 		if ed.err != "" {
 			ui.Text(c, ed.err).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
@@ -650,60 +624,120 @@ func (a *app) envButtons(c *ui.Context, e config.Environment) {
 	})
 }
 
-// envParamsRows is the form's shared parameters: one key and value per row,
-// a × to drop it, and 添加 for another.
-func (a *app) envParamsRows(c *ui.Context, envID string, writable bool) {
+// envClientRows is the form's clients, in the order they run: each with 编辑
+// and ×, the first marked 默认 and the others 设为默认 to move them first;
+// then 添加客户端 with the clients allowed on the endpoint not listed yet.
+func (a *app) envClientRows(c *ui.Context, envID string, writable bool) {
 	t := c.Theme()
-	d := &a.envEdit.draft
-	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Width(112).Shrink(0).MinHeight(32).Justify(ui.Center).Children(func() {
-			ui.Text(c, msgEnvParams()).FontSize(a.t().Text.Body).TextColor(t.TextMuted).
-				Tooltip(msgEnvParamsHint())
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-			drop := -1
-			for i := range d.params {
-				p := &d.params[i]
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					outline := widget.TextInput(c.Key(fmt.Sprintf("env-pk-%s-%d", envID, i)), a.t(), &p.key).Width(140).
-						Placeholder(msgEnvParamKey()).Label(msgEnvParamKey()).Disabled(!writable)
-					if a.envEdit.errField == "params" {
-						outline.Border(1, t.Danger)
-					}
-					widget.TextInput(c.Key(fmt.Sprintf("env-pv-%s-%d", envID, i)), a.t(), &p.value).Grow(1).MinWidth(0).
-						Placeholder(msgEnvParamValue()).Label(msgEnvParamValue()).Disabled(!writable)
-					if writable && widget.IconButton(c.Key(fmt.Sprintf("env-px-%s-%d", envID, i)), a.t(), msgRemoveEnvParam(), widget.CloseIcon).Clicked() {
-						drop = i
-					}
-				})
-			}
-			if drop >= 0 {
-				d.params = append(d.params[:drop:drop], d.params[drop+1:]...)
-			}
-			if writable {
-				b := widget.QuietButton(c.Key("env-padd-"+envID), a.t(), msgAddEnvParam()).
-					AlignSelf(ui.Start) // 靠左，不被拉成居中的一条
-				b.Children(func() { ui.Text(c, msgAddEnvParam()).TextColor(t.TextMuted) })
-				if b.Clicked() {
-					d.params = append(d.params, envParamDraft{})
+	cfg := a.lib.Cfg
+	ed := &a.envEdit
+	d := &ed.draft
+	a.labeledRow(c, msgEnvClients(), msgEnvClientsHint(), func() {
+		if len(d.clients) == 0 {
+			ui.Text(c, msgEnvNoClients()).TextColor(t.TextMuted).MinHeight(32)
+		}
+		drop, first := -1, -1
+		for i, id := range d.clients {
+			name := clientName(cfg, id)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).MinHeight(32).Children(func() {
+				ui.Text(c, name).SingleLine().Shrink(1).MinWidth(0)
+				if i == 0 {
+					ui.Text(c, msgEnvDefaultClient()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 				}
-			} else if len(d.params) == 0 {
-				ui.Text(c, msgNoValue()).TextColor(t.TextMuted).MinHeight(32)
+				ui.Spacer(c)
+				if writable && i > 0 && widget.QuietButton(c.Key(fmt.Sprintf("env-cl-first-%s-%s", envID, id)), a.t(), msgMakeDefault()).Clicked() {
+					first = i
+				}
+				if widget.QuietButton(c.Key(fmt.Sprintf("env-cl-edit-%s-%s", envID, id)), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
+					a.showClient(id)
+				}
+				if writable && widget.IconButton(c.Key(fmt.Sprintf("env-cl-x-%s-%s", envID, id)), a.t(), msgRemoveEnvClient(name), widget.CloseIcon).Clicked() {
+					drop = i
+				}
+			})
+		}
+		switch {
+		case drop >= 0:
+			d.clients = slices.Delete(slices.Clone(d.clients), drop, drop+1)
+		case first > 0:
+			id := d.clients[first]
+			d.clients = append([]string{id}, slices.Delete(slices.Clone(d.clients), first, first+1)...)
+		}
+		if !writable {
+			return
+		}
+		var items []widget.MenuItem
+		for _, cl := range cfg.Clients {
+			if d.endpoint == "" || !cl.Allows(d.endpoint) || slices.Contains(d.clients, cl.ID) {
+				continue
 			}
-		})
+			id := cl.ID
+			items = append(items, widget.MenuItem{Key: id, Label: cl.DisplayName(), Do: func() {
+				d.clients = append(slices.Clone(d.clients), id)
+			}})
+		}
+		dd := widget.Dropdown(c, a.t(), &ed.menu, "env-cl-add-"+envID, msgAddEnvClient(), items).
+			AlignSelf(ui.Start).Disabled(len(items) == 0).Tooltip(msgAddEnvClientHint())
+		if errOn(ed.errField, "clients") {
+			dd.Border(1, t.Danger)
+		}
 	})
 }
 
+// labeledRow is a form row whose content is several lines: the label, with
+// hint on hover, beside a column fn fills.
+func (a *app) labeledRow(c *ui.Context, label, hint string, fn func()) {
+	t := c.Theme()
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Column(c).Width(112).Shrink(0).MinHeight(32).Justify(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(a.t().Text.Body).TextColor(t.TextMuted).Tooltip(hint)
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(fn)
+	})
+}
+
+// paramRows edits rows: one key and value per row, a × to drop it, and 添加
+// for another. key prefixes the inputs' keys; bad outlines the names.
+func (a *app) paramRows(c *ui.Context, key string, rows *[]paramDraft, writable, bad bool) {
+	t := c.Theme()
+	drop := -1
+	for i := range *rows {
+		p := &(*rows)[i]
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			k := widget.TextInput(c.Key(fmt.Sprintf("%s-k-%d", key, i)), a.t(), &p.key).Width(140).
+				Placeholder(msgParamKey()).Label(msgParamKey()).Disabled(!writable)
+			if bad {
+				k.Border(1, t.Danger)
+			}
+			widget.TextInput(c.Key(fmt.Sprintf("%s-v-%d", key, i)), a.t(), &p.value).Grow(1).MinWidth(0).
+				Placeholder(msgParamValue()).Label(msgParamValue()).Disabled(!writable)
+			if writable && widget.IconButton(c.Key(fmt.Sprintf("%s-x-%d", key, i)), a.t(), msgRemoveParam(), widget.CloseIcon).Clicked() {
+				drop = i
+			}
+		})
+	}
+	if drop >= 0 {
+		*rows = append((*rows)[:drop:drop], (*rows)[drop+1:]...)
+	}
+	if writable {
+		b := widget.QuietButton(c.Key(key+"-add"), a.t(), msgAddParam()).
+			AlignSelf(ui.Start) // 靠左，不被拉成居中的一条
+		b.Children(func() { ui.Text(c, msgAddParam()).TextColor(t.TextMuted) })
+		if b.Clicked() {
+			*rows = append(*rows, paramDraft{})
+		}
+	} else if len(*rows) == 0 {
+		ui.Text(c, msgNoValue()).TextColor(t.TextMuted).MinHeight(32)
+	}
+}
+
 func msgRefsUnknown(err error) string {
-	return "参数集或工作台连接的文件读不出来，看不全谁在用它们，先不删、不收窄允许名单：" + err.Error()
+	return "工作台连接的文件读不出来，看不全谁在用它们，先不删、不收窄允许名单：" + err.Error()
 }
 
 // refsUnknown is why some references into the config cannot be seen: the
-// parameter sets' or the workbench's file failed to load.
+// workbench's file failed to load.
 func (a *app) refsUnknown() error {
-	if a.lib.ParamSetsErr != nil {
-		return a.lib.ParamSetsErr
-	}
 	return a.lib.WorkbenchErr
 }
 

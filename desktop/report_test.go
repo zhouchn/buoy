@@ -121,7 +121,7 @@ func TestSwitchingReportClearsTheDrillDown(t *testing.T) {
 	a.mock = newMockState()
 	a.conn = testConnState(t)
 
-	k := cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
+	k := cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}
 	a.selectedCell = &k
 	a.selectedSeg = &selectedSegment{Cell: k, StepIndex: 0}
 

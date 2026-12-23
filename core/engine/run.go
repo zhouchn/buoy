@@ -3,15 +3,12 @@ package engine
 import (
 	"context"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/mqttx"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
-	"github.com/morn/buoy/core/vars"
 )
 
 // ---------------------------------------------------------------------------
@@ -22,13 +19,6 @@ import (
 type RunOptions struct {
 	EnvIDs []string // 空 = 全部环境
 	Tags   []string // 空 = 全部用例
-	// ParamSets 是本轮要跑的参数集维度。结果是 用例 × 环境 × 参数集 的三维。
-	//
-	// 空切片等价于一个匿名空参数集（ID 为 ""），因此不认识参数集的调用方
-	// 行为与扩维之前完全一致。它取代了原先的 Inputs：参数集必须在同一轮
-	// Run 里展开，否则「同一时刻其他环境/其他参数」这个归因前提不成立，
-	// 取消与并发度也无处定义。
-	ParamSets []paramset.Set
 	// Unlock 是本轮显式解锁的受保护环境 ID。解锁是按环境的：只解锁了 eu-prod，
 	// us-prod 照样挡住。nil 表示一个也没解锁。
 	Unlock []string
@@ -60,6 +50,23 @@ type RunReport struct {
 // Run: multi-target concurrent execution
 // ---------------------------------------------------------------------------
 
+// cellClients are the clients t is run as, each in turn: its clients, or
+// one anonymous run ("") when it lists none.
+func cellClients(t config.Environment) []string {
+	if len(t.Clients) == 0 {
+		return []string{""}
+	}
+	return t.Clients
+}
+
+// clientName is client id's name for results; "" for the anonymous run.
+func (r *Runner) clientName(id string) string {
+	if c, ok := r.Cfg.Client(id); ok {
+		return c.DisplayName()
+	}
+	return id
+}
+
 // Run executes the filtered cases against selected targets concurrently
 // (one goroutine per target, cases serial within each target).
 func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunReport {
@@ -67,11 +74,6 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 
 	targets, missing := r.resolveTargets(o.EnvIDs)
 	cases := s.FilterByTags(o.Tags)
-	sets := o.ParamSets
-	if len(sets) == 0 {
-		// 匿名空参数集：保持「没有参数集」这个调用方的行为不变。
-		sets = []paramset.Set{{}}
-	}
 
 	// Produce error entries for unknown target IDs (user-facing: typo feedback).
 	var missingRuns []CaseRun
@@ -111,17 +113,17 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 			// 消费方按 (TargetID, CaseID) 定位格子，空 CaseID 会长出一条
 			// 用例 id 为空的泳道，而 FailureReport(t, "", n) 永远解析不到它。
 			var currentCaseID string
-			// 同理，panic 时正在跑的那个参数集的 ID 也要带上：格子的键是
-			// (TargetID, CaseID, ParamSetID)，少一维就会错位到别的参数集上。
-			var currentParamSetID string
+			// 同理，panic 时正在跑的那个客户端也要带上：格子的键是
+			// (EnvID, CaseID, Client)，少一维就会错位到别的客户端上。
+			var currentClient string
 			defer func() {
 				if rv := recover(); rv != nil {
 					panicked := CaseRun{
-						EnvID:      t.ID,
-						CaseID:     currentCaseID,
-						ParamSetID: currentParamSetID,
-						EnvLabels:  r.labels(t),
-						EnvName:    t.DisplayName(),
+						EnvID:     t.ID,
+						CaseID:    currentCaseID,
+						Client:    currentClient,
+						EnvLabels: r.labels(t),
+						EnvName:   t.DisplayName(),
 						Connection: ConnResult{
 							EnvID:  t.ID,
 							Status: Error,
@@ -132,7 +134,7 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 					runs = append(runs, panicked)
 					em.emit(Event{
 						Kind: CaseFinished, EnvID: t.ID,
-						CaseID: currentCaseID, ParamSetID: currentParamSetID,
+						CaseID: currentCaseID, Client: currentClient,
 						Case: &panicked,
 					})
 				}
@@ -144,14 +146,9 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 			em.emit(Event{Kind: TargetStarted, EnvID: t.ID})
 			for _, c := range cases {
 				currentCaseID = c.ID
-				// 环境内依旧串行：用例 × 参数集两层都在这一个 goroutine 里跑完。
-				for _, set := range sets {
-					// 参数集没列这个环境：这一格不适用，不跑、不出结果、不发事件。
-					// 它不是「阻塞」——阻塞是想跑而没跑成，不适用是本来就不该跑。
-					if !set.Applies(t.ID) {
-						continue
-					}
-					currentParamSetID = set.ID
+				// 环境内依旧串行：用例 × 客户端两层都在这一个 goroutine 里跑完。
+				for _, clientID := range cellClients(t) {
+					currentClient = clientID
 					// Protection lock: short-circuit before dial.
 					// 没有拨号，所以不发 Connected；但 CaseFinished 必须照发，
 					// 否则 GUI 的这一格永远等不到结果。
@@ -160,13 +157,13 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 						cr = blockedRun(t, c.ID, msgEnvBlocked(t.DisplayName(), c.ID))
 						cr.EnvLabels = r.labels(t)
 					} else {
-						cr = r.runCase(ctx, t, c, set, em)
+						cr = r.runCase(ctx, t, c, clientID, em)
 					}
-					cr.ParamSetID = set.ID
+					cr.Client, cr.ClientName = clientID, r.clientName(clientID)
 					runs = append(runs, cr)
 					em.emit(Event{
 						Kind: CaseFinished, EnvID: t.ID, CaseID: c.ID,
-						ParamSetID: set.ID, Case: &cr,
+						Client: clientID, Case: &cr,
 					})
 				}
 			}
@@ -193,7 +190,7 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 // blockedRun produces a CaseRun for a cell that was deliberately not executed.
 // No network I/O occurs — this is the pre-dial short-circuit.
 //
-// 两种阻塞共用它：受保护环境未解锁，以及该参数集缺必填参数。两者都不是故障，
+// 两种阻塞共用它：受保护环境未解锁，以及这一格缺必填参数。两者都不是故障，
 // 只是「这一格没跑」，所以原因走 Note 而不是 ConnResult.Error；调用方传入
 // note 说明是哪一种。
 func blockedRun(t config.Environment, caseID, note string) CaseRun {
@@ -304,17 +301,16 @@ func (r *Runner) Check(ctx context.Context, targetIDs []string) []ConnResult {
 func (r *Runner) probeTarget(ctx context.Context, t config.Environment) ConnResult {
 	start := time.Now()
 
-	// 巡检没有参数集：用环境的默认客户端。它的 Client ID 或用户名读了参数，
-	// 就渲染不出该用哪个账号；这时只探连通性（匿名），而不是拿模板原文去连。
+	// 巡检用环境的第一个客户端；没有就匿名。遗嘱不带：探一下就断，不该替
+	// 设备发一条掉线消息。
 	var cl *config.Client
-	if c, ok := r.Cfg.Client(t.Client); ok {
-		if strings.Contains(c.Username, "{{") || strings.Contains(c.ClientID, "{{") {
-			c.ClientID, c.Username = "", ""
+	if ids := cellClients(t); ids[0] != "" {
+		if c, ok := r.Cfg.Client(ids[0]); ok {
+			c.Will = nil
+			cl = &c
 		}
-		c.Will = nil
-		cl = &c
 	}
-	p, _ := Compose(r.Cfg.EnvEndpoint(t), cl, vars.Scope{}, t.DisplayName())
+	p := Compose(r.Cfg.EnvEndpoint(t), cl)
 	password := ""
 	if p.Username != "" {
 		pw, err := r.password(*cl)

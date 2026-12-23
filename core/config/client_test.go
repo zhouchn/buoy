@@ -70,6 +70,8 @@ func TestClientValidate(t *testing.T) {
 		{"3.1.1 带 v5 字段", func(c *Client) { c.Protocol = "3.1.1"; c.Session = &SessionParams{ExpirySec: 10} }, "session.expirySec"},
 		{"证书缺私钥", func(c *Client) { c.TLS = &ClientTLS{CertFile: "/c.pem"} }, "keyFile"},
 		{"坏协议", func(c *Client) { c.Protocol = "4" }, "protocol"},
+		{"模板 clientId", func(c *Client) { c.ClientID = "{{params.sn}}-buoy" }, "clientId"},
+		{"模板遗嘱", func(c *Client) { c.Will = &WillParams{Topic: "dev/{{params.sn}}/lwt"} }, "will.topic"},
 	}
 	for _, tc := range cases {
 		c := ok
@@ -81,9 +83,8 @@ func TestClientValidate(t *testing.T) {
 		}
 	}
 	for name, edit := range map[string]func(*Client){
-		"模板 clientId": func(c *Client) { c.ClientID = "{{params.sn}}-buoy" },
-		"匿名":          func(c *Client) { c.Username = "" },
-		"证书成对":        func(c *Client) { c.TLS = &ClientTLS{CertFile: "/c.pem", KeyFile: "/k.pem"} },
+		"匿名":   func(c *Client) { c.Username = "" },
+		"证书成对": func(c *Client) { c.TLS = &ClientTLS{CertFile: "/c.pem", KeyFile: "/k.pem"} },
 	} {
 		c := ok
 		edit(&c)
@@ -99,11 +100,11 @@ func TestClientValidate(t *testing.T) {
 func TestClientRoundTrip(t *testing.T) {
 	eps := testEndpoints()
 	in := []Client{
-		{ID: "dev-a", Name: "设备 A", Protocol: "5", ClientID: "{{params.sn}}-buoy", Username: "u", Password: "enc:v1:xx",
+		{ID: "dev-a", Name: "设备 A", Protocol: "5", ClientID: "SN001-buoy", Username: "u", Password: "enc:v1:xx",
 			TLS:       &ClientTLS{CertFile: "~/c.pem", KeyFile: "~/k.pem"},
-			Will:      &WillParams{Topic: "dev/{{params.sn}}/lwt", QoS: 1},
+			Will:      &WillParams{Topic: "dev/SN001/lwt", QoS: 1},
 			V5:        &V5Params{UserProperties: []KV{{Key: "app", Value: "buoy"}}},
-			Endpoints: []string{"ep-us", "ep-eu"}, Tags: Tags{"biz": "charging"}},
+			Endpoints: []string{"ep-us", "ep-eu"}, Params: map[string]string{"sn": "SN001"}, Tags: Tags{"biz": "charging"}},
 		{ID: "anon", Name: "匿名", Protocol: "3.1.1", Endpoints: []string{"ep-us"}},
 	}
 	dir := t.TempDir()

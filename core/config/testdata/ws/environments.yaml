@@ -3,14 +3,14 @@ clientIdPrefix: "buoy-test"
 environments:
   - id: tgt-a
     endpoint: ep-cn
-    client: device
+    clients: [device]
     params:
       expected_ttl: "300"
       expected_region: cn
       topicPrefix: cn
   - id: tgt-b
     endpoint: ep-eu
-    client: ops-eu
+    clients: [ops-eu]
     params:
       expected_ttl: "600"
       expected_region: eu

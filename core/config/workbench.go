@@ -56,9 +56,6 @@ type WorkbenchConn struct {
 	// Client is who it connects as; "" connects anonymously.
 	Client   string `yaml:"client,omitempty"`
 	Endpoint string `yaml:"endpoint"`
-	// Scope is the environment and parameter set a client with templates is
-	// rendered for; nil when it has none.
-	Scope *WorkbenchScope `yaml:"scope,omitempty"`
 	// ClientID is the MQTT client ID made on first connect when the client
 	// leaves it empty, kept so that it stays the same and two workbench
 	// connections do not take each other's session.
@@ -68,12 +65,6 @@ type WorkbenchConn struct {
 	// Subscriptions are what the 工作台 subscribes to on connecting, in the
 	// order shown.
 	Subscriptions []Subscription `yaml:"subscriptions,omitempty"`
-}
-
-// WorkbenchScope names what a client's templates are rendered with.
-type WorkbenchScope struct {
-	Env string `yaml:"env"`
-	Set string `yaml:"set,omitempty"`
 }
 
 // Subscription is one row of a connection's subscriptions. A paused one is

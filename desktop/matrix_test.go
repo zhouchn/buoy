@@ -7,6 +7,7 @@ import (
 	"github.com/morn/buoy/core/plan"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,28 +22,19 @@ import (
 	_ "github.com/morn/buoy/core/verify"
 )
 
-// matrixLibrary writes a library with three cases and two parameter sets,
-// so the matrix has a non-trivial row set (3 × 2 = 6 rows) and two targets in
-// different regions.
+// matrixLibrary writes a library with three cases and two environments in
+// different regions, each tested as clients cl-a (常规设备) and cl-b (边界
+// 设备) in turn: 3 rows × 4 columns.
 func matrixLibrary(t *testing.T) *Library {
 	t.Helper()
 	dir := t.TempDir()
 
 	writeConfig(t, dir, config.Config{DefaultTimeoutMS: 5000},
-		testEnv{ID: "alpha", Host: "broker-alpha.local", Port: 1883, Protocol: "5", Tags: config.Tags{"region": "欧洲"}},
-		testEnv{ID: "beta", Host: "broker-beta.local", Port: 1883, Protocol: "3.1.1", Tags: config.Tags{"region": "亚洲"}})
-
-	writeFile(t, filepath.Join(dir, "paramsets.yaml"), `
-param_sets:
-  - id: set-a
-    name: 常规参数
-    params:
-      freq: "440"
-  - id: set-b
-    name: 边界参数
-    params:
-      freq: "0"
-`)
+		testEnv{ID: "alpha", Host: "broker-alpha.local", Port: 1883, Tags: config.Tags{"region": "欧洲"}},
+		testEnv{ID: "beta", Host: "broker-beta.local", Port: 1883, Tags: config.Tags{"region": "亚洲"}})
+	testEnvsAs(t, dir,
+		config.Client{ID: "cl-a", Name: "常规设备", Protocol: "5", Params: map[string]string{"freq": "440"}},
+		config.Client{ID: "cl-b", Name: "边界设备", Protocol: "3.1.1", Params: map[string]string{"freq": "0"}})
 
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
@@ -90,43 +82,70 @@ cases:
 	return lib
 }
 
-// TestBuildMatrixRowsAreCasesTimesParamSets: 3 用例 × 2 参数集 → 6 行，顺序
-// 稳定（用例外层、参数集内层）。一维都不压：两个参数集下的同一用例是两行，
-// 不是一行里被覆盖掉的两个结果。
-func TestBuildMatrixRowsAreCasesTimesParamSets(t *testing.T) {
+// TestBuildMatrixColumnsAreEnvsTimesClients: 3 用例 → 3 行；2 环境 × 各自的
+// 2 个客户端 → 4 列，顺序稳定（环境外层、客户端按环境里列的顺序）。一维都不
+// 压：两个客户端下的同一格是两格，不是一格里被覆盖掉的两个结果。
+func TestBuildMatrixColumnsAreEnvsTimesClients(t *testing.T) {
 	lib := matrixLibrary(t)
 
 	m := buildMatrix(lib, plan.All(), nil)
 
-	if len(m.Rows) != 6 {
-		t.Fatalf("rows = %d, want 6; got %+v", len(m.Rows), m.Rows)
-	}
-	want := []cellKey{
-		{CaseID: "c1", ParamSetID: "set-a"},
-		{CaseID: "c1", ParamSetID: "set-b"},
-		{CaseID: "c2", ParamSetID: "set-a"},
-		{CaseID: "c2", ParamSetID: "set-b"},
-		{CaseID: "c3", ParamSetID: "set-a"},
-		{CaseID: "c3", ParamSetID: "set-b"},
-	}
-	for i, w := range want {
-		got := m.Rows[i]
-		if got.CaseID != w.CaseID || got.ParamSetID != w.ParamSetID {
-			t.Errorf("row %d = (%s, %s), want (%s, %s)",
-				i, got.CaseID, got.ParamSetID, w.CaseID, w.ParamSetID)
-		}
+	if len(m.Rows) != 3 || m.Rows[0].CaseID != "c1" || m.Rows[2].CaseID != "c3" {
+		t.Fatalf("rows = %+v, want c1 c2 c3", m.Rows)
 	}
 	if len(m.Envs) != 2 || m.Envs[0].ID != "alpha" || m.Envs[1].ID != "beta" {
 		t.Errorf("targets = %+v, want alpha then beta", m.Envs)
 	}
-	// Rebuilding gives the same order: the row set is not map iteration.
-	again := buildMatrix(lib, plan.All(), nil)
-	for i := range m.Rows {
-		if again.Rows[i].CaseID != m.Rows[i].CaseID ||
-			again.Rows[i].ParamSetID != m.Rows[i].ParamSetID ||
-			again.Rows[i].Label != m.Rows[i].Label {
-			t.Fatalf("row %d unstable: %+v vs %+v", i, m.Rows[i], again.Rows[i])
+	want := []matrixCol{{"alpha", "cl-a"}, {"alpha", "cl-b"}, {"beta", "cl-a"}, {"beta", "cl-b"}}
+	if !slices.Equal(m.Cols, want) {
+		t.Fatalf("cols = %+v, want %+v", m.Cols, want)
+	}
+	for _, r := range m.Rows {
+		if len(r.Cells) != 4 {
+			t.Errorf("row %s has %d cells, want 4", r.CaseID, len(r.Cells))
 		}
+	}
+}
+
+// 一格 = (用例, 环境, 客户端)：B 跑完的 CaseFinished 落在 B 那一格，A 那一格
+// 还是待定。
+func TestCaseFinishedLandsOnItsClientsCell(t *testing.T) {
+	lib := matrixLibrary(t)
+	a := &app{lib: lib, section: "reports"}
+	a.beginRun()
+	cr := engine.CaseRun{EnvID: "alpha", CaseID: "c1", Client: "cl-b", Status: engine.Fail}
+	a.onRunEvent(engine.Event{Kind: engine.CaseFinished, EnvID: "alpha", CaseID: "c1", Client: "cl-b", Case: &cr})
+	a.drainRun()
+	m := matrixFromCells(lib, plan.All(), a.cells)
+	row := m.Rows[0]
+	if got := row.Cells[matrixCol{"alpha", "cl-b"}].Status; got != engine.Fail {
+		t.Errorf("B 那一格 = %q, want 失败", got)
+	}
+	if got := row.Cells[matrixCol{"alpha", "cl-a"}].Status; got != "" {
+		t.Errorf("A 那一格 = %q, 应仍待定", got)
+	}
+}
+
+// 有环境分了列时，列头下面一行写出各列的客户端；只有一个客户端的环境就是
+// 普通的一列，不写。
+func TestMatrixLabelsSplitColumnsWithClient(t *testing.T) {
+	lib := matrixLibrary(t)
+	lib.Cfg.Environments[1].Clients = []string{"cl-a"}
+	a := &app{lib: lib, section: "reports"}
+	tt := ui.NewTester(a.view, 1400, 700)
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == "常规设备" {
+			n++
+		}
+	}
+	if !slices.Contains(tt.Texts(), msgClientsRow()) || n != 1 || !slices.Contains(tt.Texts(), "边界设备") {
+		t.Errorf("alpha 的两列应各写客户端，beta 只有一列不写: 常规设备×%d; %q", n, tt.Texts())
+	}
+	lib.Cfg.Environments[0].Clients = []string{"cl-a"}
+	tt.Frame()
+	if slices.Contains(tt.Texts(), msgClientsRow()) || slices.Contains(tt.Texts(), "常规设备") {
+		t.Errorf("没有环境分列时不该有客户端一行: %q", tt.Texts())
 	}
 }
 
@@ -171,7 +190,7 @@ func TestMatrixShowsBlockedReasonOnHoverText(t *testing.T) {
 	a := &app{lib: lib, section: "reports"}
 	const note = "环境受保护，未解锁"
 	a.cells = map[cellKey]cellState{
-		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {
+		{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}: {
 			Status: engine.Blocked,
 			Note:   note,
 		},
@@ -190,8 +209,8 @@ func TestMatrixVocabularyHasNoProtocolJargon(t *testing.T) {
 	lib := matrixLibrary(t)
 	a := &app{lib: lib, section: "reports"}
 	a.cells = map[cellKey]cellState{
-		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {Status: engine.Pass},
-		{CaseID: "c2", ParamSetID: "set-b", EnvID: "beta"}:  {Status: engine.Blocked, Note: "缺少必填参数 freq"},
+		{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}: {Status: engine.Pass},
+		{CaseID: "c2", Client: "cl-b", EnvID: "beta"}:  {Status: engine.Blocked, Note: "缺少必填参数 freq"},
 	}
 
 	tt := ui.NewTester(a.view, 1200, 700)

@@ -41,11 +41,11 @@ func msgTabStructured() string { return "结构" }
 func msgTabHex() string        { return "十六进制" }
 func msgTabText() string       { return "文本" }
 
-// msgParamSetContext marks which parameter set a cross-target conclusion holds
-// under. 参数集是结论的前提，不是结论的一部分——core/report 的文案刻意不提它，
-// 因为同一句话在另一个参数集下可能根本不成立。标明它是呈现层的事。
-func msgParamSetContext(name string) string {
-	return fmt.Sprintf("（参数集：%s）", name)
+// msgClientContext marks which client a cross-target conclusion holds
+// under. 客户端是结论的前提，不是结论的一部分——core/report 的文案刻意不提它，
+// 因为同一句话换一台设备可能根本不成立。标明它是呈现层的事。
+func msgClientContext(name string) string {
+	return fmt.Sprintf("（客户端：%s）", name)
 }
 
 func msgDetailHeader(stepName string, st engine.Status) string {
@@ -178,25 +178,6 @@ func textView(raw []byte) string {
 // Cross-target divergence lookup
 // ---------------------------------------------------------------------------
 
-// paramSetName is the name the user gave a parameter set, falling back to its
-// ID. 匿名参数集（没有定义参数集）没有名字，也没有上下文可标。
-func (a *app) paramSetName(id string) string {
-	if id == "" {
-		return ""
-	}
-	if a.lib != nil {
-		for _, ps := range a.lib.ParamSets {
-			if ps.ID == id {
-				if ps.Name != "" {
-					return ps.Name
-				}
-				return ps.ID
-			}
-		}
-	}
-	return id
-}
-
 // ---------------------------------------------------------------------------
 // View
 // ---------------------------------------------------------------------------
@@ -237,7 +218,7 @@ func (a *app) detailView(c *ui.Context, rep reportView, k cellKey, stepIndex int
 func (rep reportView) findRun(k cellKey) *engine.CaseRun {
 	for i := range rep.Runs {
 		r := &rep.Runs[i]
-		if r.CaseID == k.CaseID && r.ParamSetID == k.ParamSetID && r.EnvID == k.EnvID {
+		if runCell(*r) == k {
 			return r
 		}
 	}
@@ -297,13 +278,13 @@ func (a *app) detailHeader(c *ui.Context, rep reportView, k cellKey, stepIndex i
 // clipboard — the same Markdown the CLI produces, 同一时刻
 // 其他环境那一行包含在内。
 //
-// ParamSetID 必须是这一格的参数集：同一个 (环境, 用例) 在一份报告里每个参数集
-// 出现一次，传空串会一条都匹配不上，而不是「宽松一点」。
+// Client 必须是这一格的客户端：同一个 (环境, 用例) 在一份报告里每个客户端
+// 出现一次，传错了会一条都匹配不上，而不是「宽松一点」。
 func (a *app) copyFailureMarkdown(c *ui.Context, k cellKey, stepIndex int) {
 	if a.api == nil {
 		return
 	}
-	md, err := a.api.FailureReport(k.EnvID, k.CaseID, k.ParamSetID, stepIndex)
+	md, err := a.api.FailureReport(k.EnvID, k.CaseID, k.Client, stepIndex)
 	if err != nil {
 		// 失败时不写剪贴板：交出一句错误文案，比让用户把它粘进缺陷单更好。
 		a.detailCopyNote = err.Error()
@@ -432,10 +413,10 @@ func (a *app) divergenceLine(c *ui.Context, k cellKey, stepIndex int) {
 		return
 	}
 	d := report.Match(a.api.divergences(), report.Selection{
-		EnvID:      k.EnvID,
-		CaseID:     k.CaseID,
-		ParamSetID: k.ParamSetID,
-		StepIndex:  stepIndex,
+		EnvID:     k.EnvID,
+		CaseID:    k.CaseID,
+		Client:    k.Client,
+		StepIndex: stepIndex,
 	})
 	if d == nil {
 		return
@@ -451,8 +432,9 @@ func (a *app) divergenceLine(c *ui.Context, k cellKey, stepIndex int) {
 		// 星号只会让用户看见星号，所以这里按中文排版用全角冒号。
 		ui.Text(c, report.CrossTargetLabel()+"："+report.CrossTargetLine(d)).
 			FontSize(a.t().Text.Meta)
-		if name := a.paramSetName(d.ParamSetID); name != "" {
-			ui.Text(c, msgParamSetContext(name)).
+		// 匿名那一遍没有设备可标。
+		if d.Client != "" && a.lib != nil {
+			ui.Text(c, msgClientContext(clientName(a.lib.Cfg, d.Client))).
 				SingleLine().FontSize(a.t().Text.Meta).TextColor(th.TextMuted)
 		}
 	})

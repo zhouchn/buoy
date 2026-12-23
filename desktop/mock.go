@@ -42,8 +42,7 @@ type mockCase struct {
 // engine.Summarize，和真实那一轮一模一样。写死一组好看的数字，再在旁边画一张
 // 对不上的矩阵，正是这个骨架文件存在的意义所要防的那种假。
 type mockReport struct {
-	When     string
-	ParamSet string
+	When string
 	// shape 决定这份报告里哪几格是红的。写死而不是随机：同一份报告反复点开
 	// 必须是同一张矩阵，否则没法拿它判断界面。
 	shape mockShape
@@ -92,9 +91,9 @@ var mockCases = []mockCase{
 }
 
 var mockReports = []mockReport{
-	{When: "2026-11-17 14:02:11", ParamSet: "全部", shape: shapeOneRegionDown},
-	{When: "2026-11-17 09:41:50", ParamSet: "设备 SN123 · 固件 2.1", shape: shapeOneCaseSlow},
-	{When: "2026-11-16 18:20:03", ParamSet: "全部", shape: shapeProtectedBlocked},
+	{When: "2026-11-17 14:02:11", shape: shapeOneRegionDown},
+	{When: "2026-11-17 09:41:50", shape: shapeOneCaseSlow},
+	{When: "2026-11-16 18:20:03", shape: shapeProtectedBlocked},
 }
 
 // --- 假状态 ---------------------------------------------------------------
@@ -266,27 +265,27 @@ func (a *app) mockCaseYAML(c *ui.Context, mc mockCase) {
 //
 // 假存档都当作「全部」那个计划跑出来的。
 //
-// 行列直接取 matrixFromCells(lib, 全部, nil)：矩阵的形状（哪些用例 × 哪些参数集、
-// 列怎么按区域排）只有那一处定义，在这儿照着再写一遍迟早和它分叉。
+// 行列直接取 matrixFromCells(lib, 全部, nil)：矩阵的形状（哪些用例、哪些环境 ×
+// 客户端、列怎么按区域排）只有那一处定义，在这儿照着再写一遍迟早和它分叉。
 func (a *app) archivedReports() []reportView {
 	if a.lib == nil {
 		return nil
 	}
 	all := plan.All()
 	m := matrixFromCells(a.lib, all, nil)
-	if len(m.Rows) == 0 || len(m.Envs) == 0 {
+	if len(m.Rows) == 0 || len(m.Cols) == 0 {
 		return nil
 	}
 	out := make([]reportView, 0, len(mockReports))
 	for _, r := range mockReports {
 		var runs []engine.CaseRun
 		for ri, row := range m.Rows {
-			for ci, tg := range m.Envs {
+			for ci, col := range m.Cols {
 				runs = append(runs, engine.CaseRun{
-					CaseID:     row.CaseID,
-					ParamSetID: row.ParamSetID,
-					EnvID:      tg.ID,
-					Status:     r.shape.statusAt(ri, ci, len(m.Envs)),
+					CaseID: row.CaseID,
+					EnvID:  col.EnvID,
+					Client: col.Client,
+					Status: r.shape.statusAt(ri, ci, len(m.Cols)),
 				})
 			}
 		}

@@ -21,40 +21,40 @@ import (
 // caseFinished builds the event the engine emits when one cell has a verdict.
 // The CaseRun is the very value the final report will carry, which is what
 // the engine does too — the desktop layer never invents a second shape.
-func caseFinished(targetID, caseID, setID string, st engine.Status, note string) engine.Event {
+func caseFinished(targetID, caseID, client string, st engine.Status, note string) engine.Event {
 	cr := engine.CaseRun{
-		EnvID:      targetID,
-		CaseID:     caseID,
-		ParamSetID: setID,
-		Status:     st,
-		Note:       note,
+		EnvID:  targetID,
+		CaseID: caseID,
+		Client: client,
+		Status: st,
+		Note:   note,
 	}
 	return engine.Event{
-		Kind:       engine.CaseFinished,
-		EnvID:      targetID,
-		CaseID:     caseID,
-		ParamSetID: setID,
-		Case:       &cr,
+		Kind:   engine.CaseFinished,
+		EnvID:  targetID,
+		CaseID: caseID,
+		Client: client,
+		Case:   &cr,
 	}
 }
 
 // TestCellsLightUpOnCaseFinished: a CaseFinished lights exactly its own cell.
 // 「未收到事件的格仍是零值」是这条测试的要害：顺手把同一行、同一列或同一个
-// 参数集的其它格一起填掉，等于凭空给出一个没人跑过的结论。
+// 客户端的其它格一起填掉，等于凭空给出一个没人跑过的结论。
 func TestCellsLightUpOnCaseFinished(t *testing.T) {
 	lib := matrixLibrary(t)
 	a := &app{lib: lib, section: "reports"}
 
 	a.beginRun()
 	a.onRunEvent(engine.Event{Kind: engine.TargetStarted, EnvID: "alpha"})
-	a.onRunEvent(caseFinished("alpha", "c1", "set-a", engine.Fail, ""))
-	a.onRunEvent(caseFinished("beta", "c2", "set-b", engine.Blocked, "缺少必填参数 freq"))
+	a.onRunEvent(caseFinished("alpha", "c1", "cl-a", engine.Fail, ""))
+	a.onRunEvent(caseFinished("beta", "c2", "cl-b", engine.Blocked, "缺少必填参数 freq"))
 	a.onRunEvent(engine.Event{Kind: engine.TargetFinished, EnvID: "alpha"})
 	a.drainRun()
 
 	lit := map[cellKey]cellState{
-		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {Status: engine.Fail},
-		{CaseID: "c2", ParamSetID: "set-b", EnvID: "beta"}: {
+		{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}: {Status: engine.Fail},
+		{CaseID: "c2", Client: "cl-b", EnvID: "beta"}: {
 			Status: engine.Blocked, Note: "缺少必填参数 freq",
 		},
 	}
@@ -71,12 +71,12 @@ func TestCellsLightUpOnCaseFinished(t *testing.T) {
 	// Every other cell of the matrix is still the pending zero value.
 	m := matrixFromCells(lib, plan.All(), a.cells)
 	for _, row := range m.Rows {
-		for _, tgt := range m.Envs {
-			k := cellKey{CaseID: row.CaseID, ParamSetID: row.ParamSetID, EnvID: tgt.ID}
+		for _, col := range m.Cols {
+			k := col.cell(row.CaseID)
 			if _, isLit := lit[k]; isLit {
 				continue
 			}
-			if st := row.Cells[tgt.ID]; st.Status != "" || st.Note != "" {
+			if st := row.Cells[col]; st.Status != "" || st.Note != "" {
 				t.Errorf("cell %+v was filled in without an event: %+v", k, st)
 			}
 		}
@@ -102,8 +102,8 @@ func TestCancelMidRunKeepsFinishedCells(t *testing.T) {
 	if !a.running {
 		t.Fatal("beginRun did not mark the run as running")
 	}
-	a.onRunEvent(caseFinished("alpha", "c1", "set-a", engine.Pass, ""))
-	a.onRunEvent(caseFinished("beta", "c1", "set-a", engine.Timeout, ""))
+	a.onRunEvent(caseFinished("alpha", "c1", "cl-a", engine.Pass, ""))
+	a.onRunEvent(caseFinished("beta", "c1", "cl-a", engine.Timeout, ""))
 	a.drainRun()
 
 	a.cancelRun()
@@ -112,8 +112,8 @@ func TestCancelMidRunKeepsFinishedCells(t *testing.T) {
 		t.Error("running is still true after cancelRun")
 	}
 	kept := map[cellKey]engine.Status{
-		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: engine.Pass,
-		{CaseID: "c1", ParamSetID: "set-a", EnvID: "beta"}:  engine.Timeout,
+		{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}: engine.Pass,
+		{CaseID: "c1", Client: "cl-a", EnvID: "beta"}:  engine.Timeout,
 	}
 	for k, want := range kept {
 		if got := a.cells[k].Status; got != want {
@@ -122,12 +122,12 @@ func TestCancelMidRunKeepsFinishedCells(t *testing.T) {
 	}
 	m := matrixFromCells(lib, plan.All(), a.cells)
 	for _, row := range m.Rows {
-		for _, tgt := range m.Envs {
-			k := cellKey{CaseID: row.CaseID, ParamSetID: row.ParamSetID, EnvID: tgt.ID}
+		for _, col := range m.Cols {
+			k := col.cell(row.CaseID)
 			if _, isKept := kept[k]; isKept {
 				continue
 			}
-			if st := row.Cells[tgt.ID]; st.Status == engine.Pass {
+			if st := row.Cells[col]; st.Status == engine.Pass {
 				t.Errorf("cell %+v was never run but reads as 通过", k)
 			}
 		}
@@ -159,18 +159,17 @@ func TestRunButtonBecomesCancelWhileRunning(t *testing.T) {
 }
 
 // TestReloadClearsCells: 重新载入把旧数据跑出来的结论全部清空。reload 用
-// 结构体整体重建来保证这一点，这条测试守住它。选择（计划、参数集）按 ID
-// 带过去，解锁不带。
+// 结构体整体重建来保证这一点，这条测试守住它。选择（计划）按 ID 带过去，
+// 解锁不带。
 func TestReloadClearsCells(t *testing.T) {
 	lib := matrixLibrary(t)
 	a := &app{lib: lib, section: "reports", api: &API{}}
 	a.cells = map[cellKey]cellState{
-		{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {Status: engine.Pass},
+		{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}: {Status: engine.Pass},
 	}
 	a.runs = []engine.CaseRun{{CaseID: "c1", Status: engine.Pass}}
 	a.summary = engine.Summary{Total: 1, Passed: 1}
 	a.running = true
-	a.selectedSets = map[string]bool{"set-a": true}
 	a.unlocked = map[string]bool{"alpha": true}
 
 	a.selectedPlan = "smoke"
@@ -188,9 +187,6 @@ func TestReloadClearsCells(t *testing.T) {
 	}
 	if a.running {
 		t.Error("running survived the reload")
-	}
-	if !a.selectedSets["set-a"] {
-		t.Errorf("selectedSets lost on reload: %+v", a.selectedSets)
 	}
 	if a.selectedPlan != "smoke" {
 		t.Errorf("selectedPlan lost on reload: %q", a.selectedPlan)
@@ -216,19 +212,11 @@ func TestStartRunLightsEveryCellAgainstLiveBroker(t *testing.T) {
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// 必填参数只有 set-a 给得出来：set-b 那一格必须是阻塞灰，而整轮其余格
-	// 照常跑完。这正是规格对「某个参数集缺必填参数」的要求。
-	writeFile(t, filepath.Join(dir, "paramsets.yaml"), `
-param_sets:
-  - id: set-a
-    name: 常规参数
-    params:
-      hz: "440"
-  - id: set-b
-    name: 空参数
-    params:
-      other: "x"
-`)
+	// 必填参数只有 cl-a 给得出来：cl-b 那一格必须是阻塞灰，而整轮其余格
+	// 照常跑完。这正是规格对「某个客户端缺必填参数」的要求。
+	testEnvsAs(t, dir,
+		config.Client{ID: "cl-a", Name: "常规设备", Protocol: "5", Params: map[string]string{"hz": "440"}},
+		config.Client{ID: "cl-b", Name: "空设备", Protocol: "5", Params: map[string]string{"other": "x"}})
 	writeFile(t, filepath.Join(suitesDir, "beacon.yaml"), `
 name: beacon
 cases:
@@ -276,11 +264,11 @@ cases:
 	}
 
 	want := map[cellKey]engine.Status{
-		{CaseID: "ok", ParamSetID: "set-a", EnvID: "good"}:        engine.Pass,
-		{CaseID: "ok", ParamSetID: "set-a", EnvID: "unreachable"}: engine.Error,
+		{CaseID: "ok", Client: "cl-a", EnvID: "good"}:        engine.Pass,
+		{CaseID: "ok", Client: "cl-a", EnvID: "unreachable"}: engine.Error,
 		// 缺必填参数的那一格阻塞，而不是整轮拒绝启动。
-		{CaseID: "ok", ParamSetID: "set-b", EnvID: "good"}:        engine.Blocked,
-		{CaseID: "ok", ParamSetID: "set-b", EnvID: "unreachable"}: engine.Blocked,
+		{CaseID: "ok", Client: "cl-b", EnvID: "good"}:        engine.Blocked,
+		{CaseID: "ok", Client: "cl-b", EnvID: "unreachable"}: engine.Blocked,
 	}
 	for k, st := range want {
 		got := a.cells[k]
@@ -290,7 +278,7 @@ cases:
 	}
 	// A blocked cell without its reason is indistinguishable from one nobody
 	// looked at.
-	if note := a.cells[cellKey{CaseID: "ok", ParamSetID: "set-b", EnvID: "good"}].Note; note == "" {
+	if note := a.cells[cellKey{CaseID: "ok", Client: "cl-b", EnvID: "good"}].Note; note == "" {
 		t.Error("blocked cell carries no reason")
 	}
 	if a.summary.Total != len(want) || a.summary.Passed != 1 || a.summary.Blocked != 2 {

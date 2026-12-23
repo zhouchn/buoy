@@ -46,8 +46,8 @@ func TestReproNoteFollowsCell(t *testing.T) {
 		{Name: "上报", Status: engine.Pass},
 		{Name: "取配置", Status: engine.Fail},
 	}, engine.Fail)
-	k2 := cellKey{CaseID: "c1", ParamSetID: "s1", EnvID: "beta"}
-	a.runs = append(a.runs, engine.CaseRun{EnvID: "beta", CaseID: "c1", ParamSetID: "s1", Status: engine.Fail,
+	k2 := cellKey{CaseID: "c1", EnvID: "beta", Client: "cl-a"}
+	a.runs = append(a.runs, engine.CaseRun{EnvID: "beta", CaseID: "c1", Client: "cl-a", Status: engine.Fail,
 		Steps: []engine.StepRun{{Name: "上报", Status: engine.Fail}}})
 	a.cells[k2] = cellState{Status: engine.Fail}
 	a.selectedCell = &k

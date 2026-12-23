@@ -9,6 +9,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/core/suite"
 )
 
@@ -35,7 +36,7 @@ plans:
 	return lib, warnings
 }
 
-// 计划框定矩阵：行只有计划里的用例（× 参数集），列只有计划里的环境。
+// 计划框定矩阵：行只有计划里的用例，列只有计划里的环境（× 它的客户端）。
 func TestPlanScopesTheMatrix(t *testing.T) {
 	lib, _ := planLibrary(t)
 	smoke, ok := lib.FindPlan("smoke")
@@ -43,8 +44,8 @@ func TestPlanScopesTheMatrix(t *testing.T) {
 		t.Fatal("smoke 没载入")
 	}
 	m := matrixFromCells(lib, smoke, nil)
-	if len(m.Rows) != 2 {
-		t.Errorf("rows = %d, want 2 (c1 × 2 个参数集)", len(m.Rows))
+	if len(m.Rows) != 1 || len(m.Cols) != 2 {
+		t.Errorf("rows %d cols %d, want 1 × 2 (alpha × 2 个客户端)", len(m.Rows), len(m.Cols))
 	}
 	for _, r := range m.Rows {
 		if r.CaseID != "c1" {
@@ -162,11 +163,11 @@ func TestIdleMatrixShowsPreflight(t *testing.T) {
 	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
-	want := msgPlanPreflight(1, 2, 1, 2)
+	want := msgPlanPreflight(1, 1, 2, 2)
 	if !tt.HasText(want) {
 		t.Fatalf("缺少预检 %q; texts %q", want, tt.Texts())
 	}
-	a.cells = map[cellKey]cellState{{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {Status: engine.Pass}}
+	a.cells = map[cellKey]cellState{{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}: {Status: engine.Pass}}
 	tt.Frame()
 	if tt.HasText(want) {
 		t.Errorf("跑过之后还显示预检; texts %q", tt.Texts())
@@ -200,5 +201,34 @@ func TestPlanListLockedWhileRunning(t *testing.T) {
 	tt.Frame()
 	if a.selectedPlan != "" {
 		t.Errorf("运行中换了计划: selectedPlan = %q", a.selectedPlan)
+	}
+}
+
+// 预检按格数：每个环境的每个客户端各一列；必填参数由客户端或环境共用参数
+// 给出就不算阻塞，两边都没给的那一列才算。
+func TestPlanPreflightIsPerClient(t *testing.T) {
+	lib := testLibrary(t)
+	for _, s := range lib.Suites {
+		for i := range s.Cases {
+			s.Cases[i].Inputs = []suite.Input{{Name: "sn", Label: "sn", Required: true}}
+		}
+	}
+	cfg := lib.Cfg
+	cfg.Clients[0].Params = map[string]string{"sn": "SN1"}           // cl-v5，alpha 的默认
+	cfg.Environments[1].Params = map[string]string{"sn": "FROM-ENV"} // beta
+	cfg.Clients = append(cfg.Clients, config.Client{ID: "cl-bare", Protocol: "5", Endpoints: []string{"ep-alpha"}})
+	cfg.Environments[0].Clients = append(cfg.Environments[0].Clients, "cl-bare")
+	cases := len(lib.PlanCases(plan.All()))
+	a := &app{lib: lib, section: "reports"}
+	a.mock = newMockState()
+	a.conn = testConnState(t)
+	tt := ui.NewTester(a.view, 1200, 700)
+	// alpha × (cl-v5, cl-bare) + beta × cl-v311 = 3 列
+	if want := msgPlanPreflight(cases, 2, 3, 3*cases); !tt.HasText(want) {
+		t.Errorf("缺少预检 %q; texts %q", want, tt.Texts())
+	}
+	// 只有 alpha 上的 cl-bare 那一列缺 sn。
+	if want := msgPlanPreflightBlocked(cases); !tt.HasText(want) {
+		t.Errorf("缺少阻塞提示 %q; texts %q", want, tt.Texts())
 	}
 }

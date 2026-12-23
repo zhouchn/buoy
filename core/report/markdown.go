@@ -41,15 +41,15 @@ func msgStepRef(name string, index int) string {
 // cell plus a step inside it. StepIndex == -1 denotes a connection-layer
 // failure for that cell.
 //
-// ParamSetID 是格子键的一部分，不是可选的过滤条件：同一个 (环境, 用例) 在一份
-// 报告里会出现 N 次，每个参数集一次。少了它就只能取第一条匹配——用户点开参数集
-// b 那一格，复制走的是参数集 a 的失败。匿名参数集（调用方没传参数集）的 ID 是
-// 空串，正好对上 engine.CaseRun.ParamSetID 的同一约定。
+// Client 是格子键的一部分，不是可选的过滤条件：同一个 (环境, 用例) 在一份
+// 报告里会出现 N 次，每个客户端一次。少了它就只能取第一条匹配——用户点开客户端
+// b 那一格，复制走的是客户端 a 的失败。匿名客户端（调用方没传客户端）的 ID 是
+// 空串，正好对上 engine.CaseRun.Client 的同一约定。
 type Selection struct {
-	EnvID      string
-	CaseID     string
-	ParamSetID string
-	StepIndex  int // -1 = connection-layer failure
+	EnvID     string
+	CaseID    string
+	Client    string
+	StepIndex int // -1 = connection-layer failure
 }
 
 // ---------------------------------------------------------------------------
@@ -61,7 +61,7 @@ type Selection struct {
 // pre-computed cross-target divergence conclusions. Returns ("", false) when
 // the selection does not match any case/step in the report.
 func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bool) {
-	cr := findCase(rep, sel.EnvID, sel.CaseID, sel.ParamSetID)
+	cr := findCase(rep, sel.EnvID, sel.CaseID, sel.Client)
 	if cr == nil {
 		return "", false
 	}
@@ -191,10 +191,10 @@ func compactBody(m *message.Message) string {
 // lookup helpers
 // ---------------------------------------------------------------------------
 
-func findCase(rep engine.RunReport, targetID, caseID, paramSetID string) *engine.CaseRun {
+func findCase(rep engine.RunReport, targetID, caseID, client string) *engine.CaseRun {
 	for i := range rep.Cases {
 		c := &rep.Cases[i]
-		if c.EnvID == targetID && c.CaseID == caseID && c.ParamSetID == paramSetID {
+		if c.EnvID == targetID && c.CaseID == caseID && c.Client == client {
 			return c
 		}
 	}
@@ -214,9 +214,9 @@ func Match(divs []Divergence, sel Selection) *Divergence {
 			continue
 		}
 		// Connection-layer divergences (StepIndex == -1) have empty CaseID
-		// because they are target-wide, not case-specific. 参数集不在豁免之列：
-		// 结论只在它成立的那个参数集里成立。
-		if d.ParamSetID != sel.ParamSetID {
+		// because they are target-wide, not case-specific. 客户端不在豁免之列：
+		// 结论只在它成立的那个客户端里成立。
+		if d.Client != sel.Client {
 			continue
 		}
 		if sel.StepIndex != -1 && d.CaseID != sel.CaseID {

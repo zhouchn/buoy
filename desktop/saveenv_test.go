@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -39,7 +40,7 @@ func TestSaveAsEnvAppliesRewritesAndOpensDrawer(t *testing.T) {
 		t.Fatalf("应多一个环境: %d → %d", before, len(envs))
 	}
 	e := envs[len(envs)-1]
-	if e.Endpoint != "ep-lab" || e.Client != "cl-lab" || e.Name != "实验室" {
+	if e.Endpoint != "ep-lab" || !slices.Equal(e.Clients, []string{"cl-lab"}) || e.Name != "实验室" {
 		t.Errorf("新环境 %+v", e)
 	}
 	if a.section != "reports" || a.drawerEnv != e.ID {
@@ -74,7 +75,7 @@ func TestSaveAsEnvOnlyForNonEnvSessions(t *testing.T) {
 	if !tt.HasText(msgSaveAsEnv()) {
 		t.Errorf("临时会话应有「存成环境」: %q", tt.Texts())
 	}
-	if blocked := a.openInWorkbench("alpha", "s1"); blocked != "" {
+	if blocked := a.openInWorkbench("alpha", "cl-v5"); blocked != "" {
 		t.Fatal(blocked)
 	}
 	tt.Frame()

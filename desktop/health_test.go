@@ -14,7 +14,6 @@ import (
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx/testbroker"
-	"github.com/morn/buoy/core/paramset"
 )
 
 // envEndpoint is the endpoint environment id of cfg connects to, to change
@@ -233,7 +232,7 @@ func TestAutoHealthCheckDisabledFlag(t *testing.T) {
 
 // 改了连接参数的环境，旧地址的巡检结论作废——在途的那份回来也不算（review #1）。
 func TestEditedEnvForgetsOldHealth(t *testing.T) {
-	a := envApp(t, paramset.Set{ID: "s"})
+	a := envApp(t)
 	pointEnv(t, a, "alpha", "127.0.0.1", 1)
 	a.health = map[string]envHealth{"beta": {Result: engine.ConnResult{EnvID: "beta", Connected: true}, At: time.Now()}}
 	a.startHealthCheck([]string{"alpha"}, time.Now()) // 在途
@@ -315,7 +314,7 @@ func TestReloadReleasesInFlightChecks(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		id := "hung-" + strconv.Itoa(i)
 		ids = append(ids, id)
-		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments, config.Environment{ID: id, Endpoint: "ep-hung", Client: "cl-hung"})
+		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments, config.Environment{ID: id, Endpoint: "ep-hung", Clients: []string{"cl-hung"}})
 	}
 	base := runtime.NumGoroutine()
 	for _, id := range ids { // 一批一个：10 批，比通道的缓冲（8）多

@@ -50,7 +50,7 @@ func TestConnDetailNotDialed(t *testing.T) {
 
 func TestConnDetailAndCellExclusive(t *testing.T) {
 	a, tt := matrixApp(t)
-	a.selectedCell = &cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
+	a.selectedCell = &cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}
 	tt.Frame()
 	if err := tt.Click(connLabel("alpha", msgNoCheck(), "")); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestConnDetailAndCellExclusive(t *testing.T) {
 	if a.selectedCell != nil || a.selectedConn != "alpha" {
 		t.Fatalf("点连接层应换掉格子下钻: cell %v conn %q", a.selectedCell, a.selectedConn)
 	}
-	if err := tt.Click("上报一次 · 常规参数 · alpha · 待定"); err != nil {
+	if err := tt.Click("上报一次 · alpha · 常规设备 · 待定"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

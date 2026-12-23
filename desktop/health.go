@@ -159,7 +159,7 @@ func connectChanged(prev, next *config.Config) []string {
 // envConnection is what e's health check connects with: its endpoint and
 // its default client, as they are.
 func envConnection(c *config.Config, e config.Environment) [2]any {
-	cl, _ := c.Client(e.Client)
+	cl, _ := c.Client(defaultClient(e))
 	return [2]any{c.EnvEndpoint(e), cl}
 }
 

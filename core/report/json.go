@@ -28,7 +28,8 @@ type jsonCaseRun struct {
 	EnvName    string            `json:"env_name,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
 	CaseID     string            `json:"case_id"`
-	ParamSetID string            `json:"param_set_id"`
+	Client     string            `json:"client"`
+	ClientName string            `json:"client_name,omitempty"`
 	Connection jsonConnResult    `json:"connection"`
 	Steps      []jsonStepRun     `json:"steps"`
 	Status     string            `json:"status"`
@@ -89,7 +90,7 @@ type jsonSummary struct {
 
 type jsonDivergence struct {
 	CaseID        string   `json:"case_id"`
-	ParamSetID    string   `json:"param_set_id"`
+	Client        string   `json:"client"`
 	StepIndex     int      `json:"step_index"`
 	StepName      string   `json:"step_name,omitempty"`
 	FailedTargets []string `json:"failed_targets"`
@@ -99,7 +100,7 @@ type jsonDivergence struct {
 
 // WriteJSON writes a structured JSON report to w. The output is
 // deterministic: cases are sorted by (target_id, case_id, param_set_id) and
-// the JSON is indented for readability. 参数集必须进排序键——同一
+// the JSON is indented for readability. 客户端必须进排序键——同一
 // (target_id, case_id) 现在有 N 行，少一维排序就不稳定。
 func WriteJSON(w io.Writer, rep engine.RunReport, div []Divergence) error {
 	// Sort cases for stable output.
@@ -112,7 +113,7 @@ func WriteJSON(w io.Writer, rep engine.RunReport, div []Divergence) error {
 		if cases[i].CaseID != cases[j].CaseID {
 			return cases[i].CaseID < cases[j].CaseID
 		}
-		return cases[i].ParamSetID < cases[j].ParamSetID
+		return cases[i].Client < cases[j].Client
 	})
 
 	jr := jsonReport{
@@ -143,7 +144,8 @@ func toJSONCaseRun(c engine.CaseRun) jsonCaseRun {
 		EnvName:    c.EnvName,
 		Labels:     c.EnvLabels,
 		CaseID:     c.CaseID,
-		ParamSetID: c.ParamSetID,
+		Client:     c.Client,
+		ClientName: c.ClientName,
 		Connection: jsonConnResult{
 			Dialed:     c.Connection.Dialed,
 			Connected:  c.Connection.Connected,
@@ -220,7 +222,7 @@ func toJSONDivergences(divs []Divergence) []jsonDivergence {
 	for i, d := range divs {
 		out[i] = jsonDivergence{
 			CaseID:        d.CaseID,
-			ParamSetID:    d.ParamSetID,
+			Client:        d.Client,
 			StepIndex:     d.StepIndex,
 			StepName:      d.StepName,
 			FailedTargets: d.FailedTargets,

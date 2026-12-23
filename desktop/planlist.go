@@ -8,7 +8,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/morn/buoy/core/paramset"
+	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/desktop/widget"
 )
@@ -34,8 +35,11 @@ func msgPickSummary(cases, envs int) string {
 func msgPlansReadOnly() string {
 	return "计划文件读不出来，先只读，免得把文件里原来的计划冲掉"
 }
-func msgPlanPreflight(cases, sets, targets, cells int) string {
-	return fmt.Sprintf("按选中的参数集，跑一轮是 %d 条用例 × %d 组参数 × %d 个环境 = %d 格", cases, sets, targets, cells)
+func msgPlanPreflight(cases, targets, cols, cells int) string {
+	if cols == targets {
+		return fmt.Sprintf("跑一轮是 %d 条用例 × %d 个环境 = %d 格", cases, targets, cells)
+	}
+	return fmt.Sprintf("跑一轮是 %d 条用例 × %d 个环境（客户端轮流跑，共 %d 列）= %d 格", cases, targets, cols, cells)
 }
 func msgPlanPreflightBlocked(n int) string {
 	return fmt.Sprintf("其中 %d 格会因缺少必填参数而阻塞", n)
@@ -271,42 +275,28 @@ func (a *app) deletePlan(id string) bool {
 	return true
 }
 
-// preflight is what 跑一轮 would produce with the plan and the parameter
-// sets selected right now: how many cases, sets and targets, how many cells,
-// and how many of them are bound to be blocked.
-type preflight struct{ Cases, Sets, Envs, Cells, Blocked int }
+// preflight is what 跑一轮 would produce with the plan selected right now:
+// how many cases, targets and columns (targets × their clients), how many
+// cells, and how many of them are bound to be blocked.
+type preflight struct{ Cases, Envs, Cols, Cells, Blocked int }
 
 // planPreflight counts p's cells the way the engine does.
 func (a *app) planPreflight(p plan.Plan) preflight {
 	cases := a.lib.PlanCases(p)
 	targets := a.lib.PlanEnvs(p)
-	sets, ok := a.runParamSets()
-	if !ok {
-		sets = nil
-	}
-	nSets := len(sets)
-	if len(a.lib.ParamSets) == 0 {
-		// 没有参数集时引擎按一个匿名空参数集跑。
-		sets, nSets = []paramset.Set{{}}, 1
-	}
-	// 按引擎的口径数：参数集没列的环境不算格子；参数按环境合并（环境共用
-	// 参数 → 参数集共用值 → 参数集按环境的值）之后仍缺必填的才算阻塞。
-	out := preflight{Cases: len(cases), Sets: nSets, Envs: len(targets)}
-	for _, cs := range cases {
-		for _, s := range sets {
-			for _, e := range targets {
-				if !s.Applies(e.ID) {
-					continue
-				}
+	out := preflight{Cases: len(cases), Envs: len(targets)}
+	// 按引擎的口径数：每个环境按它的每个客户端各跑一遍；参数按 环境共用参数 →
+	// 客户端参数 合并之后仍缺必填的才算阻塞（engine.CellScope，和跑的时候同一份）。
+	for _, e := range targets {
+		for _, col := range envCols(e) {
+			out.Cols++
+			var cl *config.Client
+			if found, ok := a.lib.Cfg.Client(col.Client); ok {
+				cl = &found
+			}
+			for _, cs := range cases {
 				out.Cells++
-				params := make(map[string]string, len(e.Params))
-				for k, v := range e.Params {
-					params[k] = v
-				}
-				for k, v := range s.For(e.ID) {
-					params[k] = v
-				}
-				if _, err := cs.ResolveInputs(params); err != nil {
+				if _, err := engine.CellScope(e, cl, cs); err != nil {
 					out.Blocked++
 				}
 			}

@@ -8,12 +8,11 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
-	"github.com/morn/buoy/core/paramset"
 )
 
 func drawerApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
-	a := envApp(t, paramset.Set{ID: "s"})
+	a := envApp(t)
 	a.section = "reports"
 	return a, ui.NewTester(a.view, 1300, 900)
 }
@@ -172,30 +171,31 @@ func TestDrawerNamesNewEnv(t *testing.T) {
 }
 
 func TestLensValuesLayers(t *testing.T) {
-	e := config.Environment{ID: "e1", Endpoint: "ep", Client: "cl-shared", Params: map[string]string{"topicPrefix": "cn"}}
+	e := config.Environment{ID: "e1", Endpoint: "ep", Clients: []string{"cl-shared", "cl-dev"},
+		Params: map[string]string{"topicPrefix": "cn", "sn": "SN0"}}
 	cfg := &config.Config{
 		Endpoints: []config.Endpoint{{ID: "ep", Host: "h", Port: 1}},
 		Clients: []config.Client{
-			{ID: "cl-shared", Name: "共用", Protocol: "5", Username: "shared", Endpoints: []string{"ep"}},
-			{ID: "cl-dev", Name: "开发", Protocol: "5", Username: "dev", Endpoints: []string{"ep"}},
+			{ID: "cl-shared", Name: "共用", Protocol: "5", Endpoints: []string{"ep"}},
+			{ID: "cl-dev", Name: "开发", Protocol: "5", Username: "dev", Endpoints: []string{"ep"},
+				Params: map[string]string{"sn": "SN1"}},
 		},
 		Environments: []config.Environment{e},
 	}
 	a := &app{lib: &Library{Cfg: cfg, Passwords: creds.ClientPasswords{Key: testMasterKey}}}
-	set := paramset.Set{ID: "s", Params: map[string]string{"fw": "2.1"},
-		Environments: map[string]map[string]string{"e1": {"sn": "SN1"}},
-		ClientsByEnv: map[string]string{"e1": "cl-dev"}}
 	got := map[string]lensValue{}
-	for _, v := range a.lensValues(e, set) {
+	for _, v := range a.lensValues(e, "cl-dev", msgFromCell()) {
 		got[v.Label] = v
 	}
 	want := map[string]lensValue{
-		// 客户端按层取，这个环境点名的「开发」赢；它有用户名，跟着一行密码状态。
-		msgClientRowLabel(): {msgClientRowLabel(), "开发", msgFromThisEnv(), false},
-		msgPasswordLabel():  {msgPasswordLabel(), pwNone.String(), "", true},
-		"fw":                {"fw", "2.1", msgFromAllEnvs(), true},
-		"sn":                {"sn", "SN1", msgFromThisEnv(), false},
-		"topicPrefix":       {"topicPrefix", "cn", msgFromEnv(), true},
+		// 客户端有用户名，跟着一行密码状态；它自己的 sn 盖过环境的。
+		msgLensClient():    {msgLensClient(), "开发", msgFromCell(), false},
+		msgPasswordLabel(): {msgPasswordLabel(), pwNone.String(), "", true},
+		"sn":               {"sn", "SN1", msgFromClient(), false},
+		"topicPrefix":      {"topicPrefix", "cn", msgFromEnv(), true},
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %+v", got)
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -204,82 +204,37 @@ func TestLensValuesLayers(t *testing.T) {
 	}
 }
 
-func lensDrawerApp(t *testing.T) (*app, *ui.Tester) {
-	t.Helper()
+// 抽屉的透镜：没选格子时看默认客户端；选了这一列 B 的格子，看 B。
+func TestDrawerLensFollowsSelectedCell(t *testing.T) {
 	a, tt := drawerApp(t)
-	a.lib.ParamSets = []paramset.Set{{ID: "s1", Name: "固件 2.1", Params: map[string]string{"fw": "2.1"}}}
-	a.setLens("s1")
-	return a, tt
-}
-
-func TestDrawerShowsLensSection(t *testing.T) {
-	a, tt := lensDrawerApp(t)
-	a.lib.ParamSets[0].Params["fw"] = "lens-only-77" // 界面别处不会出现的值
-	a.requestDrawer("alpha")
-	tt.Frame()
-	if !tt.HasText(msgLensSection("固件 2.1")) || !tt.HasText("lens-only-77") {
-		t.Errorf("抽屉应有透镜一段: %q", tt.Texts())
-	}
-}
-
-func TestDrawerLensNotApplicable(t *testing.T) {
-	a, tt := lensDrawerApp(t)
-	a.lib.ParamSets[0].Environments = map[string]map[string]string{"beta": {}}
-	a.requestDrawer("alpha")
-	tt.Frame()
-	if !tt.HasText(msgLensNotApplicable()) {
-		t.Errorf("透镜不在 alpha 上跑: %q", tt.Texts())
-	}
-}
-
-func TestDrawerLensProtectedSkipsShared(t *testing.T) {
-	a, tt := lensDrawerApp(t)
 	cfg := a.lib.Cfg.Clone()
-	cfg.Clients = append(cfg.Clients, config.Client{ID: "cl-qa", Name: "qa", Protocol: "5", Endpoints: []string{"ep-alpha", "ep-gamma"}})
+	cfg.Clients = append(cfg.Clients, config.Client{ID: "cl-b", Name: "设备 B", Protocol: "5",
+		Endpoints: []string{"ep-alpha"}, Params: map[string]string{"sn": "b-only-77"}})
+	cfg.Environments[0].Clients = []string{"cl-v5", "cl-b"}
 	a.lib.Cfg = cfg
-	a.lib.ParamSets[0].Client = "cl-qa"
-	a.requestDrawer("gamma")
+	a.requestDrawer("alpha")
 	tt.Frame()
-	// 只看「本参数集的值」那一段：表单里的默认客户端也是 cl-gamma。
-	gamma, _ := a.lib.Cfg.Environment("gamma")
-	var client lensValue
-	for _, v := range a.lensValues(gamma, a.lib.ParamSets[0]) {
-		if v.Label == msgClientRowLabel() {
-			client = v
-		}
+	if !tt.HasText(msgLensSection("cl-v5")) || tt.HasText("b-only-77") {
+		t.Errorf("没选格子应看默认客户端: %q", tt.Texts())
 	}
-	if client.Value != "cl-gamma" || client.From != msgFromEnv() {
-		t.Errorf("受保护环境的客户端应来自环境层: %+v", client)
-	}
-	if tt.HasText("qa") {
-		t.Errorf("受保护环境不吃「所有环境」层的身份: %q", tt.Texts())
+	a.selectedCell = &cellKey{CaseID: "c1", EnvID: "alpha", Client: "cl-b"}
+	tt.Frame()
+	if !tt.HasText(msgLensSection("设备 B")) || !tt.HasText("b-only-77") || !tt.HasText(msgFromCell()) {
+		t.Errorf("选了 B 的格子应看 B: %q", tt.Texts())
 	}
 }
 
+// 一个环境的计数是它所有客户端那几列加起来。
 func TestDrawerShowsRunCounts(t *testing.T) {
-	a, tt := lensDrawerApp(t)
+	a, tt := drawerApp(t)
 	a.cells = map[cellKey]cellState{
-		{CaseID: "c1", ParamSetID: "s1", EnvID: "alpha"}: {Status: engine.Pass},
-		{CaseID: "c2", ParamSetID: "s1", EnvID: "alpha"}: {Status: engine.Fail},
-		{CaseID: "c1", ParamSetID: "s1", EnvID: "beta"}:  {Status: engine.Fail},
+		{CaseID: "c1", EnvID: "alpha", Client: "cl-v5"}:  {Status: engine.Pass},
+		{CaseID: "c1", EnvID: "alpha", Client: "cl-b"}:   {Status: engine.Fail},
+		{CaseID: "c1", EnvID: "beta", Client: "cl-v311"}: {Status: engine.Fail},
 	}
 	a.requestDrawer("alpha")
 	tt.Frame()
 	if want := msgSummaryCounts(engine.Summary{Total: 2, Passed: 1, Failed: 1}); !tt.HasText(want) {
 		t.Errorf("抽屉应有这一列的计数 %q: %q", want, tt.Texts())
-	}
-}
-
-func TestEditInParamViewSwitches(t *testing.T) {
-	a, tt := lensDrawerApp(t)
-	tt.SetSize(1300, 1800) // 按钮在抽屉底部：窗口拉高，不用先滚动
-	a.requestDrawer("alpha")
-	tt.Frame()
-	if err := tt.Click(msgEditInParamView()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.matrixMode != modeParams {
-		t.Error("应切到参数视图")
 	}
 }

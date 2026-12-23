@@ -7,7 +7,7 @@ import (
 )
 
 // 连接信息页（spec 2026-12-22 §5.7）：接入点与客户端两个分页。它是矩阵、
-// 工作台、参数集共用的底层数据，所以独立成侧栏一项，不挂在其中任何一个下面。
+// 工作台共用的底层数据，所以独立成侧栏一项，不挂在其中任何一个下面。
 
 func msgCatalogEndpoints() string { return "接入点" }
 func msgCatalogClients() string   { return "客户端" }

@@ -116,9 +116,11 @@ func TestSampleSuiteRunsEndToEnd(t *testing.T) {
 	// Gap 2: 两份出厂文件必须彼此自洽——每一格都跑得了每一条用例。
 	for _, c := range s.Cases {
 		for _, tgt := range cfg.Environments {
-			cl, _ := cfg.Client(tgt.Client)
-			if err := ProtocolPrecheck(c, tgt, cl.Protocol); err != nil {
-				t.Fatalf("样例用例与样例配置互相矛盾: %v", err)
+			for _, id := range tgt.Clients {
+				cl, _ := cfg.Client(id)
+				if err := ProtocolPrecheck(c, tgt, cl.Protocol); err != nil {
+					t.Fatalf("样例用例与样例配置互相矛盾: %v", err)
+				}
 			}
 		}
 	}
@@ -129,7 +131,7 @@ func TestSampleSuiteRunsEndToEnd(t *testing.T) {
 	cfg.Clients[0].Username = "" // 样例客户端的账号是占位的，进程内 broker 不认证
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), tgt, s.Cases[0], map[string]string{"sn": "SN123"})
+	result := runCell(runner, context.Background(), tgt, s.Cases[0], map[string]string{"sn": "SN123"})
 
 	if result.Status != Pass {
 		t.Fatalf("样例用例应当整条通过，实际 %s（连接错误: %q）", result.Status, result.Connection.Error)

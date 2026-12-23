@@ -6,40 +6,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/engine"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 )
 
-// TestAllParamSetsSelectedByDefault: 零值 selectedSets 等于全选。工具栏的参数
-// 集菜单必须为每一个参数集显示已选中状态，而 runParamSets 返回全部参数集。
-func TestAllParamSetsSelectedByDefault(t *testing.T) {
-	lib := matrixLibrary(t) // 2 个参数集: set-a, set-b
-	a := &app{lib: lib, section: "reports"}
-
-	// runParamSets 在 selectedSets 为 nil 时返回全部参数集。
-	sets, ok := a.runParamSets()
-	if !ok {
-		t.Fatal("runParamSets returned not-ok with nil selectedSets")
-	}
-	if len(sets) != len(lib.ParamSets) {
-		t.Errorf("runParamSets returned %d sets, want %d", len(sets), len(lib.ParamSets))
-	}
-
-	// 界面：工具栏必须有参数集下拉按钮。
-	tt := ui.NewTester(a.view, 1200, 700)
-	if !tt.HasText(msgParamSetLabel()) || !tt.HasText(msgAllParamSets()) {
-		t.Errorf("toolbar missing param sets picker showing %q; texts: %q",
-			msgAllParamSets(), tt.Texts())
-	}
-	a.selectedSets = map[string]bool{"set-a": true}
-	tt.Frame()
-	if !tt.HasText(msgSomeParamSets(1)) {
-		t.Errorf("取消一个参数集后按钮应显示 %q; texts: %q", msgSomeParamSets(1), tt.Texts())
-	}
-}
-
 // 运行控件只在报告页：选范围、跑、看矩阵是同一件事。别的页是来改配置的，
-// 顶上再挂一个「参数集 全部」会和侧栏里选中的那个打架。
+// 顶上再挂一个「计划 全部」会和侧栏里选中的那个打架。
 func TestRunControlIsOnlyOnReports(t *testing.T) {
 	lib := matrixLibrary(t)
 
@@ -57,21 +28,6 @@ func TestRunControlIsOnlyOnReports(t *testing.T) {
 					it.id, msgStartRun(), has, want, tt.Texts())
 			}
 		})
-	}
-}
-
-// 没起名字的参数集在菜单里显示它的 ID，不是空白一项。
-func TestParamSetPickerLabelsUnnamedSets(t *testing.T) {
-	lib := matrixLibrary(t)
-	lib.ParamSets = []paramset.Set{{ID: "no-name"}}
-	a := &app{lib: lib, section: "reports"}
-	tt := ui.NewTester(a.view, 1200, 700)
-	if err := tt.Click(msgAllParamSets()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("no-name") {
-		t.Errorf("菜单里应有 no-name; texts %q", tt.Texts())
 	}
 }
 
@@ -123,47 +79,6 @@ func TestRunUsesAllCasesAndAllTargets(t *testing.T) {
 	if len(ran) != 3 {
 		t.Errorf("ran %d cases, want all 3", len(ran))
 	}
-	// 参数集是全选（selectedSets 零值 → lib.ParamSets）
-	if len(captured.ParamSets) != len(lib.ParamSets) {
-		t.Errorf("ParamSets count = %d, want %d", len(captured.ParamSets), len(lib.ParamSets))
-	}
-}
-
-// TestDeselectOneParamSet: 取消选中一个参数集后，runParamSets 只返回剩下的。
-func TestDeselectOneParamSet(t *testing.T) {
-	lib := matrixLibrary(t) // set-a, set-b
-	a := &app{lib: lib, section: "reports"}
-
-	// 只选 set-a
-	a.selectedSets = map[string]bool{"set-a": true}
-	sets, ok := a.runParamSets()
-	if !ok {
-		t.Fatal("runParamSets not ok with one set selected")
-	}
-	if len(sets) != 1 || sets[0].ID != "set-a" {
-		t.Errorf("sets = %v, want only set-a", paramSetIDs(sets))
-	}
-}
-
-// TestDeselectAllParamSetsIsNotOk: 全部取消选中 → ok=false，不能跑。
-func TestDeselectAllParamSetsIsNotOk(t *testing.T) {
-	lib := matrixLibrary(t)
-	a := &app{lib: lib, section: "reports"}
-
-	// 空 map 但不是 nil → 谁都没选
-	a.selectedSets = map[string]bool{"set-a": false, "set-b": false}
-	_, ok := a.runParamSets()
-	if ok {
-		t.Error("runParamSets should return not-ok when all sets are deselected")
-	}
-}
-
-func paramSetIDs(sets []paramset.Set) []string {
-	ids := make([]string, len(sets))
-	for i, s := range sets {
-		ids[i] = s.ID
-	}
-	return ids
 }
 
 // 顶部那条工具栏不许再长高。

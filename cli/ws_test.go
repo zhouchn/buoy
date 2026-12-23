@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,11 +25,16 @@ func writeConfig(t *testing.T, dir, fixture string) string {
 	var f struct {
 		config.Config `yaml:",inline"`
 		Environments  []struct {
-			ID        string               `yaml:"id"`
-			Name      string               `yaml:"name"`
-			Params    map[string]string    `yaml:"params"`
-			Protected bool                 `yaml:"protected"`
-			Connect   config.ConnectParams `yaml:"connect"`
+			ID     string            `yaml:"id"`
+			Name   string            `yaml:"name"`
+			Params map[string]string `yaml:"params"`
+			// ClientParams are the environment's client's own params.
+			ClientParams map[string]string `yaml:"clientParams"`
+			// MoreClients are further clients on the same endpoint, by id,
+			// each with its own params.
+			MoreClients map[string]map[string]string `yaml:"moreClients"`
+			Protected   bool                         `yaml:"protected"`
+			Connect     config.ConnectParams         `yaml:"connect"`
 		} `yaml:"environments"`
 	}
 	if err := goyaml.Unmarshal([]byte(fixture), &f); err != nil {
@@ -39,10 +46,17 @@ func writeConfig(t *testing.T, dir, fixture string) string {
 		p := e.Connect
 		ep := config.Endpoint{ID: "ep-" + e.ID, Name: "ep " + e.ID, Transport: p.Transport, Host: p.Host, Port: p.Port, Path: p.Path, Protected: e.Protected}
 		cl := config.Client{ID: "cl-" + e.ID, Name: "cl " + e.ID, Protocol: p.Protocol, ClientID: p.ClientID, Username: p.Username,
-			Session: p.Session, Will: p.Will, V5: p.V5, Endpoints: []string{ep.ID}}
+			Session: p.Session, Will: p.Will, V5: p.V5, Endpoints: []string{ep.ID}, Params: e.ClientParams}
 		cfg.Endpoints = append(cfg.Endpoints, ep)
 		cfg.Clients = append(cfg.Clients, cl)
-		cfg.Environments = append(cfg.Environments, config.Environment{ID: e.ID, Name: e.Name, Endpoint: ep.ID, Client: cl.ID, Params: e.Params})
+		ids := []string{cl.ID}
+		for _, id := range slices.Sorted(maps.Keys(e.MoreClients)) {
+			more := cl
+			more.ID, more.Name, more.Params = id, id, e.MoreClients[id]
+			cfg.Clients = append(cfg.Clients, more)
+			ids = append(ids, id)
+		}
+		cfg.Environments = append(cfg.Environments, config.Environment{ID: e.ID, Name: e.Name, Endpoint: ep.ID, Clients: ids, Params: e.Params})
 	}
 	if err := config.Save(dir, &cfg); err != nil {
 		t.Fatal(err)

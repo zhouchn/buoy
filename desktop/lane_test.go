@@ -208,12 +208,12 @@ func TestNeverDialedSegmentStillFillsTheAxis(t *testing.T) {
 // 它只喂 CaseFinished，不喂 Connected：拨过号与否现在是数据上的事实，不再
 // 是「有没有收到过某条事件」的推断——历史报告重建泳道走的正是这条路径。
 func TestDialFailureLaneIsDrawnFromTheRunsOwnDialedFlag(t *testing.T) {
-	k := cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
+	k := cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}
 
 	laneWidth := func(dialed bool) float32 {
 		t.Helper()
 		run := engine.CaseRun{
-			EnvID: "alpha", CaseID: "c1", ParamSetID: "set-a",
+			EnvID: "alpha", CaseID: "c1", Client: "cl-a",
 			Connection: engine.ConnResult{
 				EnvID: "alpha", Dialed: dialed, Connected: false,
 				Status:  engine.Error,
@@ -228,7 +228,7 @@ func TestDialFailureLaneIsDrawnFromTheRunsOwnDialedFlag(t *testing.T) {
 		a.beginRun()
 		a.onRunEvent(engine.Event{
 			Kind: engine.CaseFinished, EnvID: "alpha", CaseID: "c1",
-			ParamSetID: "set-a", Case: &run,
+			Client: "cl-a", Case: &run,
 		})
 		a.drainRun()
 

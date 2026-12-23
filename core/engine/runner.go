@@ -16,7 +16,6 @@ import (
 	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/message"
 	"github.com/morn/buoy/core/mqttx"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 	"github.com/morn/buoy/core/vars"
 	"github.com/morn/buoy/core/verify"
@@ -104,14 +103,6 @@ func detailWaitAddress(topic string) string {
 	return fmt.Sprintf("等待地址：%s", topic)
 }
 
-func msgConnectParam(envID, key string) string {
-	return fmt.Sprintf("环境 %s 的连接参数需要参数 %s，当前参数集没有给它值", envID, key)
-}
-
-func msgConnectEmpty(envID, tmpl string) string {
-	return fmt.Sprintf("环境 %s 的连接参数 %s 渲染出来是空的", envID, tmpl)
-}
-
 func msgPasswordMissing(client string) string {
 	return fmt.Sprintf("客户端 %s 有用户名，但没有设置密码", client)
 }
@@ -130,10 +121,6 @@ func msgClientNotAllowed(env, client, endpoint string) string {
 
 func msgPasswordRead(envID string) string {
 	return fmt.Sprintf("环境 %s 的密码读取失败", envID)
-}
-
-func msgConnectRender(envID string) string {
-	return fmt.Sprintf("环境 %s 的连接参数填写有误", envID)
 }
 
 func msgInputResolve(caseID string, err error) string {
@@ -209,22 +196,19 @@ func connError(t config.Environment, caseID string, start time.Time, errMsg, det
 	}
 }
 
-// RunCase executes a single case against an environment and returns the
-// structured result. It runs exactly one cell, so it takes a plain parameter
-// map — it plays the parameter set's shared layer — rather than a parameter
-// set; the 用例 × 环境 × 参数集 三维展开归 Run。
-func (r *Runner) RunCase(ctx context.Context, t config.Environment, c suite.Case, params map[string]string) CaseRun {
-	return r.runCase(ctx, t, c, paramset.Set{Params: params}, nil)
+// RunCase executes a single case against environment t as client clientID
+// ("" is anonymous) and returns the structured result: one cell.
+func (r *Runner) RunCase(ctx context.Context, t config.Environment, c suite.Case, clientID string) CaseRun {
+	return r.runCase(ctx, t, c, clientID, nil)
 }
 
 // runCase is RunCase plus the progress event stream. The exported signature is
 // kept emitter-free: a caller that only wants the result should not have to
 // know the stream exists. A nil emitter emits nothing.
 //
-// 参数按 spec §7.11 的四层合并（低→高）：用例 inputs 默认值 → 环境 params →
-// 参数集 params → 参数集里按这个环境给的值。默认值只填缺席的键，由 suite 的
-// ResolveInputs 完成，必填检查也在那里。
-func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case, set paramset.Set, em *emitter) (cr CaseRun) {
+// 参数三层合并（低→高）：用例 inputs 默认值 → 环境 params → 客户端 params。
+// 默认值只填缺席的键，由 suite 的 ResolveInputs 完成，必填检查也在那里。
+func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case, clientID string, em *emitter) (cr CaseRun) {
 	start := time.Now()
 	// 结果带上接入点的 tag（区域、阶段……），每一条出口都要有。
 	defer func() { cr.EnvLabels = r.labels(t) }()
@@ -233,10 +217,10 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 	// --- Which client, and may it connect here ---
 	ep := r.Cfg.EnvEndpoint(t)
 	var cl *config.Client
-	if pick := paramset.Identify(r.Cfg, t, set); pick.ClientID != "" {
-		found, ok := r.Cfg.Client(pick.ClientID)
+	if clientID != "" {
+		found, ok := r.Cfg.Client(clientID)
 		if !ok {
-			return blockedRun(t, c.ID, msgUnknownClient(t.DisplayName(), pick.ClientID))
+			return blockedRun(t, c.ID, msgUnknownClient(t.DisplayName(), clientID))
 		}
 		if !found.Allows(ep.ID) {
 			return blockedRun(t, c.ID, msgClientNotAllowed(t.DisplayName(), found.DisplayName(), ep.DisplayName()))
@@ -254,22 +238,13 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 	//
 	// 缺必填参数记为 Blocked 而不是 Error：这一格确实没跑，但它不是故障，
 	// 整轮其余格子照常跑完。Error 会让 summarize 和归因把它算成「被测系统
-	// 出问题」，而真实原因只是这个参数集没给这个值。
-	params := overlay(t.Params, set.For(t.ID))
-	scope, err := CellScope(t, set, c)
+	// 出问题」，而真实原因只是环境和客户端都没给这个值。
+	scope, err := CellScope(t, cl, c)
 	if err != nil {
 		return blockedRun(t, c.ID, msgInputResolve(c.ID, err))
 	}
 
-	// --- Compose the connect params ---
-	//
-	// 连接参数只看第 2–4 层（环境共用参数与参数集的值），不看用例的默认值：
-	// 连 broker 用的身份属于环境和参数集，一条用例给 account 写的默认值不该
-	// 变成连接身份（spec §7.11）。
-	connect, blocked := Compose(ep, cl, vars.Scope{Params: params, SysEnv: scope.SysEnv}, t.DisplayName())
-	if blocked != "" {
-		return blockedRun(t, c.ID, blocked)
-	}
+	connect := Compose(ep, cl)
 	if connect.ClientID == "" {
 		connect.ClientID = mqttx.NewClientID(r.Cfg.ClientIDPrefix)
 	}
@@ -311,7 +286,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 		cr.Connection.Elapsed = time.Since(connStart)
 		em.emit(Event{
 			Kind: Connected, EnvID: t.ID, CaseID: c.ID,
-			ParamSetID: set.ID, Conn: &cr.Connection,
+			Client: clientID, Conn: &cr.Connection,
 		})
 		return cr
 	}
@@ -344,7 +319,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 			}
 			em.emit(Event{
 				Kind: Connected, EnvID: t.ID, CaseID: c.ID,
-				ParamSetID: set.ID, Conn: &cr.Connection,
+				Client: clientID, Conn: &cr.Connection,
 			})
 			return cr
 		}
@@ -358,7 +333,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 	// 而不必等第一步跑完。这正是下面 result.Connection 里的那个值。
 	em.emit(Event{
 		Kind: Connected, EnvID: t.ID, CaseID: c.ID,
-		ParamSetID: set.ID, Conn: &conn,
+		Client: clientID, Conn: &conn,
 	})
 
 	// --- Execute steps ---
@@ -378,7 +353,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 		// case, not stop at the one that broke.
 		em.emit(Event{
 			Kind: StepFinished, EnvID: t.ID, CaseID: c.ID,
-			ParamSetID: set.ID, StepIndex: i, Step: &steps[i],
+			Client: clientID, StepIndex: i, Step: &steps[i],
 		})
 	}
 
@@ -387,7 +362,7 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 		EnvLabels:  r.labels(t),
 		EnvName:    t.DisplayName(),
 		CaseID:     c.ID,
-		ParamSetID: set.ID,
+		Client:     clientID,
 		Connection: conn,
 		Steps:      steps,
 	}
@@ -775,11 +750,14 @@ func (r *Runner) labels(t config.Environment) map[string]string {
 
 // envMap returns current environment variables as a string map.
 // CellScope is the template scope case c renders its steps with on
-// environment e under set: e's parameters, then set's, then c's input
-// defaults where neither gave one, and the process environment. 跑用例与
-// 工作台复现用同一份，免得两边各算各的（desktop review I3）。
-func CellScope(e config.Environment, set paramset.Set, c suite.Case) (vars.Scope, error) {
-	params := overlay(e.Params, set.For(e.ID))
+// environment e as client cl (nil is anonymous): e's parameters, then cl's,
+// then c's input defaults where neither gave one, and the process
+// environment. 跑用例与工作台复现用同一份，免得两边各算各的。
+func CellScope(e config.Environment, cl *config.Client, c suite.Case) (vars.Scope, error) {
+	params := e.Params
+	if cl != nil {
+		params = overlay(params, cl.Params)
+	}
 	resolved, err := c.ResolveInputs(params)
 	if err != nil {
 		return vars.Scope{}, err

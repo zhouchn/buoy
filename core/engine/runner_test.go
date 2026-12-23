@@ -173,7 +173,7 @@ func TestRunCaseAllPass(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected case status Pass, got %s (conn error: %q)", result.Status, result.Connection.Error)
@@ -261,7 +261,7 @@ func TestVariableFlowsBetweenSteps(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -305,7 +305,7 @@ func TestInputsRenderIntoPayload(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, map[string]string{"sn": "SN001"})
+	result := runCell(runner, context.Background(), add(cfg, target), tc, map[string]string{"sn": "SN001"})
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -344,7 +344,7 @@ func TestPublishSendsPayloadBytesAsWritten(t *testing.T) {
 				}},
 			}
 			runner := &Runner{Cfg: cfg}
-			result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+			result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 			if len(result.Steps) == 0 || result.Steps[0].Sent == nil {
 				t.Fatalf("nothing sent (conn: %q, step errors: %v)", result.Connection.Error, stepErrors(result.Steps))
 			}
@@ -382,7 +382,7 @@ func TestTopicFormatsApplyWhenCaseLeavesCodecOut(t *testing.T) {
 		}},
 	}
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
 			result.Connection.Error, stepErrors(result.Steps))
@@ -411,7 +411,7 @@ func TestCaseCodecOverridesTopicFormat(t *testing.T) {
 		}},
 	}
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 	if len(result.Steps) == 0 || result.Steps[0].Sent == nil {
 		t.Fatalf("nothing sent: %v", stepErrors(result.Steps))
 	}
@@ -436,7 +436,7 @@ func TestPublishJSONCodecRejectsNonJSON(t *testing.T) {
 		}},
 	}
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 	if len(result.Steps) == 0 || result.Steps[0].Status != Error {
 		t.Fatalf("want step Error for non-JSON payload with codec json, got %+v", result.Steps)
 	}
@@ -481,7 +481,7 @@ func TestWaitTopicRendersTemplate(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, map[string]string{"device": "dev42"})
+	result := runCell(runner, context.Background(), add(cfg, target), tc, map[string]string{"device": "dev42"})
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -525,7 +525,7 @@ func TestAssertionFailureMarksCaseFail(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Fail {
 		t.Fatalf("expected case status Fail, got %s", result.Status)
@@ -571,7 +571,7 @@ func TestStepTimeoutMarksCaseTimeout(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Timeout {
 		t.Fatalf("expected case status Timeout, got %s", result.Status)
@@ -642,7 +642,7 @@ func TestConnectionFailureIsErrorNotTimeout(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Connection.Status != Error {
 		t.Errorf("connection: expected Error, got %s", result.Connection.Status)
@@ -685,7 +685,7 @@ func TestSubscribeDeniedIsConnectionLayer(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg, Passwords: memPasswords{"cl-acl": "pass"}}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if !result.Connection.Connected {
 		t.Error("expected Connected=true (auth OK)")
@@ -727,7 +727,7 @@ func TestProtocolPrecheckCorrelationOn311(t *testing.T) {
 
 	runner := &Runner{Cfg: cfg}
 	start := time.Now()
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 	elapsed := time.Since(start)
 
 	if result.Status != Error {
@@ -789,7 +789,7 @@ func TestCorrelationModeRoundTrip(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -833,7 +833,7 @@ func TestExpectNoneAutoAssertion(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (step errors: %v)", result.Status, stepErrors(result.Steps))
@@ -878,7 +878,7 @@ func TestExpectNoneCtxCancelIsNotPass(t *testing.T) {
 	}()
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(ctx, add(cfg, target), tc, nil)
+	result := runCell(runner, ctx, add(cfg, target), tc, nil)
 
 	// Must NOT be Pass — ctx was cancelled.
 	if result.Status == Pass {
@@ -908,7 +908,7 @@ func TestInputResolveFailure(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	// 缺必填参数是阻塞，不是故障：这一格没跑，但被测系统没有出问题。
 	if result.Status != Blocked {
@@ -988,7 +988,7 @@ func TestSkippedUndecodablePropagated(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (step errors: %v)", result.Status, stepErrors(result.Steps))
@@ -1025,7 +1025,7 @@ func TestSysEnvResolves(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("expected Pass, got %s (conn: %q, step errors: %v)", result.Status,
@@ -1138,7 +1138,7 @@ func TestStepsOnDifferentWaitTopicsDoNotCrosstalk(t *testing.T) {
 	}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.Status != Pass {
 		t.Fatalf("期望用例通过，实际 %s（连接错误: %q）", result.Status, result.Connection.Error)
@@ -1200,7 +1200,7 @@ func TestPerTargetVarsReachTemplatesAndAssertions(t *testing.T) {
 	want := map[string]string{"tgt-eu": "60", "tgt-us": "30"}
 	for id, ttl := range want {
 		tgt, _ := cfg.Environment(id)
-		result := runner.RunCase(context.Background(), tgt, tc, nil)
+		result := runCell(runner, context.Background(), tgt, tc, nil)
 		if result.Status != Pass {
 			t.Fatalf("环境 %s: 期望通过，实际 %s（连接错误 %q，步骤错误 %q）",
 				id, result.Status, result.Connection.Error, result.Steps[0].Error)
@@ -1225,7 +1225,7 @@ func TestTargetLabelsReachCaseRun(t *testing.T) {
 	}}}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	if result.EnvLabels["region"] != "欧洲" || result.EnvLabels["env"] != "线上" {
 		t.Errorf("CaseRun.TargetLabels = %v，期望带上环境的 region/env", result.EnvLabels)
@@ -1284,7 +1284,7 @@ func TestTimeoutSplitsConclusionFromDetail(t *testing.T) {
 	tc := makeCase("quiet-case", "jargon/req", "jargon/res", `{"v":1}`, nil)
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), cfg.Environments[0], tc, nil)
+	result := runCell(runner, context.Background(), cfg.Environments[0], tc, nil)
 
 	if len(result.Steps) != 1 {
 		t.Fatalf("step count = %d, want 1", len(result.Steps))

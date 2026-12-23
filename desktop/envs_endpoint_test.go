@@ -62,29 +62,6 @@ func TestGroupByCustomKey(t *testing.T) {
 	}
 }
 
-func TestParamViewClientCellFiltersAllowed(t *testing.T) {
-	cfg := groupedCfg()
-	eu, _ := cfg.Environment("eu-dev")
-	us, _ := cfg.Environment("us-dev")
-	ids := func(cs []config.Client) string {
-		var out []string
-		for _, c := range cs {
-			out = append(out, c.ID)
-		}
-		return strings.Join(out, ",")
-	}
-	if got := ids(clientsFor(cfg, []config.Environment{eu})); got != "all" {
-		t.Errorf("eu-dev 的格子 = %s，只该列允许 eu-d 的", got)
-	}
-	if got := ids(clientsFor(cfg, []config.Environment{us})); got != "us-only,all" {
-		t.Errorf("us-dev 的格子 = %s", got)
-	}
-	// 横跨的一格只列每个环境都允许的。
-	if got := ids(clientsFor(cfg, []config.Environment{eu, us})); got != "all" {
-		t.Errorf("横跨格 = %s", got)
-	}
-}
-
 func TestDrawerUnlockFollowsEndpoint(t *testing.T) {
 	cfg := groupedCfg()
 	a := &app{lib: &Library{Dir: t.TempDir(), Cfg: cfg}}

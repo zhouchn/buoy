@@ -19,7 +19,10 @@ import (
 // 原因提到这个参数、而且根本没有拨号」，而不是「整轮被拒绝启动」。
 func TestClearedRequiredInputBlocksOnlyThatCell(t *testing.T) {
 	dir := t.TempDir()
-	writeConfig(t, dir, config.Config{}, testEnv{ID: "alpha", Host: "b.local", Port: 1883, Protocol: "5"})
+	// alpha 把必填项清空了，beta 没给：同一条用例只有 alpha 那一格被挡。
+	writeConfig(t, dir, config.Config{},
+		testEnv{ID: "alpha", Host: "b.local", Port: 1883, Protocol: "5", Params: map[string]string{"sn": ""}},
+		testEnv{ID: "beta", Host: "b.local", Port: 1883, Protocol: "5"})
 	suitesDir := filepath.Join(dir, "suites")
 	if err := os.MkdirAll(suitesDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -48,7 +51,7 @@ cases:
 	openAt(t, api, dir)
 	rec := newRecorder()
 
-	if err := launchCases(t, api, rec.sink(), []string{"c1"}, []string{"alpha"}, map[string]string{"sn": ""}, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"c1"}, []string{"alpha"}, nil); err != nil {
 		t.Fatalf("清空一个必填项不该拒绝整轮: %v", err)
 	}
 	api.running.Wait()
@@ -74,7 +77,7 @@ cases:
 	}
 
 	// 键缺席时仍然落到默认值，那一格照常跑（这里会拨号失败，但不是 Blocked）。
-	if err := launchCases(t, api, rec.sink(), []string{"c1"}, []string{"alpha"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"c1"}, []string{"beta"}, nil); err != nil {
 		t.Errorf("缺席的必填项有默认值，不该被拦: %v", err)
 	}
 	api.Cancel()

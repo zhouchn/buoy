@@ -103,7 +103,7 @@ type plansFile struct {
 // Load reads dir/plans.yaml. A missing file is not an error: the library then
 // has only the built-in 全部.
 //
-// A file that cannot be read or parsed is an error, as with paramsets.yaml:
+// A file that cannot be read or parsed is an error, as with the other data files:
 // the caller must not save over it — Save would replace every plan the user
 // had with none. A plan without an ID and a duplicate ID are warnings; the
 // rest of the file still loads.

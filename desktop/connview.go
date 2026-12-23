@@ -10,8 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/session"
 	"github.com/morn/buoy/desktop/widget"
 )
@@ -117,7 +115,6 @@ func (a *app) connForm(c *ui.Context) {
 	})
 }
 
-func msgPickClient2() string    { return "选一个客户端" }
 func msgWbAnonymous() string    { return "匿名" }
 func msgWbNewClient() string    { return "+ 新建客户端" }
 func msgWbNewEndpoint() string  { return "+ 新建接入点" }
@@ -125,12 +122,9 @@ func msgWbPickEndpoint() string { return "选一个接入点" }
 func msgWbNoEndpointAllowed() string {
 	return "这个客户端还没有允许的接入点"
 }
-func msgWbScopeEnv() string { return "环境" }
-func msgWbScopeSet() string { return "参数集" }
 
-// connPicker is the form's picks: 客户端 ▾, 接入点 ▾ (only those the client
-// may connect to), and for a client with templates 环境 ▾ and 参数集 ▾ to
-// render them for (only environments on this endpoint).
+// connPicker is the form's picks: 客户端 ▾ and 接入点 ▾ (only those the
+// client may connect to).
 func (a *app) connPicker(c *ui.Context, m *connSession, busy bool) {
 	cfg := a.lib.Cfg
 	f := &m.form
@@ -179,48 +173,10 @@ func (a *app) connPicker(c *ui.Context, m *connSession, busy bool) {
 			a.showEndpoint(ep.ID)
 		}
 	})
-	if !hasClient || !clientTemplated(cl) {
-		return
-	}
-	a.connRow(c, msgWbScopeEnv(), func() {
-		label := msgWbScopeEnv()
-		if e, ok := cfg.Environment(f.ScopeEnv); ok {
-			label = e.DisplayName()
-		}
-		var items []widget.MenuItem
-		for _, e := range a.tableEnvs() {
-			if e.Endpoint != f.Endpoint {
-				continue
-			}
-			id := e.ID
-			items = append(items, widget.MenuItem{Key: id, Label: e.DisplayName(), Checked: id == f.ScopeEnv, Do: func() {
-				f.ScopeEnv = id
-				if set, ok := a.paramSetByID(f.ScopeSet); ok && !set.Applies(id) {
-					f.ScopeSet = ""
-				}
-			}})
-		}
-		widget.Dropdown(c, a.t(), &a.dropdownState, "mk-scope-env", label, items).Grow(1).MinWidth(0).Disabled(busy)
-		if len(a.lib.ParamSets) == 0 {
-			return
-		}
-		setLabel := msgWbScopeSet()
-		if set, ok := a.paramSetByID(f.ScopeSet); ok && f.ScopeSet != "" {
-			setLabel = paramSetLabel(set)
-		}
-		var sets []widget.MenuItem
-		for _, set := range a.lib.ParamSets {
-			if f.ScopeEnv == "" || set.Applies(f.ScopeEnv) {
-				id := set.ID
-				sets = append(sets, widget.MenuItem{Key: id, Label: paramSetLabel(set), Checked: id == f.ScopeSet, Do: func() { f.ScopeSet = id }})
-			}
-		}
-		widget.Dropdown(c, a.t(), &a.dropdownState, "mk-scope-set", setLabel, sets).Grow(1).MinWidth(0).Disabled(busy)
-	})
 }
 
 // pickClient picks client id ("" for anonymous): an endpoint it may not
-// connect to is dropped, and so is a scope it has no templates for.
+// connect to is dropped.
 func (a *app) pickClient(m *connSession, id string) {
 	f := &m.form
 	f.Client = id
@@ -231,23 +187,15 @@ func (a *app) pickClient(m *connSession, id string) {
 	if ok && f.Endpoint == "" && len(cl.Endpoints) == 1 {
 		f.Endpoint = cl.Endpoints[0] // 只允许一个：不用再选
 	}
-	if !ok || !clientTemplated(cl) {
-		f.ScopeEnv, f.ScopeSet = "", ""
-	}
 }
 
-// pickEndpoint picks endpoint id; a scope environment on another endpoint
-// is dropped.
+// pickEndpoint picks endpoint id.
 func (a *app) pickEndpoint(m *connSession, id string) {
-	f := &m.form
-	f.Endpoint = id
-	if e, ok := a.lib.Cfg.Environment(f.ScopeEnv); ok && e.Endpoint != id {
-		f.ScopeEnv, f.ScopeSet = "", ""
-	}
+	m.form.Endpoint = id
 }
 
 // connMissing is why cn cannot be connected yet, "" when it can: no
-// endpoint, a client gone, or a template with nothing to render it.
+// endpoint, a client gone, or a client not allowed on the endpoint.
 func (a *app) connMissing(cn connParams) string {
 	if a.lib == nil || a.lib.Cfg == nil {
 		return msgPickEndpointFirst()
@@ -257,7 +205,6 @@ func (a *app) connMissing(cn connParams) string {
 	if !ok {
 		return msgPickEndpointFirst()
 	}
-	var cl *config.Client
 	if cn.Client != "" {
 		found, ok := cfg.Client(cn.Client)
 		if !ok {
@@ -266,14 +213,8 @@ func (a *app) connMissing(cn connParams) string {
 		if !found.Allows(ep.ID) {
 			return msgWbNoEndpointAllowed()
 		}
-		cl = &found
 	}
-	scope, why := a.connScope(cn)
-	if why != "" {
-		return why
-	}
-	_, blocked := engine.Compose(ep, cl, scope, a.connTitleOf(cn))
-	return blocked
+	return ""
 }
 
 // titlePadX and titlePadY are the padding of the title's button: the box

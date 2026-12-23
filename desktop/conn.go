@@ -16,7 +16,6 @@ import (
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/session"
 	"github.com/morn/buoy/core/topic"
-	"github.com/morn/buoy/core/vars"
 	"github.com/morn/buoy/desktop/widget"
 )
 
@@ -89,9 +88,6 @@ type connParams struct {
 	Name string
 	// Client is who it connects as, "" anonymously; Endpoint is where to.
 	Client, Endpoint string
-	// ScopeEnv and ScopeSet are the environment and parameter set a client
-	// with templates is rendered for; "" while the client has none.
-	ScopeEnv, ScopeSet string
 	// ClientID is the MQTT client ID made on first connect when the client
 	// leaves it empty: kept, so that reconnecting resumes the same session
 	// and two connections do not take each other's.
@@ -102,22 +98,14 @@ type connParams struct {
 
 // workbenchConn is cn as it is saved, with subs.
 func (cn connParams) workbenchConn(subs []config.Subscription) config.WorkbenchConn {
-	w := config.WorkbenchConn{ID: cn.ID, Name: cn.Name, Client: cn.Client, Endpoint: cn.Endpoint,
+	return config.WorkbenchConn{ID: cn.ID, Name: cn.Name, Client: cn.Client, Endpoint: cn.Endpoint,
 		ClientID: cn.ClientID, AutoReconnect: cn.AutoReconnect, Subscriptions: subs}
-	if cn.ScopeEnv != "" {
-		w.Scope = &config.WorkbenchScope{Env: cn.ScopeEnv, Set: cn.ScopeSet}
-	}
-	return w
 }
 
 // connParamsOfWorkbench is a saved connection as the page holds it.
 func connParamsOfWorkbench(w config.WorkbenchConn) connParams {
-	cn := connParams{ID: w.ID, Name: w.Name, Client: w.Client, Endpoint: w.Endpoint,
+	return connParams{ID: w.ID, Name: w.Name, Client: w.Client, Endpoint: w.Endpoint,
 		ClientID: w.ClientID, AutoReconnect: w.AutoReconnect}
-	if w.Scope != nil {
-		cn.ScopeEnv, cn.ScopeSet = w.Scope.Env, w.Scope.Set
-	}
-	return cn
 }
 
 // connState is the whole state of the 连接 page: the saved connections,
@@ -189,6 +177,10 @@ type connSession struct {
 	// prefilled marks a session the matrix filled in (在工作台复现): never a
 	// pristine draft to drop on switching away, untouched or not.
 	prefilled bool
+	// fromEnv is the environment the matrix opened the session from, ""
+	// for one made here: it is that environment already, so it is not
+	// offered 存成环境. 不存盘：保存的连接只记客户端和接入点。
+	fromEnv string
 	// note is a line shown at the top of the session's page: what a
 	// reproduced session could not fill in (bridge.go).
 	note string
@@ -289,7 +281,7 @@ func newConnSession(id string, cn connParams) *connSession {
 // newConnState is no connections yet: they come from the data directory's
 // workbench.yaml (attachConnStore), or the + beside 所有连接.
 //
-// 进来选中第一条保存的连接（attachConnStore 选），和用例、参数集、环境几页一样；
+// 进来选中第一条保存的连接（attachConnStore 选），和用例、环境几页一样；
 // 一条保存的都没有时，cur 自己开一条空白的。
 func newConnState() connState {
 	return connState{sessions: map[string]*connSession{}, rt: newConnRuntime()}
@@ -626,7 +618,7 @@ func (a *app) connectStart(s *connSession, now time.Time) {
 
 // sessionOptions is what session.Start needs for s's live picks: the
 // connect params engine.Compose puts together from the endpoint and the
-// client (rendered for the connection's scope), the client's password, and
+// client, the client's password, and
 // the subscriptions to make. A client that leaves the client ID empty gets
 // one made on first connect, kept on the connection (and saved with it).
 func (a *app) sessionOptions(s *connSession) (session.Options, error) {
@@ -644,14 +636,7 @@ func (a *app) sessionOptions(s *connSession) (session.Options, error) {
 		}
 		cl = &found
 	}
-	scope, why := a.connScope(cn)
-	if why != "" {
-		return session.Options{}, errors.New(why)
-	}
-	p, blocked := engine.Compose(ep, cl, scope, a.connTitleOf(cn))
-	if blocked != "" {
-		return session.Options{}, errors.New(blocked)
-	}
+	p := engine.Compose(ep, cl)
 	if p.ClientID == "" {
 		if s.form.ClientID == "" {
 			s.form.ClientID = mqttx.NewClientID(clientIDPrefix(cfg))
@@ -1279,10 +1264,6 @@ func msgClientPasswordProblem(client string, err error) string {
 	}
 	return "客户端 " + client + " 的密码读不出来，需重新输入：" + err.Error()
 }
-func msgScopeNeedsEnv() string {
-	return "这个客户端用了参数模板：选一个环境（和参数集）给它取值"
-}
-func msgScopeEnvGone() string { return "选的环境已经不在了" }
 
 // connStore is the data directory the saved connections are written to.
 type connStore struct {
@@ -1376,47 +1357,4 @@ func (m *connState) selectSaved(id string) {
 	if m.isSaved(id) {
 		m.choose(id)
 	}
-}
-
-// connScope is what cn's client templates are rendered with: the scope
-// environment's shared parameters with the scope set's over them. A client
-// with templates and no environment picked cannot be rendered: why says so.
-func (a *app) connScope(cn connParams) (_ vars.Scope, why string) {
-	cfg := a.lib.Cfg
-	cl, ok := cfg.Client(cn.Client)
-	if !ok || !clientTemplated(cl) {
-		return vars.Scope{}, ""
-	}
-	if cn.ScopeEnv == "" {
-		return vars.Scope{}, msgScopeNeedsEnv()
-	}
-	e, ok := cfg.Environment(cn.ScopeEnv)
-	if !ok {
-		return vars.Scope{}, msgScopeEnvGone()
-	}
-	params := map[string]string{}
-	for k, v := range e.Params {
-		params[k] = v
-	}
-	if set, ok := a.paramSetByID(cn.ScopeSet); ok && set.Applies(e.ID) {
-		for k, v := range set.For(e.ID) {
-			params[k] = v
-		}
-	}
-	return vars.Scope{Params: params, SysEnv: engine.SysEnv()}, ""
-}
-
-// clientTemplated reports whether cl reads a parameter: its client ID, user
-// name or will.
-func clientTemplated(cl config.Client) bool {
-	fields := []string{cl.ClientID, cl.Username}
-	if cl.Will != nil {
-		fields = append(fields, cl.Will.Topic, cl.Will.Payload)
-	}
-	for _, f := range fields {
-		if strings.Contains(f, "{{") {
-			return true
-		}
-	}
-	return false
 }

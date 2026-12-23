@@ -98,8 +98,8 @@ func TestFailedAssertionFieldIsHighlighted(t *testing.T) {
 	}
 
 	// 面板本身要把失败的那一条结论写出来。
-	a := detailApp(cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}, step)
-	tt := detailTester(a, cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}, 0)
+	a := detailApp(cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}, step)
+	tt := detailTester(a, cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}, 0)
 	if !tt.HasText("ttl 期望 300，实际 600") {
 		t.Errorf("面板没有显示失败断言的结论；texts: %q", tt.Texts())
 	}
@@ -117,7 +117,7 @@ func detailApp(k cellKey, step engine.StepRun) *app {
 		runs: []engine.CaseRun{{
 			EnvID:      k.EnvID,
 			CaseID:     k.CaseID,
-			ParamSetID: k.ParamSetID,
+			Client:     k.Client,
 			Connection: engine.ConnResult{Status: engine.Pass, Connected: true, Elapsed: 50 * time.Millisecond},
 			Steps:      []engine.StepRun{step},
 			Status:     step.Status,
@@ -143,7 +143,7 @@ func TestUndecodablePayloadFallsBackToRawView(t *testing.T) {
 		t.Errorf("可解码的报文 defaultPayloadTab = %d, want %d（结构）", got, tabStructured)
 	}
 
-	k := cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
+	k := cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}
 	a := detailApp(k, engine.StepRun{
 		Name:     "上报",
 		Status:   engine.Fail,
@@ -163,15 +163,15 @@ func TestUndecodablePayloadFallsBackToRawView(t *testing.T) {
 // 时刻其他环境是好的，把「可能是代码 bug」一句话缩小成「是那一套部署的配置
 // 问题」。
 //
-// 报告里同一个 (环境, 用例) 出现在两个参数集下。选中的是 set-a 那一格，所以
-// Selection.ParamSetID 必须是 "set-a"：传空串会一条都匹配不上，复制按钮交出
-// 的是一句「所选位置不存在」。
+// 报告里同一个 (环境, 用例) 出现在两个客户端下。选中的是 cl-a 那一格，所以
+// Selection.Client 必须是 "cl-a"：传空串会一条都匹配不上，复制按钮交出的是
+// 一句「所选位置不存在」。
 func TestCopyMarkdownIncludesOtherEnvironmentsLine(t *testing.T) {
 	rep := divergentReport()
 	api := &API{}
 	injectReport(t, api, &rep)
 
-	k := cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
+	k := cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}
 	a := &app{
 		lib:          matrixLibrary(t),
 		section:      "reports",
@@ -195,7 +195,7 @@ func TestCopyMarkdownIncludesOtherEnvironmentsLine(t *testing.T) {
 	// 拿 core 的标签与结论当基准。桌面侧再写一份文案，用户就会在界面上读到
 	// 一句、在缺陷单里读到另一句。排版两边各自说了算。
 	d := report.Match(api.divergences(), report.Selection{
-		EnvID: k.EnvID, CaseID: k.CaseID, ParamSetID: k.ParamSetID, StepIndex: 0,
+		EnvID: k.EnvID, CaseID: k.CaseID, Client: k.Client, StepIndex: 0,
 	})
 	if d == nil {
 		t.Fatal("前置条件不成立：这一格没有跨环境结论")
@@ -208,32 +208,32 @@ func TestCopyMarkdownIncludesOtherEnvironmentsLine(t *testing.T) {
 	if !strings.Contains(md, "alpha") || !strings.Contains(md, "beta") {
 		t.Errorf("跨环境结论没有同时点名失败与正常的环境:\n%s", md)
 	}
-	// 结论的前提是参数集；传空串会一条都匹配不上，复制按钮只能报「所选位置
+	// 结论的前提是客户端；传空串会一条都匹配不上，复制按钮只能报「所选位置
 	// 不存在」，那句话会留在面板上。
 	if tt.HasText(msgSelectionNotFound()) {
-		t.Errorf("Selection.ParamSetID 没有传真值：面板报了「%s」", msgSelectionNotFound())
+		t.Errorf("Selection.Client 没有传真值：面板报了「%s」", msgSelectionNotFound())
 	}
 
 	// 面板自己也要把这一行摆出来——同一个标签、同一句结论，按界面自己的排版
-	// 渲染（不带 Markdown 的星号）——并标明它成立的参数集。
+	// 渲染（不带 Markdown 的星号）——并标明它成立的客户端。
 	if want := label + "：" + content; !tt.HasText(want) {
 		t.Errorf("面板显示的不是 core 那一句「%s」；texts: %q", want, tt.Texts())
 	}
-	if !tt.HasText("常规参数") && !tt.HasText("set-a") {
-		t.Errorf("面板没有标明结论成立的参数集；texts: %q", tt.Texts())
+	if !tt.HasText(msgClientContext("常规设备")) {
+		t.Errorf("面板没有标明结论成立的客户端；texts: %q", tt.Texts())
 	}
 }
 
 // divergentReport is a report where alpha fails and beta passes the same step
-// under 参数集 set-a, while both pass under set-b. 只有带上 ParamSetID 的
-// Selection 才在里面定位得到东西。
+// as client cl-a, while both pass as cl-b. 只有带上 Client 的 Selection 才在
+// 里面定位得到东西。
 func divergentReport() engine.RunReport {
-	mk := func(targetID, region, paramSetID string, st engine.Status, ttl float64, assertions []assert.Result) engine.CaseRun {
+	mk := func(targetID, region, client string, st engine.Status, ttl float64, assertions []assert.Result) engine.CaseRun {
 		return engine.CaseRun{
-			EnvID:      targetID,
-			EnvLabels:  map[string]string{"region": region},
-			CaseID:     "c1",
-			ParamSetID: paramSetID,
+			EnvID:     targetID,
+			EnvLabels: map[string]string{"region": region},
+			CaseID:    "c1",
+			Client:    client,
 			Connection: engine.ConnResult{
 				EnvID: targetID, Connected: true, Subscribed: true,
 				Status: engine.Pass, Elapsed: 90 * time.Millisecond,
@@ -270,10 +270,10 @@ func divergentReport() engine.RunReport {
 		StartedAt: time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC),
 		Elapsed:   2 * time.Second,
 		Cases: []engine.CaseRun{
-			mk("alpha", "欧洲", "set-a", engine.Fail, 600, failed),
-			mk("beta", "亚洲", "set-a", engine.Pass, 300, passed),
-			mk("alpha", "欧洲", "set-b", engine.Pass, 300, passed),
-			mk("beta", "亚洲", "set-b", engine.Pass, 300, passed),
+			mk("alpha", "欧洲", "cl-a", engine.Fail, 600, failed),
+			mk("beta", "亚洲", "cl-a", engine.Pass, 300, passed),
+			mk("alpha", "欧洲", "cl-b", engine.Pass, 300, passed),
+			mk("beta", "亚洲", "cl-b", engine.Pass, 300, passed),
 		},
 		Summary: engine.Summary{Total: 4, Passed: 3, Failed: 1},
 	}
@@ -282,7 +282,7 @@ func divergentReport() engine.RunReport {
 // TestDetailPanelVocabularyHasNoProtocolJargon：面板自己的标签文字里不出现
 // 协议词汇。报文内容里的字段名是数据，不受这一条约束。
 func TestDetailPanelVocabularyHasNoProtocolJargon(t *testing.T) {
-	k := cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
+	k := cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}
 	a := detailApp(k, engine.StepRun{
 		Name:     "上报",
 		Status:   engine.Fail,
@@ -305,10 +305,10 @@ func TestDetailPanelVocabularyHasNoProtocolJargon(t *testing.T) {
 // 面板给出的是连接层的结论，而不是一个空的三栏。连接失败的格子没有任何业务
 // 步骤，而它恰恰是用户最需要点进来的那一种。
 func TestConnectionSegmentDetailShowsItsReason(t *testing.T) {
-	k := cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
+	k := cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}
 	a := &app{
 		runs: []engine.CaseRun{{
-			EnvID: "alpha", CaseID: "c1", ParamSetID: "set-a",
+			EnvID: "alpha", CaseID: "c1", Client: "cl-a",
 			Connection: engine.ConnResult{
 				Status: engine.Error,
 				Error:  "连不上这个环境的服务器",
@@ -327,7 +327,7 @@ func TestConnectionSegmentDetailShowsItsReason(t *testing.T) {
 // 泳道点一段出详情。面板实现得再对，没接进 results 也等于不存在。
 func TestDetailPanelAppearsBelowTheLane(t *testing.T) {
 	rep := divergentReport()
-	k := cellKey{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}
+	k := cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}
 	a := &app{
 		lib:          matrixLibrary(t),
 		section:      "reports",

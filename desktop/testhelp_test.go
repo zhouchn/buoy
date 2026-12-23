@@ -16,7 +16,6 @@ import (
 	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx/testbroker"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/suite"
 )
 
@@ -52,10 +51,10 @@ clients:
 environments:
   - id: alpha
     endpoint: ep-alpha
-    client: cl-v5
+    clients: [cl-v5]
   - id: beta
     endpoint: ep-beta
-    client: cl-v311
+    clients: [cl-v311]
 defaultTimeoutMs: 5000
 `)
 
@@ -109,9 +108,8 @@ func openAt(t *testing.T, api *API, dir string) (*Library, []string) {
 }
 
 // launchCases starts a run of the cases caseIDs on the environments envIDs
-// through API.launch, as app.startRun does; params, when not nil, is the
-// one parameter set the cells run with.
-func launchCases(t *testing.T, api *API, sink runSink, caseIDs, envIDs []string, params map[string]string, unlock []string) error {
+// through API.launch, as app.startRun does.
+func launchCases(t *testing.T, api *API, sink runSink, caseIDs, envIDs []string, unlock []string) error {
 	t.Helper()
 	api.mu.Lock()
 	lib := api.lib
@@ -125,9 +123,6 @@ func launchCases(t *testing.T, api *API, sink runSink, caseIDs, envIDs []string,
 		cases = append(cases, c)
 	}
 	opts := engine.RunOptions{EnvIDs: envIDs, Unlock: unlock}
-	if params != nil {
-		opts.ParamSets = []paramset.Set{{Params: params}}
-	}
 	return api.launch(&suite.Suite{Cases: cases}, opts, sink)
 }
 
@@ -346,8 +341,8 @@ func writeConfig(t *testing.T, dir string, settings config.Config, envs ...testE
 		cfg.Endpoints = append(cfg.Endpoints, ep)
 		env := config.Environment{ID: e.ID, Name: e.Name, Endpoint: ep.ID, Params: e.Params}
 		if e.Protocol != "" {
-			env.Client = "cl-" + e.ID
-			cfg.Clients = append(cfg.Clients, config.Client{ID: env.Client, Protocol: e.Protocol, Endpoints: []string{ep.ID}})
+			env.Clients = []string{"cl-" + e.ID}
+			cfg.Clients = append(cfg.Clients, config.Client{ID: env.Clients[0], Protocol: e.Protocol, Endpoints: []string{ep.ID}})
 		}
 		cfg.Environments = append(cfg.Environments, env)
 	}
@@ -363,5 +358,32 @@ func protect(cfg *config.Config, e config.Environment) {
 		if cfg.Endpoints[i].ID == e.Endpoint {
 			cfg.Endpoints[i].Protected = true
 		}
+	}
+}
+
+// testEnvsAs makes every environment of the library in dir tested as cls in
+// turn, in that order: the clients replace the file's, each allowed on every
+// endpoint.
+func testEnvsAs(t *testing.T, dir string, cls ...config.Client) {
+	t.Helper()
+	cfg, err := config.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var eps, ids []string
+	for _, ep := range cfg.Endpoints {
+		eps = append(eps, ep.ID)
+	}
+	cfg.Clients = nil
+	for _, cl := range cls {
+		cl.Endpoints = eps
+		cfg.Clients = append(cfg.Clients, cl)
+		ids = append(ids, cl.ID)
+	}
+	for i := range cfg.Environments {
+		cfg.Environments[i].Clients = ids
+	}
+	if err := config.Save(dir, cfg); err != nil {
+		t.Fatal(err)
 	}
 }

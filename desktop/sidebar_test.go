@@ -129,7 +129,7 @@ func TestSectionListFollowsTheSection(t *testing.T) {
 			a.conn = testConnState(t)
 			tt := ui.NewTester(a.view, 1100, 700)
 
-			// 下半部分的标题在侧栏里、且在导航之下。「参数集」「计划」「报告」
+			// 下半部分的标题在侧栏里、且在导航之下。「计划」「报告」
 			// 和导航项同名，Find 取到的是导航那一个，所以按文字顺序数：
 			// 同名的要出现两次。
 			n := 0
@@ -219,7 +219,7 @@ func TestSidebarCanBeHiddenAndShown(t *testing.T) {
 	if !a.sidebarHidden {
 		t.Fatal("点了隐藏，侧栏仍在")
 	}
-	if _, ok := tt.Find("参数集"); ok {
+	if _, ok := tt.Find("工作台"); ok {
 		t.Errorf("侧栏藏了，导航项还在; texts %q", tt.Texts())
 	}
 
@@ -338,7 +338,7 @@ func TestSidebarHasNoLegacyGroup(t *testing.T) {
 	}
 }
 
-// 「环境」「参数集」两页已并进矩阵：任何入口都落到矩阵 + 抽屉 / 参数视图（第 2 期）。
+// 「环境」「参数集」两页已删：环境并进矩阵的抽屉，参数集整个不要了。
 func TestNoPathLeadsToRemovedPages(t *testing.T) {
 	for _, it := range sidebarItems {
 		if it.id == "envs" || it.id == "paramsets" || it.id == "plans" {

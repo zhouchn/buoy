@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,12 +11,10 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
-	"github.com/morn/buoy/core/paramset"
-	"github.com/morn/buoy/core/vars"
 )
 
-// wbCfg: two endpoints, a client allowed on one, a templated client, and
-// environments on them.
+// wbCfg: two endpoints, a client allowed on one, a client allowed on both,
+// and environments on them.
 func wbCfg() *config.Config {
 	return &config.Config{
 		Endpoints: []config.Endpoint{
@@ -24,10 +23,10 @@ func wbCfg() *config.Config {
 		},
 		Clients: []config.Client{
 			{ID: "us-only", Name: "只连美国", Protocol: "5", Endpoints: []string{"ep-us"}},
-			{ID: "dev", Name: "设备", Protocol: "5", Username: "{{params.account}}", Endpoints: []string{"ep-us", "ep-eu"}},
+			{ID: "dev", Name: "设备", Protocol: "5", Username: "alice", Endpoints: []string{"ep-us", "ep-eu"}},
 		},
 		Environments: []config.Environment{
-			{ID: "us-dev", Name: "美国开发", Endpoint: "ep-us", Client: "us-only", Params: map[string]string{"account": "alice"}},
+			{ID: "us-dev", Name: "美国开发", Endpoint: "ep-us", Clients: []string{"us-only", "dev"}, Params: map[string]string{"account": "alice"}},
 			{ID: "us-bare", Name: "美国空", Endpoint: "ep-us"},
 		},
 	}
@@ -81,34 +80,6 @@ func TestPickerListsOnlyAllowedEndpoints(t *testing.T) {
 	}
 }
 
-func TestPickerTemplateNeedsScope(t *testing.T) {
-	a := wbApp(t, wbCfg())
-	s := a.conn.cur()
-	a.pickClient(s, "dev")
-	a.pickEndpoint(s, "ep-us")
-	if got := a.connMissing(s.form); got != msgScopeNeedsEnv() {
-		t.Errorf("有模板没选环境: %q", got)
-	}
-	tt := wbTester(a)
-	tt.Frame()
-	if !tt.HasText(msgScopeNeedsEnv()) {
-		t.Errorf("原因应写在选择器下方: %q", tt.Texts())
-	}
-	s.form.ScopeEnv = "us-bare" // 没有 account
-	if got := a.connMissing(s.form); got == "" || !strings.Contains(got, "account") {
-		t.Errorf("缺参数应说出缺哪个: %q", got)
-	}
-	s.form.ScopeEnv = "us-dev"
-	if got := a.connMissing(s.form); got != "" {
-		t.Errorf("参数齐了还说缺: %q", got)
-	}
-	// 换到别的接入点：不在那上面的环境不再作数。
-	a.pickEndpoint(s, "ep-eu")
-	if s.form.ScopeEnv != "" {
-		t.Errorf("换接入点后环境应清掉，得到 %q", s.form.ScopeEnv)
-	}
-}
-
 func TestWorkbenchStableClientID(t *testing.T) {
 	a := wbApp(t, wbCfg())
 	s := a.conn.cur()
@@ -144,16 +115,15 @@ func TestWorkbenchStableClientID(t *testing.T) {
 func TestOpenFromEnvUsesRefs(t *testing.T) {
 	cfg := wbCfg()
 	a := wbApp(t, cfg)
-	a.lib.ParamSets = []paramset.Set{{ID: "s1", ClientsByEnv: map[string]string{"us-dev": "dev"}}}
 	before := map[string][]byte{}
 	for _, f := range []string{config.EndpointsFile, config.ClientsFile, "environments.yaml"} {
 		before[f], _ = os.ReadFile(filepath.Join(a.lib.Dir, f))
 	}
-	if blocked := a.openInWorkbench("us-dev", "s1"); blocked != "" {
+	if blocked := a.openInWorkbench("us-dev", "dev"); blocked != "" {
 		t.Fatal(blocked)
 	}
 	got := a.conn.cur().form
-	want := connParams{ID: got.ID, Client: "dev", Endpoint: "ep-us", ScopeEnv: "us-dev", ScopeSet: "s1"}
+	want := connParams{ID: got.ID, Client: "dev", Endpoint: "ep-us"}
 	if got != want {
 		t.Errorf("form = %+v\nwant %+v", got, want)
 	}
@@ -187,8 +157,7 @@ func TestSaveAsEnvWritesRefsOnly(t *testing.T) {
 			e = x
 		}
 	}
-	want := config.Environment{ID: e.ID, Name: "新美国", Endpoint: "ep-us", Client: "us-only"}
-	if e.ID == "" || e.Endpoint != want.Endpoint || e.Client != want.Client || e.Params != nil || e.TimeoutMS != nil {
+	if e.ID == "" || e.Endpoint != "ep-us" || !slices.Equal(e.Clients, []string{"us-only"}) || e.Params != nil || e.TimeoutMS != nil {
 		t.Errorf("新环境 = %+v", e)
 	}
 	if len(cfg.Endpoints) != 2 || len(cfg.Clients) != 2 {
@@ -215,20 +184,18 @@ func TestEditEndpointFromWorkbenchAffectsEnv(t *testing.T) {
 	}
 	e, _ := a.lib.Cfg.Environment("us-dev")
 	cl, _ := a.lib.Cfg.Client("us-only")
-	p, blocked := engine.Compose(a.lib.Cfg.EnvEndpoint(e), &cl, vars.Scope{}, e.DisplayName())
-	if blocked != "" || p.Port != 1884 {
-		t.Errorf("环境拼装出的端口 = %d (%s)", p.Port, blocked)
+	if p := engine.Compose(a.lib.Cfg.EnvEndpoint(e), &cl); p.Port != 1884 {
+		t.Errorf("环境拼装出的端口 = %d", p.Port)
 	}
 	if got := a.connAddr(s.form); !strings.HasSuffix(got, ":1884") {
 		t.Errorf("工作台的地址 = %q", got)
 	}
 }
 
-// 从环境打开的会话本来就是那个环境：不该再提供「存成环境」，客户端没有模板
-// 也一样（review：原先只看取值范围，没模板时范围是空的）。
+// 从环境打开的会话本来就是那个环境：不该再提供「存成环境」。
 func TestSaveAsEnvHiddenForSessionFromEnv(t *testing.T) {
 	a := wbApp(t, wbCfg())
-	if blocked := a.openInWorkbench("us-dev", ""); blocked != "" {
+	if blocked := a.openInWorkbench("us-dev", "us-only"); blocked != "" {
 		t.Fatal(blocked)
 	}
 	tt := wbTester(a)
@@ -254,5 +221,27 @@ func TestWorkbenchNotOverwrittenWhenReloadFailed(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(path); string(data) != "connections: [oops" {
 		t.Errorf("坏文件被覆盖了: %s", data)
+	}
+}
+
+// 匿名的连接存成环境：环境不列客户端，匿名跑一遍。
+func TestSaveAnonymousAsEnvListsNoClient(t *testing.T) {
+	a := wbApp(t, wbCfg())
+	s := a.conn.cur()
+	a.pickClient(s, "")
+	a.pickEndpoint(s, "ep-eu")
+	a.startSaveAsEnv(s)
+	s.saveEnv.name = "欧洲匿名"
+	if err := a.commitSaveAsEnv(s); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadDir(a.lib.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range cfg.Environments {
+		if x.Name == "欧洲匿名" && (x.Endpoint != "ep-eu" || x.Clients != nil) {
+			t.Errorf("新环境 = %+v", x)
+		}
 	}
 }

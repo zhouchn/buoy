@@ -35,6 +35,9 @@ func msgClientBadID(id string) string {
 func msgClientCertPlainEndpoint(ep string) string {
 	return fmt.Sprintf("带双向 TLS 证书的客户端不能允许明文接入点 %s：证书在那里用不上", ep)
 }
+func msgClientTemplate() string {
+	return "客户端里直接写值，不能用 {{…}}：设备自己的数据放在客户端的 params 里给用例用"
+}
 func msgClientDupID(id string) string { return fmt.Sprintf("客户端 id %q 重复了", id) }
 func msgClientDupName(name string) string {
 	return fmt.Sprintf("有两个客户端都叫 %q，名字要能分开它们", name)
@@ -78,7 +81,10 @@ type Client struct {
 	Will      *WillParams    `yaml:"will,omitempty"`
 	V5        *V5Params      `yaml:"v5,omitempty"`
 	Endpoints []string       `yaml:"endpoints"`
-	Tags      Tags           `yaml:"tags,omitempty"`
+	// Params are this client's own data — a device's SN, account — for the
+	// cases it runs: they go over the environment's params of the same name.
+	Params map[string]string `yaml:"params,omitempty"`
+	Tags   Tags              `yaml:"tags,omitempty"`
 }
 
 // DisplayName is the client's name, or its ID when it has none.
@@ -110,6 +116,16 @@ func (c Client) params() ConnectParams {
 func (c Client) Validate(endpoints []Endpoint) error {
 	if err := c.params().Validate(false); err != nil {
 		return err
+	}
+	// 客户端就是一台设备：值直接写，不再从别处的参数渲染。
+	fields := [][2]string{{"clientId", c.ClientID}, {"username", c.Username}}
+	if c.Will != nil {
+		fields = append(fields, [2]string{"will.topic", c.Will.Topic}, [2]string{"will.payload", c.Will.Payload})
+	}
+	for _, f := range fields {
+		if strings.Contains(f[1], "{{") {
+			return fieldErr(f[0], msgClientTemplate())
+		}
 	}
 	if len(c.Endpoints) == 0 {
 		return fieldErr("endpoints", msgClientNoEndpoints())

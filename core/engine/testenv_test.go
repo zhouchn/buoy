@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"context"
 	"errors"
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
+	"github.com/morn/buoy/core/suite"
 )
 
 // tenv is how the tests describe an environment: address, identity, labels
@@ -39,7 +41,7 @@ func add(cfg *config.Config, e tenv) config.Environment {
 			cl.TLS = &config.ClientTLS{CertFile: t.CertFile, KeyFile: t.KeyFile}
 		}
 	}
-	env := config.Environment{ID: e.ID, Name: e.Name, Endpoint: ep.ID, Client: cl.ID, Params: e.Params, TimeoutMS: e.TimeoutMS}
+	env := config.Environment{ID: e.ID, Name: e.Name, Endpoint: ep.ID, Clients: []string{cl.ID}, Params: e.Params, TimeoutMS: e.TimeoutMS}
 	cfg.Endpoints = upsert(cfg.Endpoints, ep, func(x config.Endpoint) bool { return x.ID == ep.ID })
 	cfg.Clients = upsert(cfg.Clients, cl, func(x config.Client) bool { return x.ID == cl.ID })
 	cfg.Environments = upsert(cfg.Environments, env, func(x config.Environment) bool { return x.ID == env.ID })
@@ -86,4 +88,21 @@ func (m memPasswords) Get(c config.Client) (string, error) {
 		return v, nil
 	}
 	return "", creds.ErrMiss
+}
+
+// runCell runs c on t as t's first client (anonymous when it has none),
+// with params as that client's own params when given.
+func runCell(r *Runner, ctx context.Context, t config.Environment, c suite.Case, params map[string]string) CaseRun {
+	id := ""
+	if len(t.Clients) > 0 {
+		id = t.Clients[0]
+	}
+	if params != nil {
+		for i := range r.Cfg.Clients {
+			if r.Cfg.Clients[i].ID == id {
+				r.Cfg.Clients[i].Params = params
+			}
+		}
+	}
+	return r.RunCase(ctx, t, c, id)
 }

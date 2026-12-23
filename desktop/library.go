@@ -9,7 +9,6 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/core/suite"
 )
@@ -34,21 +33,15 @@ func msgPlanUnknownEnv(planID, targetID string) string {
 	return fmt.Sprintf("计划 %q 引用了不存在的环境 %q，已忽略", planID, targetID)
 }
 
-// Library is everything the app knows: targets, cases, parameter sets and
-// plans. It lives in one fixed data directory (see dataDir) — there is no
+// Library is everything the app knows: targets, cases and plans. It lives in one fixed data directory (see dataDir) — there is no
 // workspace to pick, open or switch.
 //
-// 磁盘布局与原先的工作区相同：environments.yaml、suites/*.yaml、paramsets.yaml，
-// 再加 plans.yaml。只是目录不再由用户选择，而是应用自己的数据目录。
+// 磁盘布局与原先的工作区相同：environments.yaml、suites/*.yaml，再加
+// plans.yaml。只是目录不再由用户选择，而是应用自己的数据目录。
 type Library struct {
-	Dir       string
-	Cfg       *config.Config
-	Suites    []*suite.Suite
-	ParamSets []paramset.Set
-	// ParamSetsErr is why paramsets.yaml could not be loaded, nil when it
-	// loaded (or is not there yet). While it is set the 参数 view does not
-	// save: saving would replace the file it could not read with nothing.
-	ParamSetsErr error
+	Dir    string
+	Cfg    *config.Config
+	Suites []*suite.Suite
 	// Plans are the plans defined in plans.yaml, in file order and as the
 	// file has them — IDs of cases or targets that no longer exist included
 	// (see checkPlans). The built-in 全部 is not in this slice; PlanList puts
@@ -149,12 +142,6 @@ func LoadLibrary(dir string) (*Library, []string, error) {
 
 	suites, warnings := loadSuites(dir)
 
-	paramSets, psWarnings, psErr := paramset.Load(dir)
-	warnings = append(warnings, psWarnings...)
-	if psErr != nil {
-		warnings = append(warnings, psErr.Error())
-	}
-
 	plans, planWarnings, plansErr := plan.Load(dir)
 	warnings = append(warnings, planWarnings...)
 	if plansErr != nil {
@@ -174,17 +161,11 @@ func LoadLibrary(dir string) (*Library, []string, error) {
 		warnings = append(warnings, msgKeyNotProtected())
 	}
 
-	lib := &Library{Dir: dir, Cfg: cfg, Suites: suites, ParamSets: paramSets, ParamSetsErr: psErr,
+	lib := &Library{Dir: dir, Cfg: cfg, Suites: suites,
 		Plans: plans, PlansErr: plansErr, Workbench: wb, WorkbenchErr: wbErr,
 		Passwords: creds.ClientPasswords{Key: key}, KeyProtected: protected}
 	warnings = append(warnings, lib.checkPlans(plans)...)
-	// 没用到的键不在这里报：参数视图逐行实时标出（paramRow）。
-	warnings = append(warnings, paramset.Check(lib.ParamSets, cfg.Environments)...)
-	refs := make([]config.SetRefs, len(lib.ParamSets))
-	for i, s := range lib.ParamSets {
-		refs[i] = s.Refs()
-	}
-	if err := cfg.ValidateRefs(refs, wb); err != nil {
+	if err := cfg.ValidateRefs(wb); err != nil {
 		warnings = append(warnings, err.Error())
 	}
 	return lib, warnings, nil

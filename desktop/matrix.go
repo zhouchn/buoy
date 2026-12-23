@@ -8,7 +8,6 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/desktop/theme"
 	"github.com/morn/buoy/desktop/widget"
@@ -21,9 +20,8 @@ import (
 // 超时 / 错误 / 阻塞」这类结论词，没有任何 MQTT 协议词汇。
 // ---------------------------------------------------------------------------
 
-func msgRowHeader() string  { return "用例 · 参数集" }
+func msgRowHeader() string  { return "用例" }
 func msgNoEnvs() string     { return "这个计划里还没有环境" }
-func msgNoCases() string    { return "这个计划里还没有用例" }
 func msgNoEnvsHero() string { return "先告诉 Buoy 有哪些 broker" }
 func msgOrConnectFirst() string {
 	return "或者在工作台连一个，再存成环境"
@@ -67,12 +65,6 @@ func statusText(s engine.Status) string {
 // msgCellLabel is the text assistive technology reads for one cell, and the
 // tooltip the pointer reveals. A blocked cell carries the engine's reason:
 // 「这一格没跑」本身不是结论，原因才是。
-func msgNotApplicable() string { return "不适用" }
-
-func msgCellNotApplicable(rowLabel, envLabel string) string {
-	return fmt.Sprintf("%s · %s · 不适用：这个参数集不在该环境上跑", rowLabel, envLabel)
-}
-
 func msgCellLabel(rowLabel, targetLabel string, st cellState) string {
 	base := fmt.Sprintf("%s · %s · %s", rowLabel, targetLabel, statusText(st.Status))
 	if st.Note != "" {
@@ -86,13 +78,15 @@ func msgCellLabel(rowLabel, targetLabel string, st cellState) string {
 // ---------------------------------------------------------------------------
 
 // cellKey identifies one cell of the result matrix. The result is three
-// dimensional — 用例 × 环境 × 参数集 — and all three belong in the key:
-// dropping the parameter set would make two runs of the same case against the
-// same target overwrite each other and show one of them as the whole truth.
+// dimensional — 用例 × 环境 × 客户端 — and all three belong in the key:
+// dropping the client would make the runs of one case on one environment as
+// two devices overwrite each other and show one of them as the whole truth.
+// Client is the config client ID, "" for the anonymous run — the same
+// convention as engine.CaseRun.Client.
 type cellKey struct {
-	CaseID     string
-	ParamSetID string
-	EnvID      string
+	CaseID string
+	EnvID  string
+	Client string
 }
 
 // cellState is what one cell knows about itself. The zero value is the
@@ -101,35 +95,55 @@ type cellKey struct {
 // Note carries the engine's reason for a blocked cell (protected target not
 // unlocked, or a required parameter missing). It is not decoration: without
 // it a blocked cell is indistinguishable from a cell nobody looked at.
-//
-// NotApplicable marks a cell whose parameter set does not list its
-// environment (spec §7.11): it is not run, so it has no status, and it must
-// not look like a pending or blocked cell — those are cells that should run.
 type cellState struct {
-	Status        engine.Status
-	Note          string
-	NotApplicable bool
+	Status engine.Status
+	Note   string
 }
 
-// matrixRow is one row of the matrix: one case under one parameter set. The
-// two are never folded into one row — "the same case with different inputs"
-// is two verdicts, and showing one would hide the other.
+// matrixCol is one column of the matrix: an environment run as one of its
+// clients. An environment is as many columns as it has clients, each in
+// turn; one with none is one anonymous column (Client "").
+type matrixCol struct {
+	EnvID  string
+	Client string
+}
+
+// cell is the key of row caseID's cell in this column.
+func (col matrixCol) cell(caseID string) cellKey {
+	return cellKey{CaseID: caseID, EnvID: col.EnvID, Client: col.Client}
+}
+
+// envCols is e's columns: one per client, in its order; one anonymous
+// column when it lists none.
+func envCols(e config.Environment) []matrixCol {
+	if len(e.Clients) == 0 {
+		return []matrixCol{{EnvID: e.ID}}
+	}
+	out := make([]matrixCol, len(e.Clients))
+	for i, id := range e.Clients {
+		out[i] = matrixCol{EnvID: e.ID, Client: id}
+	}
+	return out
+}
+
+// matrixRow is one row of the matrix: one case, scored in every column.
 type matrixRow struct {
-	CaseID     string
-	ParamSetID string
-	Label      string
-	// Cells holds this row's verdict per target ID. A target with no entry
-	// is pending.
-	Cells map[string]cellState
+	CaseID string
+	Label  string
+	// Cells holds this row's verdict per column. A column with no entry is
+	// pending.
+	Cells map[matrixCol]cellState
 }
 
 // matrixModel is the whole grid: the rows above, and the target columns they
 // are scored against, in column order.
 type matrixModel struct {
 	Rows []matrixRow
-	// Groups is the columns by region; Envs the same columns flattened.
+	// Groups is the environments by region; Envs the same flattened, and
+	// Cols their columns — an environment with several clients is several.
 	Groups []envGroup
 	Envs   []config.Environment
+	Cols   []matrixCol
 }
 
 // buildMatrix builds the matrix for a plan from a finished run's cases.
@@ -143,6 +157,11 @@ func buildMatrix(lib *Library, p plan.Plan, runs []engine.CaseRun) matrixModel {
 	return matrixFromCells(lib, p, cellsFromRuns(runs))
 }
 
+// runCell is the cell cr belongs to.
+func runCell(cr engine.CaseRun) cellKey {
+	return cellKey{CaseID: cr.CaseID, EnvID: cr.EnvID, Client: cr.Client}
+}
+
 // cellsFromRuns folds a slice of CaseRun into the per-cell map the matrix
 // reads.
 func cellsFromRuns(runs []engine.CaseRun) map[cellKey]cellState {
@@ -151,19 +170,14 @@ func cellsFromRuns(runs []engine.CaseRun) map[cellKey]cellState {
 	}
 	cells := make(map[cellKey]cellState, len(runs))
 	for _, cr := range runs {
-		cells[cellKey{CaseID: cr.CaseID, ParamSetID: cr.ParamSetID, EnvID: cr.EnvID}] =
-			cellState{Status: cr.Status, Note: cr.Note}
+		cells[runCell(cr)] = cellState{Status: cr.Status, Note: cr.Note}
 	}
 	return cells
 }
 
-// matrixFromCells lays out the grid for one plan: rows are the plan's cases ×
-// parameter sets (case outer, parameter set inner, both in the order the
-// library declares them), columns are the plan's targets grouped by region.
-//
-// A library without parameter sets still has one row per case: the engine
-// treats "no parameter sets" as a single anonymous set with an empty ID, and
-// so does this.
+// matrixFromCells lays out the grid for one plan: rows are the plan's cases
+// in library order, columns are the plan's environments grouped by region,
+// each split into its clients (envCols).
 func matrixFromCells(lib *Library, p plan.Plan, cells map[cellKey]cellState) matrixModel {
 	var m matrixModel
 	if lib == nil {
@@ -171,52 +185,25 @@ func matrixFromCells(lib *Library, p plan.Plan, cells map[cellKey]cellState) mat
 	}
 	m.Groups = groupEnvs(lib.Cfg, lib.PlanEnvs(p))
 	m.Envs = flattenGroups(m.Groups)
-
-	sets := lib.ParamSets
+	for _, e := range m.Envs {
+		m.Cols = append(m.Cols, envCols(e)...)
+	}
 	for _, cs := range lib.PlanCases(p) {
-		caseName := cs.Name
-		if caseName == "" {
-			caseName = cs.ID
+		label := cs.Name
+		if label == "" {
+			label = cs.ID
 		}
-		if len(sets) == 0 {
-			m.Rows = append(m.Rows, buildRow(cs.ID, paramset.Set{}, caseName, m.Envs, cells))
-			continue
+		row := matrixRow{CaseID: cs.ID, Label: label, Cells: make(map[matrixCol]cellState, len(m.Cols))}
+		for _, col := range m.Cols {
+			row.Cells[col] = cells[col.cell(cs.ID)]
 		}
-		for _, set := range sets {
-			setName := set.Name
-			if setName == "" {
-				setName = set.ID
-			}
-			label := caseName
-			if setName != "" {
-				label = caseName + " · " + setName
-			}
-			m.Rows = append(m.Rows, buildRow(cs.ID, set, label, m.Envs, cells))
-		}
+		m.Rows = append(m.Rows, row)
 	}
 	return m
 }
 
-func buildRow(caseID string, set paramset.Set, label string, envs []config.Environment, cells map[cellKey]cellState) matrixRow {
-	row := matrixRow{
-		CaseID:     caseID,
-		ParamSetID: set.ID,
-		Label:      label,
-		Cells:      make(map[string]cellState, len(envs)),
-	}
-	for _, e := range envs {
-		if !set.Applies(e.ID) {
-			row.Cells[e.ID] = cellState{NotApplicable: true}
-			continue
-		}
-		row.Cells[e.ID] = cells[cellKey{CaseID: caseID, ParamSetID: set.ID, EnvID: e.ID}]
-	}
-	return row
-}
-
-// columnOrder is targets in column order (groupEnvs): the matrix, the
-// parameter set table and the plan all draw environments in one order,
-// 「列 = 环境」学一次通三处.
+// columnOrder is targets in column order (groupEnvs): the matrix and the
+// plan draw environments in one order, 「列 = 环境」学一次通两处.
 func columnOrder(cfg *config.Config, targets []config.Environment) []config.Environment {
 	return flattenGroups(groupEnvs(cfg, targets))
 }
@@ -264,7 +251,7 @@ func statusColor(sc theme.StatusColors, s engine.Status) ui.Color {
 // ---------------------------------------------------------------------------
 
 // matrixView is the main screen: the inspection result matrix. Rows are
-// 用例 × 参数集, columns are targets. A plan that has not been run shows
+// cases, columns are environments × their clients. A plan that has not been run shows
 // the same grid with every cell pending, so the shape of the work is visible
 // before anything runs.
 //
@@ -318,17 +305,13 @@ func (a *app) matrixView(c *ui.Context) {
 			ui.Text(c, msgNoEnvs()).TextColor(c.Theme().TextMuted)
 		}
 		// 有环境没用例：列头和连接层照画（巡检照跑），用例区说用例从哪来。
-		if len(m.Rows) == 0 && a.matrixMode == modeResults {
+		if len(m.Rows) == 0 {
 			ui.Text(c, msgCasesComeFromWorkbench()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
 		}
 
 		// 网格和下钻一起纵向滚动：自绘网格自己不纵向滚。
 		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				if a.matrixMode == modeParams {
-					a.paramView(c, a.paramViewEnvs())
-					return
-				}
 				a.matrixGrid(c, m)
 
 				// The drill-down chain: 哪几格挂了 → 时间花在哪一步 → 这一步到底
@@ -351,19 +334,12 @@ func (a *app) matrixView(c *ui.Context) {
 // matrixCell draws one cell: the status word on a tinted background, labeled
 // for assistive technology and the tooltip with the full conclusion, reason
 // included. Clicking a cell selects it for the swimlane drill-down below.
-func (a *app) matrixCell(c *ui.Context, r matrixRow, targetID, targetLabel string, st cellState) {
-	// 不适用：没有底色、字是淡的、点不开——它不是一个结论，下面没有泳道可看。
-	if st.NotApplicable {
-		label := msgCellNotApplicable(r.Label, targetLabel)
-		ui.Box(c).FillWidth().Height(cellHeight).Label(label).Tooltip(label).Children(func() {
-			ui.Row(c).Fill().Center().Children(func() {
-				ui.Text(c, msgNotApplicable()).SingleLine().TextColor(c.Theme().TextMuted)
-			})
-		})
-		return
-	}
+// colLabel names the column — the environment, and its client when it has
+// several.
+func (a *app) matrixCell(c *ui.Context, r matrixRow, col matrixCol, colLabel string) {
+	st := r.Cells[col]
 	color := statusColor(a.t().Status, st.Status)
-	label := msgCellLabel(r.Label, targetLabel, st)
+	label := msgCellLabel(r.Label, colLabel, st)
 
 	// FillWidth：底色要铺满整格，不是只垫在那两个字下面。这一屏的问题是
 	// 「哪几格挂了」，答案要在扫一眼的距离上成立；贴着字的一小块色斑在一
@@ -383,7 +359,7 @@ func (a *app) matrixCell(c *ui.Context, r matrixRow, targetID, targetLabel strin
 		})
 
 	if box.Clicked() {
-		k := cellKey{CaseID: r.CaseID, ParamSetID: r.ParamSetID, EnvID: targetID}
+		k := col.cell(r.CaseID)
 		// Toggle: clicking the same cell again closes the lane.
 		if a.selectedCell != nil && *a.selectedCell == k {
 			a.selectedCell = nil
@@ -418,8 +394,22 @@ func (a *app) summaryBar(c *ui.Context, rep reportView) {
 		return
 	}
 	pf := a.planPreflight(rep.Plan)
-	ui.Text(c, msgPlanPreflight(pf.Cases, pf.Sets, pf.Envs, pf.Cells)).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
+	ui.Text(c, msgPlanPreflight(pf.Cases, pf.Envs, pf.Cols, pf.Cells)).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
 	if pf.Blocked > 0 {
 		ui.Text(c, msgPlanPreflightBlocked(pf.Blocked)).FontSize(a.t().Text.Meta).TextColor(c.Theme().Warning)
 	}
 }
+
+// clientName is client id as shown, the ID itself when there is no such
+// client (a reference the checks already report), 匿名 for "".
+func clientName(cfg *config.Config, id string) string {
+	if id == "" {
+		return msgAnonymous()
+	}
+	if cl, ok := cfg.Client(id); ok {
+		return cl.DisplayName()
+	}
+	return id
+}
+
+func msgAnonymous() string { return "匿名" }

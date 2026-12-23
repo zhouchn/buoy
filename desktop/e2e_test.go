@@ -116,7 +116,7 @@ func TestEndToEndRunProducesReportAndEvents(t *testing.T) {
 
 	rec := newRecorder()
 
-	err := launchCases(t, api, rec.sink(), []string{"signal-1"}, []string{"pier-1"}, nil, nil)
+	err := launchCases(t, api, rec.sink(), []string{"signal-1"}, []string{"pier-1"}, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestEndToEndRunProducesReportAndEvents(t *testing.T) {
 	// For a passing run there is no failure, but the rendering path must not
 	// panic or return an internal error. The test verifies the API endpoint
 	// itself is wired up through the full Open → Run → FailureReport chain.
-	_, frErr := api.FailureReport("pier-1", "signal-1", "", 0)
+	_, frErr := api.FailureReport("pier-1", "signal-1", "cl-pier-1", 0)
 	if frErr != nil {
 		t.Errorf("FailureReport after passing run: %v", frErr)
 	}
@@ -202,7 +202,7 @@ func TestEndToEndRunProducesReportAndEvents(t *testing.T) {
 	if rep != nil {
 		divs := report.Attribute(*rep)
 		md, ok := report.Markdown(*rep, divs, report.Selection{
-			EnvID: "pier-1", CaseID: "signal-1", StepIndex: 0,
+			EnvID: "pier-1", CaseID: "signal-1", Client: "cl-pier-1", StepIndex: 0,
 		})
 		if !ok {
 			t.Error("Markdown returned not-found for existing case")
@@ -239,7 +239,7 @@ func TestEndToEndProtectedTargetBlocked(t *testing.T) {
 	// 没解锁的受保护环境：整轮照常启动，引擎在拨号之前就把那一格判成阻塞，
 	// 不发生任何网络 I/O。
 	rec := newRecorder()
-	if err := launchCases(t, api, rec.sink(), []string{"signal-1"}, []string{"pier-1"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"signal-1"}, []string{"pier-1"}, nil); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
 	waitFor(t, &api.running, 5*time.Second)
@@ -296,7 +296,7 @@ cases:
 
 	rec := newRecorder()
 
-	err := launchCases(t, api, rec.sink(), []string{"slow-1"}, []string{"pier-alpha", "pier-beta"}, nil, nil)
+	err := launchCases(t, api, rec.sink(), []string{"slow-1"}, []string{"pier-alpha", "pier-beta"}, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

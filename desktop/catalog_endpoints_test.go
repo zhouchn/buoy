@@ -138,7 +138,7 @@ func TestNewEndpointInGroupTakesItsTag(t *testing.T) {
 	}
 }
 
-// 参数集或工作台文件读不出来时，看不见它们的引用：删接入点、删客户端、缩
+// 工作台文件读不出来时，看不见它的引用：删接入点、删客户端、缩
 // 允许名单都可能留下悬空引用，一律不做，说明原因（review I3）。
 func TestDeleteRefusedWhenRefsUnknown(t *testing.T) {
 	a := catalogApp(t, taggedCfg())

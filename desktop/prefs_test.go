@@ -53,7 +53,7 @@ func TestHidingTheSidebarKeepsItsWidth(t *testing.T) {
 	if a.sidebarWidth != 280 {
 		t.Errorf("藏了又显示，宽度 = %.1f，want 280", a.sidebarWidth)
 	}
-	// 「计划」「参数集」二字 Find 取到的都是侧栏导航那一项，所以找工具栏
+	// 「计划」二字 Find 取到的都是侧栏导航那一项，所以找工具栏
 	// 上只出现一次的「跑一轮」。
 	run, ok := tt.Find(msgStartRun())
 	if !ok || run.X < 280 {

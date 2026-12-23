@@ -237,10 +237,10 @@ func (a *API) divergences() []report.Divergence {
 // stepIndex == -1 denotes a connection-layer failure. Returns an error when no
 // run has been completed yet or the selection does not match any result.
 //
-// paramSetID 是格子键的一部分，不是可选的过滤条件：同一个 (环境, 用例) 在一份
-// 报告里会出现 N 次，每个参数集一次。匿名参数集（没有定义参数集）的 ID
-// 是空串，和 engine.CaseRun.ParamSetID 同一约定。
-func (a *API) FailureReport(targetID string, caseID string, paramSetID string, stepIndex int) (string, error) {
+// client 是格子键的一部分，不是可选的过滤条件：同一个 (环境, 用例) 在一份
+// 报告里会出现 N 次，环境的每个客户端一次。匿名那一遍是空串，和
+// engine.CaseRun.Client 同一约定。
+func (a *API) FailureReport(targetID string, caseID string, client string, stepIndex int) (string, error) {
 	a.mu.Lock()
 	rep, divs := a.lastReport, a.lastDivs
 	a.mu.Unlock()
@@ -250,7 +250,7 @@ func (a *API) FailureReport(targetID string, caseID string, paramSetID string, s
 	}
 
 	sel := report.Selection{
-		EnvID: targetID, CaseID: caseID, ParamSetID: paramSetID, StepIndex: stepIndex,
+		EnvID: targetID, CaseID: caseID, Client: client, StepIndex: stepIndex,
 	}
 	md, ok := report.Markdown(*rep, divs, sel)
 	if !ok {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +98,7 @@ func TestClickHeaderOpensDrawerTarget(t *testing.T) {
 
 func TestClickRowHeaderGoesToCase(t *testing.T) {
 	a, tt := matrixApp(t)
-	if err := tt.Click("上报一次 · 常规参数"); err != nil {
+	if err := tt.Click("上报一次"); err != nil {
 		t.Fatal(err)
 	}
 	if a.section != "cases" || a.mock.caseSel != "c1" {
@@ -198,7 +199,7 @@ func manyEnvApp(t *testing.T) (*app, *ui.Tester) {
 
 func TestRowHeadersStayWhenScrolledSideways(t *testing.T) {
 	_, tt := manyEnvApp(t)
-	head, ok := tt.Find("上报一次 · 常规参数")
+	head, ok := tt.Find("上报一次")
 	if !ok {
 		t.Fatal("没有行头")
 	}
@@ -207,7 +208,7 @@ func TestRowHeadersStayWhenScrolledSideways(t *testing.T) {
 	tt.Scroll(col0.X+col0.W/2, head.Y+head.H/2, 800, 0)
 	tt.Advance(time.Second) // 滚动可能带动画
 	tt.Frame()
-	head2, _ := tt.Find("上报一次 · 常规参数")
+	head2, _ := tt.Find("上报一次")
 	col02, _ := tt.Find("环境 alpha，点开看详情")
 	// 滚出可视区的元素 Find 回来宽度是 0：行头必须还整个看得见。
 	if head2.X != head.X || head2.W < head.W-1 {
@@ -223,8 +224,8 @@ func TestGridRowsAligned(t *testing.T) {
 	_ = a
 	for _, pair := range [][2]string{
 		{msgConnLayer(), msgConnCellLabel("alpha", msgNoCheck(), "")},
-		{"上报一次 · 常规参数", "上报一次 · 常规参数 · alpha · 待定"},
-		{"第三次上报 · 边界参数", "第三次上报 · 边界参数 · beta · 待定"},
+		{"上报一次", "上报一次 · alpha · 常规设备 · 待定"},
+		{"第三次上报", "第三次上报 · beta · 边界设备 · 待定"},
 	} {
 		h, ok1 := tt.Find(pair[0])
 		cell, ok2 := tt.Find(pair[1])
@@ -279,8 +280,8 @@ func TestHeadMenuCopyEnv(t *testing.T) {
 	tt.Frame()
 	alpha, _ := a.lib.Cfg.Environment("alpha")
 	if a.drawerEnv != newEnvDrawer || a.envEdit.draft.name != msgCopyName("alpha") ||
-		a.envEdit.draft.endpoint != alpha.Endpoint || a.envEdit.draft.client != alpha.Client {
-		t.Errorf("drawer %q name %q endpoint %q client %q", a.drawerEnv, a.envEdit.draft.name, a.envEdit.draft.endpoint, a.envEdit.draft.client)
+		a.envEdit.draft.endpoint != alpha.Endpoint || !slices.Equal(a.envEdit.draft.clients, alpha.Clients) {
+		t.Errorf("drawer %q name %q endpoint %q clients %q", a.drawerEnv, a.envEdit.draft.name, a.envEdit.draft.endpoint, a.envEdit.draft.clients)
 	}
 }
 

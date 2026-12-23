@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,13 +39,14 @@ func msgOpenInWorkbench() string { return "在工作台打开" }
 func msgCheckColumn() string     { return "巡检这一列" }
 func msgCopyEnv() string         { return "复制环境" }
 func msgHeadMenuTitle() string   { return "环境操作" }
+func msgClientsRow() string      { return "客户端" }
 
 // ---------------------------------------------------------------------------
-// 矩阵网格（主界面改版 spec §5.2）：列头是环境卡片，按区域分组；第一行是
-// 巡检的连接层结论；其后每行一条用例 × 参数集。
+// 矩阵网格（主界面改版 spec §5.2）：列头是环境卡片，按区域分组；一个环境有
+// 几个客户端就分几列，卡片横跨它们，下面一行写各列是哪个客户端；再下一行是
+// 巡检的连接层结论（按环境，巡检只用默认客户端）；其后每行一条用例。
 //
-// 不用 ui.Table：它的列头只能是一行字，放不下环境的状态。照参数集表的做法
-// 自己排：列宽固定，外面一层 ScrollHorizontal——宁可滚动也不压缩，压扁的列
+// 不用 ui.Table：它的列头只能是一行字，放不下环境的状态。自己排：列宽固定，外面一层 ScrollHorizontal——宁可滚动也不压缩，压扁的列
 // 谁也读不出「哪几格挂了」（原 matrixView 注释）。
 // ---------------------------------------------------------------------------
 
@@ -132,17 +134,37 @@ func firstLine(s string) string {
 	return l
 }
 
-// matrixGrid draws m: region row, environment cards, the 连接层 row, then
-// the case rows.
+// spanWidth is how wide n adjacent columns are, the gaps between them
+// included.
+func spanWidth(n int) float32 {
+	return float32(n)*matrixColumnWidth + float32(max(n-1, 0))*matrixColumnGap
+}
+
+// colLabel is what column col is called in a cell's label: the environment,
+// and the client when there is one — 读屏、悬停要说清是哪台设备的结论。
+func colLabel(cfg *config.Config, e config.Environment, col matrixCol) string {
+	if col.Client == "" {
+		return e.DisplayName()
+	}
+	return e.DisplayName() + " · " + clientName(cfg, col.Client)
+}
+
+// matrixGrid draws m: region row, environment cards, the clients row when
+// an environment has several, the 连接层 row, then the case rows.
 func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 	t := c.Theme()
 	meta := a.t().Text.Meta
-	groupWidth := func(n int) float32 {
-		return float32(n)*matrixColumnWidth + float32(max(n-1, 0))*matrixColumnGap
+	// 没载入数据时 m 是空的：cfg 用不上，但不能先去读 a.lib。
+	var cfg *config.Config
+	if a.lib != nil {
+		cfg = a.lib.Cfg
 	}
 	row := func(h float32, fn func()) {
 		ui.Row(c).Height(h).Gap(matrixColumnGap).AlignItems(ui.Center).Children(fn)
 	}
+	// 只有一个客户端（或匿名）的环境就是普通的一列；有环境分了列才多画一行
+	// 客户端名，不然这一行全是空的。
+	split := slices.ContainsFunc(m.Envs, func(e config.Environment) bool { return len(e.Clients) > 1 })
 	// 行头一列在左边不动，格子在右边横着滚：滚到第十二个环境时仍知道看的是
 	// 哪一行（原 ui.Table 的 Fixed 行头列）。没有共享滚动偏移的接口，两边靠
 	// 同样的固定行高对齐。
@@ -152,12 +174,17 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 				ui.Text(c, msgRowHeader()).SingleLine().FontSize(meta).TextColor(t.TextMuted)
 			})
 			row(matrixCardRowHeight, func() {})
+			if split {
+				row(matrixRegionRowHeight, func() {
+					ui.Text(c, msgClientsRow()).SingleLine().FontSize(meta).TextColor(t.TextMuted)
+				})
+			}
 			row(cellHeight, func() {
 				ui.Text(c, msgConnLayer()).SingleLine().TextColor(t.TextMuted)
 			})
 			for _, r := range m.Rows {
 				// ButtonBase 而不是 Box：Tab 够得着、空格回车按得动、读屏读作按钮。
-				head := ui.ButtonBase(c.Key("row-head-" + r.CaseID + "/" + r.ParamSetID)).FillWidth().Height(cellHeight).
+				head := ui.ButtonBase(c.Key("row-head-" + r.CaseID)).FillWidth().Height(cellHeight).
 					Radius(t.Radius).Label(r.Label).Tooltip(r.Label).AlignItems(ui.Center).Justify(ui.Start)
 				head.Children(func() {
 					ui.Text(c, r.Label).SingleLine()
@@ -168,8 +195,7 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 				switch {
 				case !head.Clicked():
 				case head.ClickModifiers()&ui.Cmd != 0:
-					// ⌘ 点是多选（存成计划用），不跳页。选的是用例：同一条用例在
-					// 各参数集下的行一起亮——计划只框用例，不框参数集。
+					// ⌘ 点是多选（存成计划用），不跳页。
 					a.togglePickCase(r.CaseID)
 				default:
 					a.section = "cases"
@@ -187,7 +213,11 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 							name = msgUngrouped()
 						}
 						group := g
-						ui.Row(c).Width(groupWidth(len(g.Envs))).Shrink(0).AlignItems(ui.Center).Children(func() {
+						n := 0
+						for _, e := range g.Envs {
+							n += len(envCols(e))
+						}
+						ui.Row(c).Width(spanWidth(n)).Shrink(0).AlignItems(ui.Center).Children(func() {
 							// + 紧跟在区域名后面，不放到组的末尾：组宽到要横滚时，末尾那个
 							// 按钮就在屏幕外了。
 							ui.Text(c, name).Shrink(1).MinWidth(0).SingleLine().FontSize(meta).TextColor(t.TextMuted)
@@ -200,24 +230,44 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 						})
 					}
 				})
-				// 环境卡片
+				// 环境卡片，横跨它的各列
 				row(matrixCardRowHeight, func() {
 					for _, e := range m.Envs {
-						a.envHeaderCard(c, e)
+						a.envHeaderCard(c, e, spanWidth(len(envCols(e))))
 					}
 				})
+				// 客户端：只给分了列的环境写，单列的环境留空——它就是普通的一列。
+				if split {
+					row(matrixRegionRowHeight, func() {
+						for _, e := range m.Envs {
+							for _, col := range envCols(e) {
+								name := ""
+								if len(e.Clients) > 1 {
+									name = clientName(cfg, col.Client)
+								}
+								ui.Row(c).Width(matrixColumnWidth).Shrink(0).Justify(ui.Center).Children(func() {
+									ui.Text(c, name).SingleLine().Shrink(1).MinWidth(0).FontSize(meta).TextColor(t.TextMuted).Tooltip(name)
+								})
+							}
+						}
+					})
+				}
 				// 连接层
 				row(cellHeight, func() {
 					for _, e := range m.Envs {
-						a.connLayerCell(c, e)
+						a.connLayerCell(c, e, spanWidth(len(envCols(e))))
 					}
 				})
-				// 用例 × 参数集
+				// 用例 × 各列
+				envByID := make(map[string]config.Environment, len(m.Envs))
+				for _, e := range m.Envs {
+					envByID[e.ID] = e
+				}
 				for _, r := range m.Rows {
 					row(cellHeight, func() {
-						for _, e := range m.Envs {
+						for _, col := range m.Cols {
 							ui.Column(c).Width(matrixColumnWidth).Shrink(0).Children(func() {
-								a.matrixCell(c, r, e.ID, e.DisplayName(), r.Cells[e.ID])
+								a.matrixCell(c, r, col, colLabel(cfg, envByID[col.EnvID], col))
 							})
 						}
 					})
@@ -228,8 +278,9 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 }
 
 // envHeaderCard is one column head: the stage or name, a lock when
-// protected, and what the last check said. Clicking it opens the drawer.
-func (a *app) envHeaderCard(c *ui.Context, e config.Environment) {
+// protected, and what the last check said; w wide, across the environment's
+// columns. Clicking it opens the drawer.
+func (a *app) envHeaderCard(c *ui.Context, e config.Environment, w float32) {
 	t := c.Theme()
 	meta := a.t().Text.Meta
 	cfg := a.lib.Cfg
@@ -245,7 +296,7 @@ func (a *app) envHeaderCard(c *ui.Context, e config.Environment) {
 	tip := envAddress(cfg.EnvEndpoint(e))
 	status, color := a.healthLine(e.ID)
 	selected := a.drawerEnv == e.ID
-	box := ui.ButtonBase(c.Key("env-head-"+e.ID)).Width(matrixColumnWidth).Height(matrixCardRowHeight).Shrink(0).
+	box := ui.ButtonBase(c.Key("env-head-"+e.ID)).Width(w).Height(matrixCardRowHeight).Shrink(0).
 		Justify(ui.Start).AlignItems(ui.Center).
 		PaddingX(a.t().Control.Quiet.X).PaddingY(a.t().Control.Quiet.Y).Radius(a.t().Radius.Inner).Border(1, t.Border).
 		Label(msgEnvHeaderLabel(e.DisplayName(), unlocked)).Tooltip(tip)
@@ -302,8 +353,9 @@ func (a *app) healthLine(id string) (string, ui.Color) {
 }
 
 // connLayerCell is the 连接层 row's cell for e: the check's verdict, as a
-// word on a tint — 颜色从不单独承载结论（statusColor 的注释）。
-func (a *app) connLayerCell(c *ui.Context, e config.Environment) {
+// word on a tint — 颜色从不单独承载结论（statusColor 的注释）— w wide,
+// across the environment's columns: 巡检按环境，不按客户端。
+func (a *app) connLayerCell(c *ui.Context, e config.Environment, w float32) {
 	t := c.Theme()
 	h, ok := a.health[e.ID]
 	word, st, detail := msgNoCheck(), engine.Status(""), ""
@@ -320,7 +372,7 @@ func (a *app) connLayerCell(c *ui.Context, e config.Environment) {
 	// 读屏读到的和悬停看到的是同一句：原因、时延不能只给看得见的人。
 	label := msgConnCellLabel(e.DisplayName(), word, detail)
 	// ButtonBase：点开看那次巡检的详情（spec §5.3），Tab 够得着。
-	b := ui.ButtonBase(c.Key("conn-cell-" + e.ID)).Width(matrixColumnWidth).Shrink(0).Height(cellHeight).
+	b := ui.ButtonBase(c.Key("conn-cell-" + e.ID)).Width(w).Shrink(0).Height(cellHeight).
 		Radius(a.t().Radius.Inner).Background(color.Alpha(cellBackgroundTint)).Label(label).Tooltip(label)
 	if a.selectedConn == e.ID {
 		b.Border(1, t.Accent)

@@ -16,13 +16,9 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgClearedV5(n int) string {
-	return fmt.Sprintf("切到 3.1.1，已清掉 %d 项 MQTT 5 字段", n)
-}
 func msgBadNumber(label string) string {
 	return fmt.Sprintf("%s 要是不小于 0 的整数，或者留空", label)
 }
-func msgTemplateHint() string { return "可写 {{params.x}}" }
 func msgCertPathNote() string { return "证书和私钥写绝对路径，或 ~/ 开头" }
 
 // msgDefault is the faint text in an input left empty: what it then is.
@@ -156,7 +152,7 @@ func (d connDraft) endpoint(ep config.Endpoint) (config.Endpoint, error) {
 	d.keepAlive, d.clean, d.expiry, d.receiveMax, d.maxPacket, d.topicAliasMax = "", true, "", "", "", ""
 	d.reqResponse, d.reqProblem = false, true
 	d.willTopic, d.willPayload, d.userProps = "", "", ""
-	p, _, err := d.apply(formConcrete)
+	p, _, err := d.apply()
 	if err != nil {
 		return ep, err
 	}
@@ -192,7 +188,7 @@ func (d connDraft) client(cl config.Client) (config.Client, int, error) {
 		}
 	}
 	d.host, d.port, d.path, d.caFile, d.insecure = "x", "1", "", "", false
-	p, cleared, err := d.apply(formTemplates)
+	p, cleared, err := d.apply()
 	if err != nil {
 		return cl, 0, err
 	}
@@ -207,9 +203,8 @@ func (d connDraft) client(cl config.Client) (config.Client, int, error) {
 // apply is d as config.ConnectParams, how many MQTT 5 fields were cleared
 // because the protocol is 3.1.1, or a fieldError naming what cannot be
 // taken — by its YAML path (config.FieldError's), the key the form outlines.
-// mode formConcrete checks it as a saved connection: no field may read a
-// parameter.
-func (d connDraft) apply(mode connFormMode) (config.ConnectParams, int, error) {
+// No field may read a parameter: endpoints and clients hold plain values.
+func (d connDraft) apply() (config.ConnectParams, int, error) {
 	if strings.TrimSpace(d.host) == "" {
 		return config.ConnectParams{}, 0, fieldError{"host", msgHostRequired()}
 	}
@@ -299,8 +294,8 @@ func (d connDraft) apply(mode connFormMode) (config.ConnectParams, int, error) {
 	if p.Protocol == "3.1.1" {
 		p, cleared = p.ClearV5()
 	}
-	// 连接的每个字段都是具体值：模板错在表单这里就拦下、描红，不等存盘。
-	if err := p.Validate(mode == formConcrete); err != nil {
+	// 每个字段都是具体值：写了 {{…}} 在表单这里就拦下、描红，不等存盘。
+	if err := p.Validate(true); err != nil {
 		var fe *config.FieldError
 		if errors.As(err, &fe) {
 			return config.ConnectParams{}, 0, fieldError{fe.Field, fe.Msg}
@@ -350,21 +345,11 @@ func (g *connGroups) reveal(field string) {
 	}
 }
 
-// connFormMode is what the form edits: an environment's connect params,
-// whose identity and will may read parameters, or a connection's, whose
-// every field is a value.
-type connFormMode int
-
-const (
-	formTemplates connFormMode = iota
-	formConcrete
-)
-
-// connectForm starts the connect params form over d, in mode; errField is
+// connectForm starts the connect params form over d; errField is
 // the field to outline red. An endpoint's form draws address; a client's
 // draws identity, then its own rows (the password), then advanced.
-func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGroups, mode connFormMode, disabled bool, errField string) connectForm {
-	return connectForm{a: a, c: c, key: key, d: d, open: open, mode: mode, disabled: disabled, errField: errField}
+func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGroups, disabled bool, errField string) connectForm {
+	return connectForm{a: a, c: c, key: key, d: d, open: open, disabled: disabled, errField: errField}
 }
 
 // connectForm is one connect form being drawn: an endpoint's address, or a
@@ -377,7 +362,6 @@ type connectForm struct {
 	key      string
 	d        *connDraft
 	open     *connGroups
-	mode     connFormMode
 	disabled bool
 	errField string
 }
@@ -391,14 +375,6 @@ func (f connectForm) outline(in ui.Element, field string) ui.Element {
 		in.Border(1, f.c.Theme().Danger)
 	}
 	return in
-}
-
-// hint is base, and in a template form what can be written there.
-func (f connectForm) hint(base string) string {
-	if f.mode == formTemplates {
-		return base + "，" + msgTemplateHint()
-	}
-	return base
 }
 
 // rows draws this form's labelled rows.
@@ -450,30 +426,22 @@ func (f connectForm) address() {
 // identity draws a client's rows always shown: protocol, client ID, user
 // name. The caller puts the password right after them.
 func (f connectForm) identity() {
-	a, c, d, k, outline, disabled, mode := f.a, f.c, f.d, f.k, f.outline, f.disabled, f.mode
+	a, c, d, k, outline, disabled := f.a, f.c, f.d, f.k, f.outline, f.disabled
 	a.connRow(c, msgEnvProtocol(), func() {
 		widget.Segmented(k("proto"), a.t(), &d.protocol, "MQTT 3.1.1", "MQTT 5").Label(msgEnvProtocol()).Disabled(disabled)
 	})
 	a.connRow(c, msgEnvClientID(), func() {
-		ph := msgDefault("自动生成")
-		if mode == formTemplates {
-			ph = msgAutoClientID()
-		}
-		outline(widget.TextInput(k("cid"), a.t(), &d.clientID).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvClientID()).Disabled(disabled), "clientId")
+		outline(widget.TextInput(k("cid"), a.t(), &d.clientID).Grow(1).MinWidth(0).Placeholder(msgDefault("自动生成")).Label(msgEnvClientID()).Disabled(disabled), "clientId")
 	})
 	a.connRow(c, msgEnvUsername(), func() {
-		ph := msgDefault("匿名")
-		if mode == formTemplates {
-			ph = msgAnonymous()
-		}
-		outline(widget.TextInput(k("user"), a.t(), &d.username).Grow(1).MinWidth(0).Placeholder(ph).Label(msgEnvUsername()).Disabled(disabled), "username")
+		outline(widget.TextInput(k("user"), a.t(), &d.username).Grow(1).MinWidth(0).Placeholder(msgDefault("匿名")).Label(msgEnvUsername()).Disabled(disabled), "username")
 	})
 }
 
 // advanced draws a client's folded groups: certificate pair (mutual TLS,
 // used on mqtts and wss endpoints), session, will, MQTT 5 properties.
 func (f connectForm) advanced() {
-	a, c, d, k, hint, disabled, open, key, mode := f.a, f.c, f.d, f.k, f.hint, f.disabled, f.open, f.key, f.mode
+	a, c, d, k, disabled, open, key := f.a, f.c, f.d, f.k, f.disabled, f.open, f.key
 	rows := f.rows()
 	v5 := envProtocols[d.protocol] == "5"
 	ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
@@ -522,13 +490,10 @@ func (f connectForm) advanced() {
 		ui.Divider(c)
 		ui.Collapsible(k("adv-will"), will, &open.will, func() {
 			a.connGroup(c, func() {
-				rows.text(k("will-topic"), "主题", &d.willTopic, hint(msgDefault("不设遗嘱")), "will.topic")
+				rows.text(k("will-topic"), "主题", &d.willTopic, msgDefault("不设遗嘱"), "will.topic")
 				a.connRow(c, "内容", func() {
-					ta := widget.TextArea(k("will-body"), a.t(), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
+					widget.TextArea(k("will-body"), a.t(), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
 						Font("monospace").Disabled(disabled)
-					if mode == formTemplates {
-						ta.Placeholder(msgTemplateHint())
-					}
 				})
 				a.connRow(c, "QoS", func() {
 					a.qosPicker(c, key+"-will-qos", &d.willQoS)

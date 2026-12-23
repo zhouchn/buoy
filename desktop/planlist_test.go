@@ -265,7 +265,7 @@ func TestCmdClickColumnHeadPicksInsteadOfDrawer(t *testing.T) {
 // ⌘ 点行头选的是这条用例，不跳用例页。
 func TestCmdClickRowHeadPicksInsteadOfJump(t *testing.T) {
 	a, tt := planApp(t)
-	if err := tt.ClickWith(ui.Cmd, "上报一次 · 常规参数"); err != nil {
+	if err := tt.ClickWith(ui.Cmd, "上报一次"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -277,19 +277,19 @@ func TestCmdClickRowHeadPicksInsteadOfJump(t *testing.T) {
 	}
 }
 
-// 同一条用例在两个参数集下的两行都 ⌘ 点：计划里它只出现一次；没选列时环境
-// 沿用当前计划（全部 → 空列表）。存好就选中新计划并进入改名。
+// 同一条用例 ⌘ 点两下是选了又取消；没选列时环境沿用当前计划（全部 → 空
+// 列表）。存好就选中新计划并进入改名。
 func TestSavePickDedupesCasesAndFillsUnpickedAxis(t *testing.T) {
 	a, tt := planApp(t)
-	for _, row := range []string{"上报一次 · 常规参数", "上报一次 · 边界参数"} {
+	for _, row := range []string{"上报一次", "上报一次"} {
 		if err := tt.ClickWith(ui.Cmd, row); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
 	}
-	// 两行是同一条用例：第二下取消了第一下——行头选的是用例。
+	// 第二下取消了第一下——行头选的是用例。
 	if a.pick.cases["c1"] {
-		t.Fatalf("同一条用例的两行应是同一个选择: %v", a.pick.cases)
+		t.Fatalf("点两下应是取消: %v", a.pick.cases)
 	}
 	a.togglePickCase("c1")
 	a.savePickAsPlan()
@@ -403,7 +403,7 @@ func TestSavePickFillsFromTheShownPlan(t *testing.T) {
 	a.selectPlan("smoke")
 	a.beginRun()
 	a.running = false
-	a.cells = map[cellKey]cellState{{CaseID: "c1", ParamSetID: "set-a", EnvID: "alpha"}: {Status: engine.Pass}}
+	a.cells = map[cellKey]cellState{{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}: {Status: engine.Pass}}
 	a.selectPlan("")
 	if a.shownReport().Plan.ID != "smoke" {
 		t.Fatalf("前提：矩阵仍画冒烟，得到 %q", a.shownReport().Plan.ID)
@@ -415,4 +415,16 @@ func TestSavePickFillsFromTheShownPlan(t *testing.T) {
 	if !reflect.DeepEqual(last.Cases, []string{"c1"}) {
 		t.Errorf("存出 %+v，用例应取自矩阵画着的冒烟", last)
 	}
+}
+
+// replaceText selects what the focused input holds and types s over it.
+func replaceText(tt *ui.Tester, s string) {
+	tt.TypeKey(ui.Cmd, ui.KeyA, "")
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	if s != "" {
+		tt.Type(s)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
 }

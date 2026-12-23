@@ -43,17 +43,6 @@ func TestDeleteEnvDisabledWhileRunning(t *testing.T) {
 	}
 }
 
-// ⌘R 不丢矩阵的视图（结果 / 参数）。
-func TestReloadKeepsMatrixMode(t *testing.T) {
-	a, _ := drawerApp(t)
-	t.Setenv("BUOY_DATA_DIR", a.lib.Dir)
-	a.matrixMode = modeParams
-	a.reload()
-	if a.matrixMode != modeParams {
-		t.Errorf("重新载入后 matrixMode = %d", a.matrixMode)
-	}
-}
-
 // 抽屉里有没存的改动时 ⌘R 先问；取消什么都不丢，放弃才载入。
 func TestReloadAsksBeforeDroppingDrawerEdits(t *testing.T) {
 	a, tt := drawerApp(t)
@@ -80,17 +69,5 @@ func TestReloadAsksBeforeDroppingDrawerEdits(t *testing.T) {
 	a.requestReload()
 	if a.delAsk.open || a.lib == lib {
 		t.Errorf("没改动应直接载入: ask %v", a.delAsk.open)
-	}
-}
-
-// 参数视图里正在输入的一格也是没存的改动。
-func TestReloadAsksBeforeDroppingParamTyping(t *testing.T) {
-	a, _ := drawerApp(t)
-	t.Setenv("BUOY_DATA_DIR", a.lib.Dir)
-	a.paramSets.cell = &cellRef{key: "sn"}
-	a.paramSets.cellDraft = "SN-half"
-	a.requestReload()
-	if !a.delAsk.open {
-		t.Error("参数视图在输入时应先问")
 	}
 }

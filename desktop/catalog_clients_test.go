@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +19,7 @@ func clientCfg() *config.Config {
 			{ID: "ep-eu", Name: "欧洲", Host: "eu", Port: 1883},
 		},
 		Clients:      []config.Client{{ID: "dev", Name: "开发", Protocol: "5", Endpoints: []string{"ep-us", "ep-eu"}}},
-		Environments: []config.Environment{{ID: "e1", Name: "美国开发", Endpoint: "ep-us", Client: "dev"}},
+		Environments: []config.Environment{{ID: "e1", Name: "美国开发", Endpoint: "ep-us", Clients: []string{"dev"}}},
 	}
 }
 
@@ -148,5 +149,48 @@ func TestNewClientIDStableForChineseName(t *testing.T) {
 	}
 	if _, ok := a.lib.Cfg.Client(shown); !ok {
 		t.Errorf("存下的 ID 不是显示的 %q: %+v", shown, a.lib.Cfg.Clients)
+	}
+}
+
+// 客户端的参数在表单里改、存进 clients.yaml，再打开时原样回到表单；名字
+// 不合规的不存，标在参数那一栏。
+func TestClientParamsRoundTrip(t *testing.T) {
+	cfg := clientCfg()
+	cfg.Clients[0].Params = map[string]string{"sn": "SN1"}
+	a := catalogApp(t, cfg)
+	a.catalog.tab, a.catalog.selClient = catClients, "dev"
+	a.openClient("dev")
+	tt := catalogTester(a)
+	if got := a.catalog.cl.params; !slices.Equal(got, []paramDraft{{"sn", "SN1"}}) {
+		t.Fatalf("表单应带出已有参数: %+v", got)
+	}
+	if err := tt.Click(msgAddParam()); err != nil {
+		t.Fatalf("没有添加参数: %v", err)
+	}
+	tt.Frame()
+	a.catalog.cl.params[1] = paramDraft{"region", "eu"}
+	a.catalog.cl.params[0].value = "SN2"
+	if !a.saveClient() {
+		t.Fatalf("保存失败: %s", a.catalog.cl.err)
+	}
+	disk, err := config.LoadDir(a.lib.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"sn": "SN2", "region": "eu"}
+	if cl, _ := disk.Client("dev"); !maps.Equal(cl.Params, want) {
+		t.Errorf("clients.yaml 里的参数 = %v, want %v", cl.Params, want)
+	}
+	a.openClient("dev")
+	if got := a.catalog.cl.params; !slices.Equal(got, []paramDraft{{"region", "eu"}, {"sn", "SN2"}}) {
+		t.Errorf("再打开应原样带回: %+v", got)
+	}
+
+	a.catalog.cl.params = append(a.catalog.cl.params, paramDraft{"bad key", "x"})
+	if a.saveClient() || a.catalog.cl.errField != "params" {
+		t.Errorf("坏名字应拒绝并标在参数栏: err %q field %q", a.catalog.cl.err, a.catalog.cl.errField)
+	}
+	if disk, _ := config.LoadDir(a.lib.Dir); !maps.Equal(disk.Clients[0].Params, want) {
+		t.Errorf("拒绝时不该写文件: %v", disk.Clients[0].Params)
 	}
 }

@@ -178,7 +178,7 @@ func stepTemplates(step Step) []templateField {
 
 // Templates returns the text of every templated field of every step, in step
 // order, skipping empty ones. Checks that need to know which parameters a case
-// reads (paramset.Check) walk this instead of knowing the step layout.
+// reads walk this instead of knowing the step layout.
 func (c Case) Templates() []string {
 	var out []string
 	for _, step := range c.Steps {

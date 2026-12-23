@@ -16,7 +16,9 @@ import (
 
 // fullConnect is the connect params of connect_full.yaml, every group and
 // field set. The file keeps the old inline shape (connect under an
-// environment); only its connect block is read.
+// environment); only its connect block is read. Its client ID and will
+// topic read a parameter, which a form no longer takes: they are made
+// plain values here.
 func fullConnect(t *testing.T) config.ConnectParams {
 	t.Helper()
 	data, err := os.ReadFile("../core/config/testdata/connect_full.yaml")
@@ -31,7 +33,12 @@ func fullConnect(t *testing.T) config.ConnectParams {
 	if err := goyaml.Unmarshal(data, &f); err != nil || len(f.Environments) == 0 {
 		t.Fatalf("connect_full.yaml: %v", err)
 	}
-	return f.Environments[0].Connect
+	p := f.Environments[0].Connect
+	p.ClientID = strings.ReplaceAll(p.ClientID, "{{params.sn}}", "SN1")
+	if p.Will != nil {
+		p.Will.Topic = strings.ReplaceAll(p.Will.Topic, "{{params.sn}}", "SN1")
+	}
+	return p
 }
 
 // transIndex is transport's index in connTransports, what connDraft holds.
@@ -39,7 +46,7 @@ func transIndex(transport string) int { return slices.Index(connTransports, tran
 
 func TestConnDraftRoundTrip(t *testing.T) {
 	in := fullConnect(t)
-	out, cleared, err := draftOfConnect(in).apply(formTemplates)
+	out, cleared, err := draftOfConnect(in).apply()
 	if err != nil || cleared != 0 {
 		t.Fatalf("apply: cleared %d err %v", cleared, err)
 	}
@@ -47,7 +54,7 @@ func TestConnDraftRoundTrip(t *testing.T) {
 		t.Errorf("往返后不等:\n%+v\n%+v", in, out)
 	}
 	minimal := config.ConnectParams{Host: "h", Port: 1883, Protocol: "5"}
-	if out, _, _ := draftOfConnect(minimal).apply(formTemplates); !reflect.DeepEqual(minimal, out) {
+	if out, _, _ := draftOfConnect(minimal).apply(); !reflect.DeepEqual(minimal, out) {
 		t.Errorf("最简连接往返后多出了东西: %+v", out)
 	}
 }
@@ -57,7 +64,7 @@ func TestConnDraftApplyClearsV5On311(t *testing.T) {
 		Session: &config.SessionParams{ExpirySec: 60},
 		V5:      &config.V5Params{UserProperties: []config.KV{{Key: "a", Value: "1"}}}})
 	d.protocol = 0 // 3.1.1
-	out, cleared, err := d.apply(formTemplates)
+	out, cleared, err := d.apply()
 	if err != nil || cleared != 2 {
 		t.Fatalf("cleared %d err %v", cleared, err)
 	}
@@ -74,7 +81,7 @@ func TestConnDraftBadNumbers(t *testing.T) {
 	} {
 		d := draftOfConnect(config.ConnectParams{Host: "h", Port: 1, Protocol: "5"})
 		mod(&d)
-		_, _, err := d.apply(formTemplates)
+		_, _, err := d.apply()
 		var fe fieldError
 		if !errors.As(err, &fe) || fe.field != field {
 			t.Errorf("%s: 想要 fieldError{%s}，得到 %v", field, field, err)
@@ -91,7 +98,7 @@ func TestConnectFormShowsTLSOnlyWhenSecure(t *testing.T) {
 		d := draftOfConnect(config.ConnectParams{Transport: tc.transport, Host: "h", Port: 1, Protocol: "5"})
 		var open connGroups
 		tt := ui.NewTester(func(c *ui.Context) {
-			cf := a.connectForm(c, "t", &d, &open, formConcrete, false, "")
+			cf := a.connectForm(c, "t", &d, &open, false, "")
 			cf.address()
 			cf.identity()
 			cf.advanced()
@@ -107,16 +114,16 @@ func TestConnectFormShowsTLSOnlyWhenSecure(t *testing.T) {
 func TestEmptyWillTopicMeansNoWill(t *testing.T) {
 	d := draftOfConnect(config.ConnectParams{Host: "h", Port: 1, Protocol: "5"})
 	d.willQoS, d.willRetain, d.willDelay = 1, true, "5"
-	p, _, err := d.apply(formTemplates)
+	p, _, err := d.apply()
 	if err != nil || p.Will != nil {
 		t.Errorf("主题内容都空应没有遗嘱: will %+v err %v", p.Will, err)
 	}
 	d.protocol = 0
-	if p, _, err := d.apply(formTemplates); err != nil || p.Will != nil {
+	if p, _, err := d.apply(); err != nil || p.Will != nil {
 		t.Errorf("3.1.1 下同样: will %+v err %v", p.Will, err)
 	}
 	d.willPayload = "bye"
-	if _, _, err := d.apply(formTemplates); err == nil {
+	if _, _, err := d.apply(); err == nil {
 		t.Error("写了内容没写主题应报错，不能悄悄丢掉内容")
 	}
 }
@@ -126,24 +133,21 @@ func TestEmptyWillTopicMeansNoWill(t *testing.T) {
 func TestConnDraftValidateErrorNamesField(t *testing.T) {
 	d := draftOfConnect(config.ConnectParams{Host: "h", Port: 8883, Protocol: "5", Transport: config.TransportMQTTS})
 	d.caFile = "{{params.ca}}"
-	_, _, err := d.apply(formTemplates)
+	_, _, err := d.apply()
 	var fe fieldError
 	if !errors.As(err, &fe) || fe.field != "tlsOptions.caFile" {
 		t.Errorf("想要 fieldError{tlsOptions.caFile}，得到 %#v", err)
 	}
 }
 
-// 连接的表单当场查模板：不等 SaveConnections 才报、也不是不描红。
-func TestConnDraftConcreteChecksTemplates(t *testing.T) {
+// 表单当场查模板：客户端和接入点里只写值，{{…}} 当场描红那一格，不等存盘。
+func TestConnDraftRejectsTemplates(t *testing.T) {
 	d := draftOfConnect(config.ConnectParams{Host: "h", Port: 1883, Protocol: "5"})
 	d.clientID = "{{params.sn}}"
-	if _, _, err := d.apply(formTemplates); err != nil {
-		t.Errorf("环境的 clientId 可以写参数: %v", err)
-	}
-	_, _, err := d.apply(formConcrete)
+	_, _, err := d.apply()
 	var fe fieldError
 	if !errors.As(err, &fe) || fe.field != "clientId" {
-		t.Errorf("连接的 clientId 写参数应报 clientId，得到 %#v", err)
+		t.Errorf("clientId 写参数应报 clientId，得到 %#v", err)
 	}
 }
 
@@ -155,7 +159,7 @@ func TestSwitchingAwayFromTLSWarns(t *testing.T) {
 		TLS: &config.TLSParams{CAFile: "/ca.pem"}})
 	var open connGroups
 	tt := ui.NewTester(func(c *ui.Context) {
-		cf := a.connectForm(c, "t", &d, &open, formConcrete, false, "")
+		cf := a.connectForm(c, "t", &d, &open, false, "")
 		cf.address()
 		cf.identity()
 		cf.advanced()
@@ -191,7 +195,7 @@ func TestConnectFormDefaultsSitInTheirInputs(t *testing.T) {
 	a := &app{}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).Fill().Children(func() {
-			cf := a.connectForm(c, "f", &d, &open, formConcrete, false, "")
+			cf := a.connectForm(c, "f", &d, &open, false, "")
 			cf.address()
 			cf.identity()
 			cf.advanced()

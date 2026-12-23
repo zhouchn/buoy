@@ -48,7 +48,6 @@ func msgFilterHint() string           { return "筛选：region:us 或名字" }
 func msgUserClient() string           { return "客户端" }
 func msgUserEnv() string              { return "环境" }
 func msgUserWorkbench() string        { return "工作台连接" }
-func msgUserSet() string              { return "参数集" }
 func msgDeleteEndpointBlocked(u config.Users) string {
 	return "还在被使用，不能删：" + usersText(u)
 }
@@ -65,13 +64,6 @@ func usersText(u config.Users) string {
 	}
 	for _, n := range u.Envs {
 		parts = append(parts, msgUserEnv()+" "+n)
-	}
-	for _, se := range u.SetEnvs {
-		n := se[0]
-		if se[1] != "" {
-			n += " · " + se[1]
-		}
-		parts = append(parts, msgUserSet()+" "+n)
 	}
 	for _, n := range u.Workbench {
 		parts = append(parts, msgUserWorkbench()+" "+n)
@@ -212,7 +204,7 @@ func (a *app) endpointPage(c *ui.Context) {
 					a.saveEndpoint()
 				}
 				if e.of != "" {
-					u := a.lib.Cfg.UsersOfEndpoint(e.of, a.setRefs(), a.lib.Workbench)
+					u := a.lib.Cfg.UsersOfEndpoint(e.of, a.lib.Workbench)
 					del := widget.Button(c.Key("ep-del"), a.t(), msgDeleteEndpoint()).TextColor(t.Danger).Disabled(!u.Empty())
 					if !u.Empty() {
 						del.Tooltip(msgDeleteEndpointBlocked(u))
@@ -253,7 +245,7 @@ func (a *app) endpointForm(c *ui.Context, key string, e *endpointEditing) {
 			in.Border(1, t.Danger)
 		}
 	})
-	a.connectForm(c, key, &e.d, &e.groups, formConcrete, false, e.errField).address()
+	a.connectForm(c, key, &e.d, &e.groups, false, e.errField).address()
 	a.connRow(c, "", func() {
 		ui.Checkbox(c.Key(key+"-protected"), &e.protected, msgEndpointProtected())
 	})
@@ -342,7 +334,7 @@ func (a *app) commitEndpoint(e *endpointEditing) bool {
 
 // deleteEndpoint removes endpoint id; one still in use stays.
 func (a *app) deleteEndpoint(id string) {
-	if !a.lib.Cfg.UsersOfEndpoint(id, a.setRefs(), a.lib.Workbench).Empty() {
+	if !a.lib.Cfg.UsersOfEndpoint(id, a.lib.Workbench).Empty() {
 		return
 	}
 	cfg := a.lib.Cfg.Clone()
@@ -352,15 +344,6 @@ func (a *app) deleteEndpoint(id string) {
 		return
 	}
 	a.catalog.sel, a.catalog.ep = "", endpointEditing{}
-}
-
-// setRefs is what the parameter sets refer to.
-func (a *app) setRefs() []config.SetRefs {
-	out := make([]config.SetRefs, len(a.lib.ParamSets))
-	for i, s := range a.lib.ParamSets {
-		out[i] = s.Refs()
-	}
-	return out
 }
 
 // endpointUsers is who uses endpoint id, each with where clicking goes.
@@ -406,10 +389,10 @@ func (a *app) showWorkbench(id string) {
 }
 
 // probeClient is the client the endpoint's check connects as: the first
-// that allows it and reads no parameter; nil for anonymous.
+// that allows it; nil for anonymous.
 func probeClient(cfg *config.Config, id string) *config.Client {
 	for _, cl := range cfg.Clients {
-		if cl.Allows(id) && !strings.Contains(cl.ClientID+cl.Username, "{{") {
+		if cl.Allows(id) {
 			cl := cl
 			return &cl
 		}
@@ -429,7 +412,7 @@ func (a *app) probeEndpoint(id string) {
 	as := msgProbeAnon()
 	probe := config.Environment{ID: "probe-" + id, Name: ep.DisplayName(), Endpoint: id}
 	if cl != nil {
-		probe.Client, as = cl.ID, msgProbeAs(cl.DisplayName())
+		probe.Clients, as = []string{cl.ID}, msgProbeAs(cl.DisplayName())
 	}
 	cfg.Environments = append(cfg.Environments, probe)
 	a.catalog.probe = msgProbing()

@@ -118,7 +118,7 @@ func TestRunStreamsEventsAndFinalReport(t *testing.T) {
 	api := openRunnableLibrary(t, 100)
 	rec := newRecorder()
 
-	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	api.running.Wait()
@@ -156,7 +156,7 @@ func TestRunCancelsWhenWindowIsGone(t *testing.T) {
 	rec := newRecorder()
 	rec.failAfter = 0 // 第一条事件就发不出去：窗口已经关了
 
-	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
@@ -178,7 +178,7 @@ func TestCancelStopsRunInProgress(t *testing.T) {
 	api := openRunnableLibrary(t, 30000)
 	rec := newRecorder()
 
-	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	// 等第一条事件，确认 run 真的起来了，再取消。
@@ -207,7 +207,7 @@ func TestCancelAfterRunFinishedIsNoop(t *testing.T) {
 	api := openRunnableLibrary(t, 100)
 	rec := newRecorder()
 
-	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	api.running.Wait()
@@ -225,12 +225,12 @@ func TestSupersededRunGoesSilent(t *testing.T) {
 	api := openRunnableLibrary(t, 30000)
 	rec := newRecorder()
 
-	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil); err != nil {
 		t.Fatalf("first Run: %v", err)
 	}
 	waitForEvents(t, rec, 1, 5*time.Second)
 
-	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil, nil); err != nil {
+	if err := launchCases(t, api, rec.sink(), []string{"q1"}, []string{"dock-1"}, nil); err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
 	// 让第二轮也尽快收尾，这样整条用例只剩下「第一轮有没有闭嘴」这一个变量。

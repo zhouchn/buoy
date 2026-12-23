@@ -242,12 +242,12 @@ func TestMissingRequiredInputNamesLabel(t *testing.T) {
 		"--env", "local",
 	}, &stdout, &stderr)
 
-	// Missing required input is a usage error → exit code 3 (pre-checked in CLI).
-	if code != 3 {
-		t.Fatalf("期望退出码 3，实际 %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	// 缺必填参数只是这一格没给值：这一格阻止（退出码 2），原因写出参数标签。
+	if code != exitError {
+		t.Fatalf("期望退出码 %d，实际 %d\nstdout:\n%s\nstderr:\n%s", exitError, code, stdout.String(), stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "设备序列号") {
-		t.Fatalf("错误信息应包含参数标签「设备序列号」，实际:\n%s", stderr.String())
+	if l := lineFor(stdout.String(), "local"); !strings.Contains(l, "[阻止]") || !strings.Contains(stdout.String(), "设备序列号") {
+		t.Fatalf("应阻止并写出参数标签「设备序列号」，实际:\n%s", stdout.String())
 	}
 }
 

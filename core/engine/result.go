@@ -95,7 +95,7 @@ type StepRun struct {
 //   - Any step Timeout           → CaseRun.Status = Timeout
 //   - Any step Fail              → CaseRun.Status = Fail
 //   - Status == Blocked          → 这一格被有意跳过，没有发生网络 I/O：
-//     环境受保护且未解锁，或该参数集缺必填参数。原因在 Note 里，
+//     环境受保护且未解锁，或这一格缺必填参数。原因在 Note 里，
 //     Connection.Status 同样是 Blocked，Steps 为空。
 //   - Otherwise                  → CaseRun.Status = Pass
 type CaseRun struct {
@@ -106,9 +106,11 @@ type CaseRun struct {
 	// EnvLabels 是这一格的区域/阶段等分类信息，供分组与归因。
 	EnvLabels map[string]string
 	CaseID    string
-	// ParamSetID 是这一格用的参数集 ID。空串表示匿名参数集（调用方没有传
-	// RunOptions.ParamSets）。格子的键是 (TargetID, CaseID, ParamSetID)。
-	ParamSetID string
+	// Client 是这一格用的客户端 ID（config.Client.ID，不是 MQTT 的 Client
+	// ID）；空串是匿名。格子的键是 (EnvID, CaseID, Client)。
+	Client string
+	// ClientName 是客户端给人看的名字，和 EnvName 一样一路带到报告里。
+	ClientName string
 	Connection ConnResult
 	Steps      []StepRun
 	Status     Status

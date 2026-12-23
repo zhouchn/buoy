@@ -21,7 +21,7 @@ func msgSaveEnvDo() string { return "保存环境" }
 // 工作台 → 矩阵（主界面改版 spec §6.2、§7）：一条不是从环境来的连接存成新
 // 环境。连接本来就只是「客户端 @ 接入点」，环境也一样：只要起个名字。原来
 // 要逐项决定身份、遗嘱改不改写成模板（spec §7.11），那是因为连接自己带着一
-// 份身份；现在身份在客户端上，模板也写在客户端上。
+// 份身份；现在身份在客户端上。
 // ---------------------------------------------------------------------------
 
 // saveEnvDraft is the 存成环境 panel of a session.
@@ -38,7 +38,7 @@ func (a *app) startSaveAsEnv(s *connSession) {
 }
 
 // commitSaveAsEnv saves s's picks as a new environment — its endpoint and
-// default client, nothing else — then shows it in the matrix's drawer.
+// its client as the only one (none when anonymous), nothing else — then shows it in the matrix's drawer.
 // Nothing is saved when it errors.
 func (a *app) commitSaveAsEnv(s *connSession) error {
 	d := &s.saveEnv
@@ -47,7 +47,10 @@ func (a *app) commitSaveAsEnv(s *connSession) error {
 	if err := cfg.CheckEnvName(d.name, ""); err != nil {
 		return fail(err)
 	}
-	ed := envDraft{name: d.name, endpoint: s.form.Endpoint, client: s.form.Client}
+	ed := envDraft{name: d.name, endpoint: s.form.Endpoint}
+	if s.form.Client != "" {
+		ed.clients = []string{s.form.Client}
+	}
 	e, err := ed.apply(config.Environment{})
 	if err != nil {
 		return fail(err)
@@ -63,10 +66,10 @@ func (a *app) commitSaveAsEnv(s *connSession) error {
 	return nil
 }
 
-// saveEnvButton is the 存成环境 button, for a session not made from an
-// environment.
+// saveEnvButton is the 存成环境 button, for a session with an endpoint and
+// not opened from an environment.
 func (a *app) saveEnvButton(c *ui.Context, s *connSession) {
-	if s.form.ScopeEnv != "" || s.form.Endpoint == "" || s.saveEnv.open || !a.envsWritable() {
+	if s.fromEnv != "" || s.form.Endpoint == "" || s.saveEnv.open || !a.envsWritable() {
 		return
 	}
 	if widget.Button(c.Key("mk-save-env"), a.t(), msgSaveAsEnv()).Tooltip(msgSaveAsEnvHint()).Clicked() {

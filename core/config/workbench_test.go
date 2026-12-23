@@ -12,7 +12,6 @@ func TestWorkbenchRoundTrip(t *testing.T) {
 	cfg := refsCfg()
 	in := []WorkbenchConn{
 		{ID: "w-1", Client: "ops", Endpoint: "ep-us", AutoReconnect: true, ClientID: "buoy-abc",
-			Scope:         &WorkbenchScope{Env: "us-dev", Set: "fw21"},
 			Subscriptions: []Subscription{{Topic: "devices/+/status"}, {Topic: "devices/#", QoS: 1, Paused: true}}},
 		{ID: "w-2", Name: "生产调试", Client: "ops", Endpoint: "ep-x"},
 	}
@@ -92,14 +91,14 @@ func TestNewWorkbenchID(t *testing.T) {
 func TestWorkbenchAnonymous(t *testing.T) {
 	cfg := refsCfg()
 	ws := []WorkbenchConn{{ID: "w1", Endpoint: "ep-us"}}
-	if err := cfg.ValidateRefs(nil, ws); err != nil {
+	if err := cfg.ValidateRefs(ws); err != nil {
 		t.Errorf("匿名工作台连接报错: %v", err)
 	}
 	if got := ws[0].Title(cfg); got != "匿名 @ 美国" {
 		t.Errorf("Title = %q", got)
 	}
 	ws[0].Endpoint = "nope"
-	if err := cfg.ValidateRefs(nil, ws); err == nil {
+	if err := cfg.ValidateRefs(ws); err == nil {
 		t.Error("接入点不存在应报错")
 	}
 }

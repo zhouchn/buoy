@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -14,9 +13,6 @@ import (
 // ---------------------------------------------------------------------------
 
 func msgConnectionStep() string { return "连接" }
-func msgLaneHeader(caseID, targetID string) string {
-	return fmt.Sprintf("%s · %s", caseID, targetID)
-}
 
 // ---------------------------------------------------------------------------
 // Model

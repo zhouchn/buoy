@@ -36,7 +36,10 @@ func msgClientUsage(envs, wb int) string {
 func msgDeleteClientAsk(name string) string { return "删除客户端 " + name + "？" }
 func msgClientIDRequired() string           { return "ID 必填" }
 func msgClientIDTaken(id string) string     { return "ID " + id + " 已被别的客户端用了" }
-func msgNoClients() string                  { return "还没有客户端" }
+func msgClientParams() string               { return "参数" }
+func msgClientParamsHint() string {
+	return "这台设备自己的数据（SN、账号……）给用例用，盖过环境的同名参数"
+}
 
 // clientEditing is the client form: which client it is of ("" for a new
 // one), and its fields as typed.
@@ -61,6 +64,8 @@ type clientEditing struct {
 	allowed map[string]bool
 	search  string
 	tags    []tagRow
+	// params is the client's own parameters, as typed.
+	params []paramDraft
 	// newEP is the endpoint being made from this form; saved, it is allowed.
 	newEP    endpointEditing
 	err      string
@@ -95,7 +100,7 @@ func (a *app) openClient(id string) {
 		return
 	}
 	e := clientEditing{open: true, of: cl.ID, id: cl.ID, name: cl.Name, d: draftOfClient(cl),
-		allowed: map[string]bool{}, sealed: cl.Password}
+		allowed: map[string]bool{}, sealed: cl.Password, params: paramDrafts(cl.Params)}
 	for _, ep := range cl.Endpoints {
 		e.allowed[ep] = true
 	}
@@ -167,7 +172,7 @@ func (a *app) clientPage(c *ui.Context) {
 		ui.Column(c).Gap(t.Space(1.5)).MaxWidth(720).Children(func() {
 			var u config.Users
 			if e.of != "" {
-				u = a.lib.Cfg.UsersOfClient(e.of, a.setRefs(), a.lib.Workbench)
+				u = a.lib.Cfg.UsersOfClient(e.of, a.lib.Workbench)
 				ui.Text(c, msgClientUsage(len(u.Envs), len(u.Workbench))).TextColor(t.TextMuted)
 			}
 			a.clientForm(c, "cl", e)
@@ -223,7 +228,7 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 	if e.of == "" {
 		formRows{a: a, c: c}.note(msgClientIDNote())
 	}
-	f := a.connectForm(c, key, &e.d, &e.groups, formTemplates, false, e.errField)
+	f := a.connectForm(c, key, &e.d, &e.groups, false, e.errField)
 	f.identity()
 	a.connRow(c, msgPassword(), func() {
 		ph := ""
@@ -282,6 +287,9 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 			})
 		})
 	})
+	a.labeledRow(c, msgClientParams(), msgClientParamsHint(), func() {
+		a.paramRows(c, key+"-p", &e.params, true, e.errField == "params")
+	})
 	a.connRow(c, msgTags(), func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
 			for i := range e.tags {
@@ -318,6 +326,11 @@ func (a *app) clientOf(e *clientEditing) (config.Client, error) {
 			cl.Endpoints = append(cl.Endpoints, ep.ID)
 		}
 	}
+	params, err := paramsOf(e.params)
+	if err != nil {
+		return cl, err
+	}
+	cl.Params = params
 	for _, r := range e.tags {
 		k, v := strings.TrimSpace(r.key), strings.TrimSpace(r.value)
 		if k == "" && v == "" {
@@ -328,7 +341,7 @@ func (a *app) clientOf(e *clientEditing) (config.Client, error) {
 		}
 		cl.Tags[k] = v
 	}
-	cl, _, err := e.d.client(cl)
+	cl, _, err = e.d.client(cl)
 	if err != nil {
 		return cl, err
 	}
@@ -347,8 +360,8 @@ func (a *app) clientOf(e *clientEditing) (config.Client, error) {
 
 // saveClient saves the form to clients.yaml; false, with the reason on the
 // form, when it cannot — an endpoint taken off the allowed list that an
-// environment or parameter set still connects to through this client among
-// them, said as the check says it.
+// environment or workbench connection still connects to through this client
+// among them, said as the check says it.
 func (a *app) saveClient() bool {
 	e := &a.catalog.cl
 	e.err, e.errField = "", ""
@@ -379,7 +392,7 @@ func (a *app) saveClient() bool {
 
 // deleteClient removes client id; one still in use stays.
 func (a *app) deleteClient(id string) {
-	if !a.lib.Cfg.UsersOfClient(id, a.setRefs(), a.lib.Workbench).Empty() {
+	if !a.lib.Cfg.UsersOfClient(id, a.lib.Workbench).Empty() {
 		return
 	}
 	cfg := a.lib.Cfg.Clone()
@@ -396,23 +409,9 @@ func (a *app) clientUsers(id string) []catalogUser {
 	cfg := a.lib.Cfg
 	var out []catalogUser
 	for _, e := range cfg.Environments {
-		if e.Client == id {
+		if slices.Contains(e.Clients, id) {
 			envID := e.ID
 			out = append(out, catalogUser{msgUserEnv(), e.DisplayName(), func() { a.showEnv(envID) }})
-		}
-	}
-	for _, s := range a.lib.ParamSets {
-		uses := s.Client == id
-		for _, c := range s.ClientsByEnv {
-			uses = uses || c == id
-		}
-		if uses {
-			setID := s.ID
-			name := s.Name
-			if name == "" {
-				name = s.ID
-			}
-			out = append(out, catalogUser{msgUserSet(), name, func() { a.showSet(setID) }})
 		}
 	}
 	for _, w := range a.lib.Workbench {
@@ -422,9 +421,4 @@ func (a *app) clientUsers(id string) []catalogUser {
 		}
 	}
 	return out
-}
-
-// showSet goes to parameter set id in the matrix's 参数 view.
-func (a *app) showSet(id string) {
-	a.section, a.matrixMode, a.paramSetSel = "reports", modeParams, id
 }

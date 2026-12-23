@@ -48,13 +48,18 @@ func TestRunEnvFlag(t *testing.T) {
 	}
 }
 
-// --param 只盖参数集的共用值：按环境给的值是那个环境需要的账号、设备，一个
-// 命令行值不可能同时对所有环境都对。
-func TestRunParamFlagOverridesShared(t *testing.T) {
+// 参数的优先级：--param > 客户端 params > 环境 params。
+func TestRunParamFlagOverrides(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "pf/req", "pf/res")
 	dir := t.TempDir()
-	cfg := writeConfig(t, dir, twoEnvYAML(host, port, false))
+	cfg := writeConfig(t, dir, fmt.Sprintf(`defaultTimeoutMs: 3000
+environments:
+  - id: a
+    params: {sn: E}
+    clientParams: {sn: C}
+    connect: {host: %s, port: %d, protocol: "5"}
+`, host, port))
 	suite := writeFile(t, dir, "suite.yaml", fmt.Sprintf(`name: pf
 cases:
   - id: c
@@ -66,19 +71,18 @@ cases:
         assertions:
           - {kind: equals, path: body.sn, expected: "{{params.want}}"}
 `))
-	writeFile(t, dir, "paramsets.yaml", `param_sets:
-  - id: s
-    params: {sn: S, want: P}
-    environments:
-      a: {sn: X, want: X}
-      b: {}
-`)
-	// 两个环境共用一个 broker 和一对 topic，同一轮里回包会串台：分开跑。
-	for _, env := range []string{"a", "b"} {
+	// 不给 --param：客户端的值盖过环境的；给了 --param：它盖过两者。
+	for _, c := range []struct {
+		args []string
+		why  string
+	}{
+		{[]string{"--param", "want=C"}, "客户端的 C 盖过环境的 E"},
+		{[]string{"--param", "sn=P", "--param", "want=P"}, "--param 的 P 盖过客户端的 C"},
+	} {
 		var stdout, stderr bytes.Buffer
-		run([]string{"run", suite, "--config", cfg, "--env", env, "--param", "sn=P"}, &stdout, &stderr)
-		if l := lineFor(stdout.String(), env); !strings.Contains(l, "[通过]") {
-			t.Errorf("%s 应通过（a 用按环境的 X，b 用 --param 的 P）: %q\n%s\n%s", env, l, stdout.String(), stderr.String())
+		run(append([]string{"run", suite, "--config", cfg, "--env", "a"}, c.args...), &stdout, &stderr)
+		if l := lineFor(stdout.String(), "a"); !strings.Contains(l, "[通过]") {
+			t.Errorf("%s: %q\n%s\n%s", c.why, l, stdout.String(), stderr.String())
 		}
 	}
 }
@@ -115,41 +119,7 @@ func TestRunUnlockAll(t *testing.T) {
 	}
 }
 
-func TestRunPrintsParamSetWarnings(t *testing.T) {
-	host, port := testbroker.Start(t)
-	startEcho(t, host, port, "pw/req", "pw/res")
-	dir := t.TempDir()
-	cfg := writeConfig(t, dir, configYAML(host, port, "local"))
-	suite := writeFile(t, dir, "suite.yaml", suiteWithInput("pw/req", "pw/res"))
-	writeFile(t, dir, "paramsets.yaml", "param_sets:\n  - id: s\n    params: {sn: X, SNN: typo}\n")
-
-	var stdout, stderr bytes.Buffer
-	code := run([]string{"run", suite, "--config", cfg}, &stdout, &stderr)
-	if !strings.Contains(stderr.String(), "SNN") {
-		t.Errorf("stderr 应警告拼错的键 SNN:\n%s", stderr.String())
-	}
-	if code != 0 {
-		t.Errorf("警告不该改变退出码，得到 %d\n%s", code, stdout.String())
-	}
-}
-
-func TestRunHeaderCountsApplicableCells(t *testing.T) {
-	host, port := testbroker.Start(t)
-	startEcho(t, host, port, "hc/req", "hc/res")
-	dir := t.TempDir()
-	cfg := writeConfig(t, dir, twoEnvYAML(host, port, false))
-	suite := writeFile(t, dir, "suite.yaml", suiteWithInput("hc/req", "hc/res"))
-	writeFile(t, dir, "paramsets.yaml", "param_sets:\n  - id: s\n    environments:\n      a: {sn: X}\n")
-
-	var stdout, stderr bytes.Buffer
-	run([]string{"run", suite, "--config", cfg}, &stdout, &stderr)
-	if !strings.Contains(stdout.String(), "实际 1 格") || !strings.Contains(stdout.String(), "共 1 条") {
-		t.Errorf("表头应按适用的格子计数:\n%s", stdout.String())
-	}
-}
-
-// 没有 paramsets.yaml 时，必填参数可以由环境共用参数给：预检要按环境合并，
-// 而不是只看 --param。
+// 必填参数可以由环境共用参数给。
 func TestAnonymousPrecheckUsesEnvParams(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "ap/us/req", "ap/us/res")
@@ -173,23 +143,6 @@ cases:
 	code := run([]string{"run", suite, "--config", cfg}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("环境 params 给了 prefix，应当跑通；退出码 %d\n%s\n%s", code, stdout.String(), stderr.String())
-	}
-}
-
-// 选中的环境和参数集适用的环境没有交集：一格都不跑，不能报绿。
-func TestRunZeroCellsIsNotGreen(t *testing.T) {
-	host, port := testbroker.Start(t)
-	dir := t.TempDir()
-	cfg := writeConfig(t, dir, twoEnvYAML(host, port, false))
-	suite := writeFile(t, dir, "suite.yaml", suiteYAML("z/req", "z/res"))
-	writeFile(t, dir, "paramsets.yaml", "param_sets:\n  - id: s\n    environments:\n      b: {}\n")
-	var stdout, stderr bytes.Buffer
-	code := run([]string{"run", suite, "--config", cfg, "--env", "a"}, &stdout, &stderr)
-	if code == exitOK {
-		t.Fatalf("一格没跑却退出 0\n%s\n%s", stdout.String(), stderr.String())
-	}
-	if !strings.Contains(stderr.String(), msgNothingRan()) {
-		t.Errorf("stderr 应说明一格也没跑: %s", stderr.String())
 	}
 }
 
@@ -222,23 +175,5 @@ func TestRunHintsWhenCwdHasConfig(t *testing.T) {
 	run([]string{"check"}, &stdout, &stderr)
 	if !strings.Contains(stderr.String(), filepath.Join(data, "environments.yaml")) {
 		t.Errorf("应提示读的是数据目录里的文件:\n%s", stderr.String())
-	}
-}
-
-// 不给 --config 时参数集也从数据目录读，而不是当前目录。
-func TestRunReadsParamSetsFromDataDir(t *testing.T) {
-	host, port := testbroker.Start(t)
-	startEcho(t, host, port, "dp/req", "dp/res")
-	data := t.TempDir()
-	t.Setenv("BUOY_DATA_DIR", data)
-	writeConfig(t, data, configYAML(host, port, "local"))
-	writeFile(t, data, "paramsets.yaml", "param_sets:\n  - id: s\n    params: {sn: X, SNN: typo}\n")
-	suite := writeFile(t, t.TempDir(), "suite.yaml", suiteWithInput("dp/req", "dp/res"))
-	t.Chdir(t.TempDir())
-
-	var stdout, stderr bytes.Buffer
-	run([]string{"run", suite}, &stdout, &stderr)
-	if !strings.Contains(stderr.String(), "SNN") {
-		t.Errorf("应读到数据目录里的参数集并警告 SNN:\n%s\n%s", stdout.String(), stderr.String())
 	}
 }

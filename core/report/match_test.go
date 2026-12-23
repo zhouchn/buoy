@@ -38,7 +38,7 @@ func TestMatchFindsDivergenceForSelection(t *testing.T) {
 	}
 
 	d := Match(divs, Selection{
-		EnvID: "tgt-eu", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0,
+		EnvID: "tgt-eu", CaseID: "c1", Client: "set-a", StepIndex: 0,
 	})
 	if d == nil {
 		t.Fatal("Match 没有为失败的那一格找到差异结论")
@@ -49,46 +49,46 @@ func TestMatchFindsDivergenceForSelection(t *testing.T) {
 
 	// 通过的那一格不该匹配到任何结论。
 	if got := Match(divs, Selection{
-		EnvID: "tgt-us", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0,
+		EnvID: "tgt-us", CaseID: "c1", Client: "set-a", StepIndex: 0,
 	}); got != nil {
 		t.Errorf("Match 给通过的格子也贴了结论: %+v", got)
 	}
 
 	// 别的用例、别的步骤同理。
 	if got := Match(divs, Selection{
-		EnvID: "tgt-eu", CaseID: "c2", ParamSetID: "set-a", StepIndex: 0,
+		EnvID: "tgt-eu", CaseID: "c2", Client: "set-a", StepIndex: 0,
 	}); got != nil {
 		t.Errorf("Match 跨用例匹配到了结论: %+v", got)
 	}
 	if got := Match(divs, Selection{
-		EnvID: "tgt-eu", CaseID: "c1", ParamSetID: "set-a", StepIndex: 1,
+		EnvID: "tgt-eu", CaseID: "c1", Client: "set-a", StepIndex: 1,
 	}); got != nil {
 		t.Errorf("Match 跨步骤匹配到了结论: %+v", got)
 	}
 }
 
-// TestMatchRespectsParamSetID：结论只在它成立的那个参数集里成立。
+// TestMatchRespectsClient：结论只在它成立的那个客户端里成立。
 // 同一个 (环境, 用例, 步骤) 在 set-b 下四个环境全通过，那一格不该拿到 set-a
 // 的结论——否则用户会看到一句「同一时刻其他环境正常」贴在一个根本没出问题的
 // 格子上。
-func TestMatchRespectsParamSetID(t *testing.T) {
+func TestMatchRespectsClient(t *testing.T) {
 	_, divs := matchFixture()
 
 	if got := Match(divs, Selection{
-		EnvID: "tgt-eu", CaseID: "c1", ParamSetID: "set-b", StepIndex: 0,
+		EnvID: "tgt-eu", CaseID: "c1", Client: "set-b", StepIndex: 0,
 	}); got != nil {
 		t.Errorf("Match 把 set-a 的结论贴到了 set-b 的格子上: %+v", got)
 	}
 	if got := Match(divs, Selection{
-		EnvID: "tgt-eu", CaseID: "c1", ParamSetID: "", StepIndex: 0,
+		EnvID: "tgt-eu", CaseID: "c1", Client: "", StepIndex: 0,
 	}); got != nil {
-		t.Errorf("Match 用空参数集匹配到了 set-a 的结论（空串不是通配符）: %+v", got)
+		t.Errorf("Match 用空客户端匹配到了 set-a 的结论（空串不是通配符）: %+v", got)
 	}
 
 	d := Match(divs, Selection{
-		EnvID: "tgt-eu", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0,
+		EnvID: "tgt-eu", CaseID: "c1", Client: "set-a", StepIndex: 0,
 	})
-	if d == nil || d.ParamSetID != "set-a" {
+	if d == nil || d.Client != "set-a" {
 		t.Fatalf("Match 没有返回 set-a 的结论: %+v", d)
 	}
 }
@@ -107,7 +107,7 @@ func TestMatchRespectsParamSetID(t *testing.T) {
 //     这一行就会丢掉字重。
 func TestCrossTargetLineIsIdenticalInPanelAndMarkdown(t *testing.T) {
 	rep, divs := matchFixture()
-	sel := Selection{EnvID: "tgt-eu", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0}
+	sel := Selection{EnvID: "tgt-eu", CaseID: "c1", Client: "set-a", StepIndex: 0}
 
 	d := Match(divs, sel)
 	if d == nil {
@@ -164,7 +164,7 @@ func TestNoDivergenceLineWhenNothingDiverges(t *testing.T) {
 		psCase("tgt-us", "c1", "set-a", us, true, psFailStep("verify", "ttl 不对")),
 	)
 	divs := Attribute(rep)
-	sel := Selection{EnvID: "tgt-eu", CaseID: "c1", ParamSetID: "set-a", StepIndex: 0}
+	sel := Selection{EnvID: "tgt-eu", CaseID: "c1", Client: "set-a", StepIndex: 0}
 
 	if d := Match(divs, sel); d != nil {
 		t.Errorf("全都失败时 Match 仍给出了结论: %+v", d)

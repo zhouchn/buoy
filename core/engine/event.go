@@ -48,16 +48,16 @@ type Event struct {
 	Kind   EventKind
 	EnvID  string
 	CaseID string
-	// ParamSetID 标识这一格用的是哪个参数集。空串是匿名参数集（调用方没有
-	// 传 RunOptions.ParamSets）。TargetStarted / TargetFinished 不带它。
+	// Client 标识这一格用的是哪个客户端，空串是匿名。TargetStarted /
+	// TargetFinished 不带它。
 	//
-	// 消费方按 (TargetID, CaseID, ParamSetID) 定位格子——少了它，同一用例
-	// 在不同参数集下的事件会互相覆盖。
-	ParamSetID string
-	StepIndex  int         // 仅 StepFinished 有意义，从 0 起
-	Step       *StepRun    // 仅 StepFinished
-	Case       *CaseRun    // 仅 CaseFinished
-	Conn       *ConnResult // 仅 Connected
+	// 消费方按 (EnvID, CaseID, Client) 定位格子——少了它，同一用例在不同
+	// 客户端下的事件会互相覆盖。
+	Client    string
+	StepIndex int         // 仅 StepFinished 有意义，从 0 起
+	Step      *StepRun    // 仅 StepFinished
+	Case      *CaseRun    // 仅 CaseFinished
+	Conn      *ConnResult // 仅 Connected
 }
 
 // emitter serializes callback invocations across the per-target goroutines.

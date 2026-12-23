@@ -15,7 +15,7 @@ func TestLoadEnvironments(t *testing.T) {
 		t.Errorf("顶层设置: %+v", c)
 	}
 	a := c.Environments[0]
-	if a.ID != "tgt-a" || a.Endpoint != "ep-cn" || a.Client != "device" {
+	if a.ID != "tgt-a" || a.Endpoint != "ep-cn" || len(a.Clients) != 1 || a.Clients[0] != "device" {
 		t.Errorf("tgt-a = %+v", a)
 	}
 	if a.Params["topicPrefix"] != "cn" || a.Params["expected_ttl"] != "300" {

@@ -202,7 +202,6 @@ func TestInPlaceBoxesClearTheFieldCorner(t *testing.T) {
 	boxes := map[string]editBox{
 		"标题":   {padX: titlePadX, padY: titlePadY},
 		"侧栏一行": sideRowBox(tok.UI),
-		"参数格":  cellBox,
 	}
 	for name, b := range boxes {
 		if in := b.padX - inputBorder; in <= tok.Radius.Field {

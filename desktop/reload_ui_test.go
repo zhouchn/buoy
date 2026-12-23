@@ -64,33 +64,24 @@ cases:
 	}
 }
 
-// 在编辑器里改了 paramsets.yaml，「重新载入」之后界面读到的是新文件。
-func TestReloadPicksUpEditedParamSets(t *testing.T) {
+// 在编辑器里改了 clients.yaml，「重新载入」之后界面读到的是新文件。
+func TestReloadPicksUpEditedClients(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("BUOY_DATA_DIR", dir)
-	writeFile(t, filepath.Join(dir, "paramsets.yaml"), `
-param_sets:
-  - id: ps-a
-    name: "参数集 A"
-    params:
-      key: val-a
-`)
-
+	write := func(sn string) {
+		writeFile(t, filepath.Join(dir, "endpoints.yaml"), "endpoints:\n  - id: ep\n    host: h\n    port: 1883\n")
+		writeFile(t, filepath.Join(dir, "clients.yaml"),
+			"clients:\n  - id: dev\n    protocol: \"5\"\n    endpoints: [ep]\n    params: {sn: "+sn+"}\n")
+	}
+	write("SN-A")
 	a := &app{}
 	a.reload()
-	if a.lib == nil || len(a.lib.ParamSets) != 1 || a.lib.ParamSets[0].ID != "ps-a" {
-		t.Fatalf("expected param set ps-a, got %+v", a.lib)
+	if cl, ok := a.lib.Cfg.Client("dev"); !ok || cl.Params["sn"] != "SN-A" {
+		t.Fatalf("expected client dev with sn SN-A, got %+v (%v)", cl, a.warnings)
 	}
-
-	writeFile(t, filepath.Join(dir, "paramsets.yaml"), `
-param_sets:
-  - id: ps-b
-    name: "参数集 B"
-    params:
-      key: val-b
-`)
+	write("SN-B")
 	a.reload()
-	if len(a.lib.ParamSets) != 1 || a.lib.ParamSets[0].ID != "ps-b" {
-		t.Fatalf("expected param set ps-b after reload, got %v", a.lib.ParamSets)
+	if cl, _ := a.lib.Cfg.Client("dev"); cl.Params["sn"] != "SN-B" {
+		t.Fatalf("expected sn SN-B after reload, got %+v", cl)
 	}
 }

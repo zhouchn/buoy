@@ -42,8 +42,6 @@ type app struct {
 	selectedConn string
 	// connDetailOpen is whether that drill-down's Detail is unfolded.
 	connDetailOpen bool
-	// matrixMode is the matrix's view: modeResults or modeParams.
-	matrixMode int
 	// drawerNote is why the drawer's last 在工作台打开 could not open.
 	drawerNote string
 	// reproNote is why the drill-down's last 在工作台复现 could not open,
@@ -72,7 +70,7 @@ type app struct {
 	// without being blocked from using the rest.
 	warnings []string
 
-	// cells is every cell's verdict, keyed by 用例 × 参数集 × 环境. The run
+	// cells is every cell's verdict, keyed by 用例 × 环境 × 客户端. The run
 	// orchestration writes it as the engine reports cells; the matrix reads
 	// it. A missing key is a pending cell, so an untouched library
 	// renders a complete, all-pending matrix.
@@ -102,27 +100,19 @@ type app struct {
 	// runPlan is the plan the current run (in flight or finished) was started
 	// with. nil before the first run, when 本次运行 follows selectedPlan.
 	runPlan *plan.Plan
-	// selectedSets is the parameter sets the next run covers, by ID. The
-	// zero value (nil or empty) means 全选 — sets that have never been
-	// touched all run.
-	selectedSets map[string]bool
 	// unlocked is the protected environments the user has unlocked for the
 	// next run, by environment ID — set from the 本轮解锁 switch in the
 	// environment drawer. The zero value means 全未解锁.
 	unlocked map[string]bool
 
-	// paramSetSel is the parameter set the 参数 view shows (the lens), by
-	// ID. Empty or unknown shows the first one.
-	paramSetSel string
-	// paramSets is what the 参数 view is in the middle of editing;
-	// envEdit is the same for the environment drawer (its form, its error).
-	paramSets paramSetEditing
 	// plans is the plan list's editing state: its row menu, a rename in
 	// progress, and why the last save failed.
 	plans planEditing
 	// pick is the matrix's ⌘-click selection of cases and environments, what
 	// 「把当前选择存成计划…」 saves.
-	pick    planPick
+	pick planPick
+	// envEdit is what the environment drawer is in the middle of editing
+	// (its form, its error).
 	envEdit envEditing
 	// delAsk is the delete waiting for a yes, whichever page asked it.
 	delAsk deleteAsk

@@ -37,7 +37,7 @@ const (
 func msgUsage() string {
 	return `用法:
   buoy run <suite.yaml> [--config environments.yaml] [--env 名字,名字|--all] [--tag smoke]
-                        [--param k=v ...] [--param-set id ...] [--unlock 名字,名字|all]
+                        [--param k=v ...] [--unlock 名字,名字|all]
                         [--json out.json]
   buoy check [--config environments.yaml] [--env 名字,名字|--all]
 
@@ -84,20 +84,6 @@ func (il *paramList) Set(val string) error {
 }
 
 // ---------------------------------------------------------------------------
-// paramSetList implements flag.Value for repeatable --param-set flags.
-// ---------------------------------------------------------------------------
-
-type paramSetList struct {
-	ids []string
-}
-
-func (pl *paramSetList) String() string { return "" }
-
-func (pl *paramSetList) Set(val string) error {
-	pl.ids = append(pl.ids, val)
-	return nil
-}
-
 // ---------------------------------------------------------------------------
 // run is the testable entry point. main() only calls os.Exit(run(...)).
 // ---------------------------------------------------------------------------

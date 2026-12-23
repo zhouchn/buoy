@@ -21,7 +21,7 @@ func refsCfg() *Config {
 		},
 		Environments: []Environment{
 			{ID: "us-prod", Name: "us-prod", Endpoint: "ep-us2"},
-			{ID: "us-dev", Name: "us-dev", Endpoint: "ep-us", Client: "dev-a"},
+			{ID: "us-dev", Name: "us-dev", Endpoint: "ep-us", Clients: []string{"dev-a"}},
 			{ID: "x", Name: "x", Endpoint: "ep-x"},
 		},
 	}
@@ -44,8 +44,9 @@ func TestLoadDirRefs(t *testing.T) {
 		want []string
 	}{
 		"接入点不存在": {func(c *Config) { c.Environments[0].Endpoint = "ep-zz" }, []string{"us-prod", "ep-zz"}},
-		"客户端不允许": {func(c *Config) { c.Environments[0].Client = "dev-a" }, []string{"us-prod", "dev-a", "美国二"}},
-		"客户端不存在": {func(c *Config) { c.Environments[0].Client = "nope" }, []string{"us-prod", "nope"}},
+		"客户端不允许": {func(c *Config) { c.Environments[0].Clients = []string{"ops", "dev-a"} }, []string{"us-prod", "dev-a", "美国二"}},
+		"客户端不存在": {func(c *Config) { c.Environments[0].Clients = []string{"nope"} }, []string{"us-prod", "nope"}},
+		"客户端列两次": {func(c *Config) { c.Environments[0].Clients = []string{"ops", "ops"} }, []string{"us-prod", "ops"}},
 	} {
 		cfg := refsCfg()
 		c.edit(cfg)
@@ -95,50 +96,26 @@ func TestLoadDirRejectsOldShape(t *testing.T) {
 	}
 }
 
-func TestValidateClientNotAllowed(t *testing.T) {
-	cfg := refsCfg()
-	sets := []SetRefs{{ID: "fw21", Name: "fw21", ByEnv: map[string]string{"us-prod": "dev-a"}}}
-	err := cfg.ValidateRefs(sets, nil)
-	if err == nil {
-		t.Fatal("应报错")
-	}
-	for _, w := range []string{"fw21", "us-prod", "dev-a"} {
-		if !strings.Contains(err.Error(), w) {
-			t.Errorf("报错 %q 缺 %q", err, w)
-		}
-	}
-	// 所有环境那一层：受保护的 x 上不生效，us-prod 上不允许 → 报错；
-	// 只跑 us-dev 时合法。
-	if err := cfg.ValidateRefs([]SetRefs{{ID: "s", Client: "dev-a"}}, nil); err == nil {
-		t.Error("dev-a 在所有环境上，us-prod 不允许，应报错")
-	}
-	if err := cfg.ValidateRefs([]SetRefs{{ID: "s", Client: "dev-a", Envs: []string{"us-dev"}}}, nil); err != nil {
-		t.Errorf("只跑 us-dev 应合法: %v", err)
-	}
-	if err := cfg.ValidateRefs([]SetRefs{{ID: "s", Client: "ops"}}, nil); err != nil {
-		t.Errorf("ops 全允许: %v", err)
-	}
-}
-
 func TestUsersOfEndpoint(t *testing.T) {
 	cfg := refsCfg()
 	cfg.Environments = append(cfg.Environments, Environment{ID: "us-dev2", Name: "us-dev2", Endpoint: "ep-us"})
 	wb := []WorkbenchConn{{ID: "w1", Client: "ops", Endpoint: "ep-us"}, {ID: "w2", Client: "ops", Endpoint: "ep-x"}}
-	u := cfg.UsersOfEndpoint("ep-us", nil, wb)
+	u := cfg.UsersOfEndpoint("ep-us", wb)
 	want := Users{Clients: []string{"dev-a", "ops"}, Envs: []string{"us-dev", "us-dev2"}, Workbench: []string{"ops @ 美国"}}
 	if !reflect.DeepEqual(u, want) {
 		t.Errorf("got %+v\nwant %+v", u, want)
 	}
-	if u := cfg.UsersOfEndpoint("ep-none", nil, wb); !u.Empty() {
+	if u := cfg.UsersOfEndpoint("ep-none", wb); !u.Empty() {
 		t.Errorf("没人用应为空: %+v", u)
 	}
 }
 
 func TestUsersOfClient(t *testing.T) {
 	cfg := refsCfg()
-	sets := []SetRefs{{ID: "s1", Name: "固件", Client: "dev-a", ByEnv: map[string]string{"us-prod": "dev-a"}}}
-	u := cfg.UsersOfClient("dev-a", sets, nil)
-	want := Users{Envs: []string{"us-dev"}, SetEnvs: [][2]string{{"固件", ""}, {"固件", "us-prod"}}}
+	cfg.Environments[0].Clients = []string{"ops", "dev-a"}
+	wb := []WorkbenchConn{{ID: "w1", Client: "dev-a", Endpoint: "ep-us"}}
+	u := cfg.UsersOfClient("dev-a", wb)
+	want := Users{Envs: []string{"us-prod", "us-dev"}, Workbench: []string{"dev-a @ 美国"}}
 	if !reflect.DeepEqual(u, want) {
 		t.Errorf("got %+v\nwant %+v", u, want)
 	}
@@ -166,11 +143,11 @@ func TestGroupByDefault(t *testing.T) {
 func TestValidateRefsWorkbench(t *testing.T) {
 	cfg := refsCfg()
 	ok := []WorkbenchConn{{ID: "w1", Client: "ops", Endpoint: "ep-us"}}
-	if err := cfg.ValidateRefs(nil, ok); err != nil {
+	if err := cfg.ValidateRefs(ok); err != nil {
 		t.Errorf("合法的工作台连接报错: %v", err)
 	}
 	bad := []WorkbenchConn{{ID: "w1", Client: "dev-a", Endpoint: "ep-x"}}
-	if err := cfg.ValidateRefs(nil, bad); err == nil {
+	if err := cfg.ValidateRefs(bad); err == nil {
 		t.Error("dev-a 不允许 ep-x，应报错")
 	}
 }

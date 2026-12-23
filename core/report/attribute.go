@@ -11,14 +11,14 @@ import (
 )
 
 // Divergence describes a cross-target inconsistency at one
-// (CaseID, ParamSetID, StepIndex) point. StepIndex is -1 for
+// (CaseID, Client, StepIndex) point. StepIndex is -1 for
 // connection-layer divergences.
 //
-// ParamSetID 是结论成立的前提，不是装饰：差异只在同一参数集内部成立，
-// 一条不带参数集的结论会被贴到另一个参数集的格子上，而那一格可能根本没出问题。
+// Client 是结论成立的前提，不是装饰：差异只在同一客户端内部成立，
+// 一条不带客户端的结论会被贴到另一个客户端的格子上，而那一格可能根本没出问题。
 type Divergence struct {
 	CaseID        string
-	ParamSetID    string
+	Client        string
 	StepIndex     int // -1 = connection-layer divergence
 	StepName      string
 	FailedTargets []string
@@ -63,22 +63,22 @@ func msgStatusFallback(s engine.Status) string {
 // stepIndex 参与分组：两个同名步骤（或两个都没命名的步骤）必须是两个归因点，
 // 否则会被折叠成一个，报出一条根本不存在的差异。
 //
-// paramSetID 同理，而且后果更重：差异的定义是「同一参数集下，一些环境通过而
-// 另一些失败」。跨参数集的差别是参数差异，不是环境差异，不归 Attribute 管。
+// client 同理，而且后果更重：差异的定义是「同一客户端下，一些环境通过而
+// 另一些失败」。跨客户端的差别是参数差异，不是环境差异，不归 Attribute 管。
 // 少了这一维，同一个环境会在一组里同时以「通过」和「失败」出现，split() 把它
 // 既放进 failed 又放进 passed，报出一条根本不存在的跨环境差异。
 type groupKey struct {
-	caseID     string
-	paramSetID string
-	stepIndex  int
-	stepName   string
+	caseID    string
+	client    string
+	stepIndex int
+	stepName  string
 }
 
 // connKey identifies the connection-layer aggregation point: one outcome per
-// (环境, 参数集)。
+// (环境, 客户端)。
 type connKey struct {
-	targetID   string
-	paramSetID string
+	targetID string
+	client   string
 }
 
 // envOutcome records one target's result for a groupKey.
@@ -95,16 +95,16 @@ type envOutcome struct {
 // not divergences — they indicate a code-level issue, not an environment
 // inconsistency.
 func Attribute(rep engine.RunReport) []Divergence {
-	// Collect outcomes grouped by (caseID, paramSetID, stepIndex, stepName).
+	// Collect outcomes grouped by (caseID, client, stepIndex, stepName).
 	groups := make(map[groupKey][]envOutcome)
 
-	// 连接层按 (环境, 参数集) 聚合，而不是按 (环境, 用例, 参数集)：一个连不上的
+	// 连接层按 (环境, 客户端) 聚合，而不是按 (环境, 用例, 客户端)：一个连不上的
 	// 环境跑 N 条用例会产出 N 条一模一样的结论，对读的人毫无增量。这个去重理由
-	// 在一个参数集内部照样成立，但不跨参数集——换一套参数可能换一个 broker。
+	// 在一个客户端内部照样成立，但不跨客户端——换一套参数可能换一个 broker。
 	connByKey := make(map[connKey]*envOutcome)
 	var connOrder []connKey
-	var paramSetOrder []string
-	seenParamSet := make(map[string]bool)
+	var clientOrder []string
+	seenClient := make(map[string]bool)
 
 	for _, cr := range rep.Cases {
 		// Blocked targets do not participate in attribution at all.
@@ -112,13 +112,13 @@ func Attribute(rep engine.RunReport) []Divergence {
 			continue
 		}
 
-		if !seenParamSet[cr.ParamSetID] {
-			seenParamSet[cr.ParamSetID] = true
-			paramSetOrder = append(paramSetOrder, cr.ParamSetID)
+		if !seenClient[cr.Client] {
+			seenClient[cr.Client] = true
+			clientOrder = append(clientOrder, cr.Client)
 		}
 
 		// Connection-layer attribution: one outcome per (target, param set).
-		ck := connKey{targetID: cr.EnvID, paramSetID: cr.ParamSetID}
+		ck := connKey{targetID: cr.EnvID, client: cr.Client}
 		o, seen := connByKey[ck]
 		if !seen {
 			o = &envOutcome{targetID: cr.EnvID, name: cr.EnvDisplay(), passed: true}
@@ -140,10 +140,10 @@ func Attribute(rep engine.RunReport) []Divergence {
 			}
 
 			sk := groupKey{
-				caseID:     cr.CaseID,
-				paramSetID: cr.ParamSetID,
-				stepIndex:  i,
-				stepName:   step.Name,
+				caseID:    cr.CaseID,
+				client:    cr.Client,
+				stepIndex: i,
+				stepName:  step.Name,
 			}
 			passed := step.Status == engine.Pass
 			var detail string
@@ -162,17 +162,17 @@ func Attribute(rep engine.RunReport) []Divergence {
 	var divs []Divergence
 
 	// Connection layer: at most one divergence per param set.
-	connByParamSet := make(map[string][]envOutcome, len(paramSetOrder))
+	connByClient := make(map[string][]envOutcome, len(clientOrder))
 	for _, ck := range connOrder {
-		connByParamSet[ck.paramSetID] = append(connByParamSet[ck.paramSetID], *connByKey[ck])
+		connByClient[ck.client] = append(connByClient[ck.client], *connByKey[ck])
 	}
-	for _, psID := range paramSetOrder {
-		failed, passed, _, ok := split(connByParamSet[psID])
+	for _, clID := range clientOrder {
+		failed, passed, _, ok := split(connByClient[clID])
 		if !ok {
 			continue
 		}
 		divs = append(divs, Divergence{
-			ParamSetID:    psID,
+			Client:        clID,
 			StepIndex:     -1,
 			FailedTargets: ids(failed),
 			PassedTargets: ids(passed),
@@ -192,7 +192,7 @@ func Attribute(rep engine.RunReport) []Divergence {
 		}
 		divs = append(divs, Divergence{
 			CaseID:        key.caseID,
-			ParamSetID:    key.paramSetID,
+			Client:        key.client,
 			StepIndex:     key.stepIndex,
 			StepName:      key.stepName,
 			FailedTargets: ids(failed),
@@ -206,14 +206,14 @@ func Attribute(rep engine.RunReport) []Divergence {
 		})
 	}
 
-	// Stable ordering: connection layer first, then by CaseID, ParamSetID,
+	// Stable ordering: connection layer first, then by CaseID, Client,
 	// StepIndex, StepName.
 	sort.Slice(divs, func(i, j int) bool {
 		if divs[i].CaseID != divs[j].CaseID {
 			return divs[i].CaseID < divs[j].CaseID
 		}
-		if divs[i].ParamSetID != divs[j].ParamSetID {
-			return divs[i].ParamSetID < divs[j].ParamSetID
+		if divs[i].Client != divs[j].Client {
+			return divs[i].Client < divs[j].Client
 		}
 		if divs[i].StepIndex != divs[j].StepIndex {
 			return divs[i].StepIndex < divs[j].StepIndex

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -17,14 +16,9 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgMenuFile() string     { return "文件" }
-func msgReload() string       { return "重新载入" }
-func msgAllParamSets() string { return "全部" }
-func msgSomeParamSets(n int) string {
-	return fmt.Sprintf("已选 %d 组", n)
-}
-func msgPlanLabel() string     { return "计划" }
-func msgParamSetLabel() string { return "参数集" }
+func msgMenuFile() string  { return "文件" }
+func msgReload() string    { return "重新载入" }
+func msgPlanLabel() string { return "计划" }
 
 // view builds one frame of the window: the sidebar, the toolbar and the
 // section chosen.
@@ -172,7 +166,7 @@ func (a *app) windowControlsBand(c *ui.Context) {
 
 // reload reads the library from the data directory again, replacing what is
 // loaded. A library that partially fails to load (bad suite files, bad
-// paramsets or plans file) still enters the interface with warnings; the
+// plans or workbench file) still enters the interface with warnings; the
 // user is never blocked behind an error dialog.
 //
 // The method reconstructs *a rather than assigning fields one by one:
@@ -187,7 +181,7 @@ func (a *app) reload() {
 		// with the error shown as a warning, not a blank screen.
 		// 什么都没载入：每一份文件都当「读不出来」，哪一页都不许写——拿空
 		// 内容去存，会盖掉磁盘上那份还没修好的文件。
-		lib = &Library{Dir: dir, ParamSetsErr: err, PlansErr: err, WorkbenchErr: err}
+		lib = &Library{Dir: dir, PlansErr: err, WorkbenchErr: err}
 		warnings = []string{err.Error()}
 	}
 	if a.api != nil {
@@ -218,14 +212,9 @@ func (a *app) reload() {
 		// tok 是本帧的视觉决定，窗口级的；reload 可能在帧中途被调用，
 		// 丢掉它会让这一帧剩下的部分退回默认字阶。
 		tok: a.tok,
-		// 选中的计划与参数集是按 ID 记的选择，不是结论：改完 plans.yaml
-		// 重新载入的人要的是接着跑同一个计划。ID 若已不存在，FindPlan 退回
-		// 「全部」，runParamSets 只认还在的参数集。
+		// 选中的计划是按 ID 记的选择，不是结论：改完 plans.yaml 重新载入的人
+		// 要的是接着跑同一个计划。ID 若已不存在，FindPlan 退回「全部」。
 		selectedPlan: a.selectedPlan,
-		// 看的是结果还是参数，是人选的视图，不是载入的数据。
-		matrixMode:   a.matrixMode,
-		selectedSets: a.selectedSets,
-		paramSetSel:  a.paramSetSel,
 		// 侧栏藏没藏、多宽，是窗口的样子，不是载入的数据。
 		sidebarHidden: a.sidebarHidden,
 		sidebarWidth:  a.sidebarWidth,
@@ -236,10 +225,10 @@ func (a *app) reload() {
 
 func msgReloadDiscards() string { return "重新载入会丢掉还没保存的修改" }
 
-// requestReload is ⌘R: reload, after a yes when the drawer or the 参数 view
-// holds edits not saved — reload rebuilds both from the files.
+// requestReload is ⌘R: reload, after a yes when the drawer holds edits not
+// saved — reload rebuilds it from the files.
 func (a *app) requestReload() {
-	if a.drawerDirty() || a.paramSets.typing() {
+	if a.drawerDirty() {
 		a.askConfirm(msgReloadDiscards(), "", msgDiscard(), a.reload)
 		return
 	}
@@ -257,9 +246,9 @@ func (a *app) requestReload() {
 // 同一个高度开始。原先这一行按按钮的内边距自己长高，标题却画在各页的滚动区
 // 里，一滚就走了，顶上只剩一条什么都不写的拖动带。
 //
-// 运行控件——计划、参数集、跑一轮——只在报告页〔2026-11-24 使用者决定〕：
+// 运行控件——计划、跑一轮——只在报告页〔2026-11-24 使用者决定〕：
 // 选范围、跑、看矩阵是同一件事，矩阵也按这里选的计划画行列。别的页是来改
-// 配置的，顶上再挂一个「参数集 全部」会和侧栏里选中的那个打架。它们靠右，
+// 配置的，顶上再挂一个「计划 全部」会和侧栏里选中的那个打架。它们靠右，
 // 左边留给标题：标题是每页都有的，按钮只有这一页有。
 //
 // 没有自己的底色、不加分隔线：Claude、邮件这类窗口顶上都是内容区的延续，
@@ -284,8 +273,6 @@ func (a *app) toolbar(c *ui.Context) {
 				return
 			}
 			a.planPicker(c)
-			a.paramSetPicker(c)
-			widget.Segmented(c.Key("matrix-mode"), a.t(), &a.matrixMode, msgViewResults(), msgViewParams())
 			ui.Spacer(c)
 			a.reportPicker(c)
 			// 巡检只连不发，和「跑一轮」分开：它回答的是连接层（spec §5.1）。
@@ -391,64 +378,6 @@ func (a *app) currentPlan() plan.Plan {
 	return p
 }
 
-// paramSetPicker renders the parameter-set multi-select dropdown. When no
-// param sets are defined (the common case before parameterization is
-// adopted), nothing renders — the button would open an empty menu.
-//
-// 一个下拉框（dropdown），选中的参数集带勾，点一项就切换它：满足「多选 +
-// 默认全选」，又不像一排复选框那样占工具栏的高度。
-func (a *app) paramSetPicker(c *ui.Context) {
-	if a.lib == nil || len(a.lib.ParamSets) == 0 {
-		return
-	}
-	t := c.Theme()
-	ui.Text(c, msgParamSetLabel()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-	var entries []widget.MenuItem
-	for _, ps := range a.lib.ParamSets {
-		// 用 paramSetLabel 不用 Name：没起名字的参数集在菜单里会是空白一项。
-		entries = append(entries, widget.MenuItem{Key: ps.ID, Label: paramSetLabel(ps),
-			Checked: a.isParamSetSelected(ps.ID), Do: func() { a.toggleParamSet(ps.ID) }})
-	}
-	if a.paramSetsWritable() {
-		entries = append(entries, widget.MenuItem{Key: "new", Label: msgNewParamSet(), SepAbove: true, Do: a.newLensSet})
-	}
-	widget.Dropdown(c, a.t(), &a.dropdownState, "paramset-picker", a.paramSetSummary(), entries)
-}
-
-// paramSetSummary is what the param-set button says: which sets the next run
-// covers, so the toolbar reads 「计划 冒烟 · 参数集 全部」 without opening
-// either menu. 按钮前面已经有「参数集」标签，按钮里再写一遍只是重复。
-func (a *app) paramSetSummary() string {
-	sets, _ := a.runParamSets()
-	if len(sets) == len(a.lib.ParamSets) {
-		return msgAllParamSets()
-	}
-	return msgSomeParamSets(len(sets))
-}
-
-// isParamSetSelected reports whether the given param set is selected for the
-// next run. The zero-value selectedSets (nil) means all are selected.
-func (a *app) isParamSetSelected(id string) bool {
-	if len(a.selectedSets) == 0 {
-		return true // 零值 = 全选
-	}
-	return a.selectedSets[id]
-}
-
-// toggleParamSet flips the selection state of one parameter set. On the
-// first toggle, the map is initialized from "all selected" so that
-// deselecting one set selects the rest explicitly.
-func (a *app) toggleParamSet(id string) {
-	if a.selectedSets == nil {
-		// 从全选状态初始化：把每个参数集标记为已选，然后翻转环境。
-		a.selectedSets = make(map[string]bool, len(a.lib.ParamSets))
-		for _, ps := range a.lib.ParamSets {
-			a.selectedSets[ps.ID] = true
-		}
-	}
-	a.selectedSets[id] = !a.selectedSets[id]
-}
-
 // main builds the main area for the section chosen. Warnings from loading
 // the library are shown at the top.
 func (a *app) main(c *ui.Context) {
@@ -479,7 +408,7 @@ func (a *app) main(c *ui.Context) {
 }
 
 // reportSection is the 报告 section: one report at a time, as the matrix of
-// 用例 × 参数集 against targets. It is the main screen of this tool — the
+// cases against environments × their clients. It is the main screen of this tool — the
 // first question a tester has is 「哪几格挂了」.
 //
 // 它原本是两项：「巡检结果」画内存里这一轮，「历史报告」画磁盘上的旧报告。

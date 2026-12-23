@@ -10,7 +10,6 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
-	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/plan"
 )
 
@@ -84,23 +83,23 @@ func TestDrawerFlushRight(t *testing.T) {
 	}
 }
 
-// 透镜段：「这个环境」那一层给的值照常，回落来的（所有环境、环境自己）淡显。
+// 透镜段：客户端自己给的值照常，回落到环境的淡显；没选格子时客户端是
+// 默认的，照常显示。
 func TestLensFallbackMuted(t *testing.T) {
-	e := config.Environment{ID: "alpha", Endpoint: "ep", Client: "cl-env", Params: map[string]string{"own": "1", "shared": "e"}}
+	e := config.Environment{ID: "alpha", Endpoint: "ep", Clients: []string{"cl-env"}, Params: map[string]string{"own": "1", "shared": "e"}}
 	cfg := &config.Config{
-		Endpoints:    []config.Endpoint{{ID: "ep", Host: "h", Port: 1}},
-		Clients:      []config.Client{{ID: "cl-env", Protocol: "5", Username: "env-user", Endpoints: []string{"ep"}}},
+		Endpoints: []config.Endpoint{{ID: "ep", Host: "h", Port: 1}},
+		Clients: []config.Client{{ID: "cl-env", Protocol: "5", Username: "env-user", Endpoints: []string{"ep"},
+			Params: map[string]string{"shared": "dev", "here": "x"}}},
 		Environments: []config.Environment{e},
 	}
 	a := &app{lib: &Library{Cfg: cfg, Passwords: creds.ClientPasswords{Key: testMasterKey}}}
-	set := paramset.Set{ID: "s", Params: map[string]string{"shared": "all"},
-		Environments: map[string]map[string]string{"alpha": {"here": "x"}}}
 	got := map[string]bool{}
-	for _, v := range a.lensValues(e, set) {
+	id, from := a.lensClient(e)
+	for _, v := range a.lensValues(e, id, from) {
 		got[v.Label] = v.Muted
 	}
-	// 客户端回落到环境的默认客户端：淡显；它的密码状态也淡显。
-	want := map[string]bool{"here": false, "shared": true, "own": true, msgClientRowLabel(): true, msgPasswordLabel(): true}
+	want := map[string]bool{"here": false, "shared": false, "own": true, msgLensClient(): false, msgPasswordLabel(): true}
 	for k, m := range want {
 		if got[k] != m {
 			t.Errorf("%s: Muted = %v，要 %v (%v)", k, got[k], m, got)
@@ -108,15 +107,16 @@ func TestLensFallbackMuted(t *testing.T) {
 	}
 }
 
-// lensTexts is the texts of the drawer's lens section.
-func lensTexts(tt *ui.Tester, set paramset.Set) []string {
+// lensTexts is the texts of the drawer's lens section, which ends the
+// drawer's scrolling part but for 在工作台打开.
+func lensTexts(tt *ui.Tester, client string) []string {
 	var out []string
 	in := false
 	for _, s := range tt.Texts() {
 		switch {
-		case s == msgLensSection(paramSetLabel(set)):
+		case s == msgLensSection(client):
 			in = true
-		case s == msgEditInParamView():
+		case s == msgOpenInWorkbench():
 			in = false
 		case in:
 			out = append(out, s)
@@ -140,12 +140,11 @@ func TestLensPasswordRowFollowsUsername(t *testing.T) {
 	a, tt := drawerApp(t)
 	cfg := a.lib.Cfg.Clone()
 	cfg.Clients = append(cfg.Clients, config.Client{ID: "cl-fleet", Protocol: "5", Username: "fleet", Endpoints: []string{"ep-alpha"}})
+	cfg.Environments[0].Clients = []string{"cl-fleet", "cl-v5"}
 	a.lib.Cfg = cfg
-	set := paramset.Set{ID: "s", Client: "cl-fleet"}
-	a.lib.ParamSets = []paramset.Set{set}
 	a.drawerEnv = "alpha"
 	tt.Frame()
-	if l := lensTexts(tt, set); !hasIn(l, msgPasswordLabel()) || !hasIn(l, pwNone.String()) {
+	if l := lensTexts(tt, "cl-fleet"); !hasIn(l, msgPasswordLabel()) || !hasIn(l, pwNone.String()) {
 		t.Fatalf("有用户名没密码应显示密码行「未设置」: %q", l)
 	}
 	sealed, err := a.lib.Passwords.Seal("pw")
@@ -154,13 +153,13 @@ func TestLensPasswordRowFollowsUsername(t *testing.T) {
 	}
 	cfg.Clients[len(cfg.Clients)-1].Password = sealed
 	tt.Frame()
-	if l := lensTexts(tt, set); !hasIn(l, pwSet.String()) {
+	if l := lensTexts(tt, "cl-fleet"); !hasIn(l, pwSet.String()) {
 		t.Errorf("存了密码应显示已设置: %q", l)
 	}
-	// 不指定客户端：alpha 默认的 cl-v5 没有用户名。
-	a.lib.ParamSets = []paramset.Set{{ID: "s"}}
+	// 选了 cl-v5 那一列的格子：它没有用户名。
+	a.selectedCell = &cellKey{CaseID: "c1", EnvID: "alpha", Client: "cl-v5"}
 	tt.Frame()
-	if l := lensTexts(tt, paramset.Set{ID: "s"}); hasIn(l, msgPasswordLabel()) || hasIn(l, pwNone.String()) {
+	if l := lensTexts(tt, "cl-v5"); len(l) == 0 || hasIn(l, msgPasswordLabel()) || hasIn(l, pwNone.String()) {
 		t.Errorf("没有用户名不该有密码一行: %q", l)
 	}
 }
@@ -168,7 +167,7 @@ func TestLensPasswordRowFollowsUsername(t *testing.T) {
 // 抽屉里的本轮计数说是哪一份报告的。
 func TestDrawerCountsNameTheReport(t *testing.T) {
 	a, tt := drawerApp(t)
-	a.cells = map[cellKey]cellState{{CaseID: "c1", ParamSetID: "s", EnvID: "alpha"}: {Status: engine.Pass}}
+	a.cells = map[cellKey]cellState{{CaseID: "c1", EnvID: "alpha", Client: "cl-v5"}: {Status: engine.Pass}}
 	a.drawerEnv = "alpha"
 	tt.Frame()
 	rep := a.shownReport()

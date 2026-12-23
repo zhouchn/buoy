@@ -39,7 +39,7 @@ func TestDialFailureIsDialedButNotConnected(t *testing.T) {
 	}}}
 
 	runner := &Runner{Cfg: cfg}
-	result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+	result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 	conn := result.Connection
 	if !conn.Dialed {
@@ -103,7 +103,7 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 		}
 
 		runner := &Runner{Cfg: cfg}
-		result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+		result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 		if result.Status != Blocked {
 			t.Fatalf("前置条件不成立，期望 %s，实际 %s", Blocked, result.Status)
@@ -124,7 +124,7 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 		}}}
 
 		runner := &Runner{Cfg: cfg}
-		result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+		result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 		if result.Status != Error {
 			t.Fatalf("前置条件不成立，期望 %s，实际 %s", Error, result.Status)
@@ -147,7 +147,7 @@ func TestPreDialFailureIsNotDialed(t *testing.T) {
 		}}}
 
 		runner := &Runner{Cfg: cfg, Passwords: brokenPasswords{}}
-		result := runner.RunCase(context.Background(), add(cfg, target), tc, nil)
+		result := runCell(runner, context.Background(), add(cfg, target), tc, nil)
 
 		if result.Status != Error {
 			t.Fatalf("前置条件不成立，期望 %s，实际 %s", Error, result.Status)
