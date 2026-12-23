@@ -13,5 +13,13 @@ node_modules/
 # SDD 工作区(git-ignored scratch)
 .superpowers/
 
+# 中间执行文档(实施计划、交接清单、阶段验证报告),只留本地;功能与设计文档在 docs/superpowers/specs/
+docs/superpowers/plans/
+docs/superpowers/*.md
+docs/m0-report.md
+
+# Claude Code 本机状态
+.claude/
+
 # macOS
 .DS_Store

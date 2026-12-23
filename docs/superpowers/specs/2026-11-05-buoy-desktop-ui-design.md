@@ -567,7 +567,7 @@ param_sets:
 
 #### 实现记录（2026-11-24）
 
-实施计划见 `docs/superpowers/plans/2026-11-24-env-paramset-model.md`。落地时定下的具体形态：
+落地时定下的具体形态：
 
 - **文件与字段**：环境写在 `environments.yaml` 的 `environments:` 下，每个环境
   `id`、`labels`、`params`、`connect.{host,port,tls,protocol,clientId,credentialRef}`、
