@@ -191,10 +191,8 @@ func TestCopyMarkdownIncludesOtherEnvironmentsLine(t *testing.T) {
 		t.Fatal("剪贴板是空的：复制按钮什么都没交出去")
 	}
 
-	// 面板上那一行和粘进缺陷单的那一行必须是同一份判断、同一份措辞，所以这里
-	// 拿 core 的标签与结论当基准。桌面侧再写一份文案，用户就会在界面上读到
-	// 一句、在缺陷单里读到另一句。排版两边各自说了算。
-	d := report.Match(api.divergences(), report.Selection{
+	// 粘进缺陷单的那一行以 core 的标签与结论为准。
+	d := report.Match(report.Attribute(rep), report.Selection{
 		EnvID: k.EnvID, CaseID: k.CaseID, Client: k.Client, StepIndex: 0,
 	})
 	if d == nil {
@@ -214,13 +212,9 @@ func TestCopyMarkdownIncludesOtherEnvironmentsLine(t *testing.T) {
 		t.Errorf("Selection.Client 没有传真值：面板报了「%s」", msgSelectionNotFound())
 	}
 
-	// 面板自己也要把这一行摆出来——同一个标签、同一句结论，按界面自己的排版
-	// 渲染（不带 Markdown 的星号）——并标明它成立的客户端。
-	if want := label + "：" + content; !tt.HasText(want) {
-		t.Errorf("面板显示的不是 core 那一句「%s」；texts: %q", want, tt.Texts())
-	}
-	if !tt.HasText(msgClientContext("常规设备")) {
-		t.Errorf("面板没有标明结论成立的客户端；texts: %q", tt.Texts())
+	// 面板自己不再写这一行：它上面的对比区已经说了，同一句话不出现两次。
+	if tt.HasText(label) {
+		t.Errorf("详情里不该再有「%s」；texts: %q", label, tt.Texts())
 	}
 }
 

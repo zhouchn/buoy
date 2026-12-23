@@ -63,6 +63,8 @@ func TestUIFilesUseWidgetsAndTokens(t *testing.T) {
 	allowed := map[string]int{
 		// 矩阵的行头、列头卡片、连接格：有自己的选中、⌘ 多选和状态色。
 		"matrixgrid.go": 3,
+		// 同角色对比的环境卡片：和列头卡片一样，两行内容、有自己的选中边框。
+		"compare.go": 1,
 	}
 	for name, n := range buttonBase {
 		if n > allowed[name] {

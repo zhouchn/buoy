@@ -223,16 +223,6 @@ func (a *API) setLastReport(id int64, rep *engine.RunReport) bool {
 	return true
 }
 
-// divergences returns the completed run's cross-target conclusions, or nil
-// when no run has completed. The detail panel reads them to show the
-// 「同一时刻其他环境」 line; 它和「复制为 Markdown」交出的那一行来自同一份
-// 归因结果，所以面板上写的和粘进缺陷单的不可能是两句话。
-func (a *API) divergences() []report.Divergence {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.lastDivs
-}
-
 // FailureReport renders a Markdown failure report for the given cell and step.
 // stepIndex == -1 denotes a connection-layer failure. Returns an error when no
 // run has been completed yet or the selection does not match any result.

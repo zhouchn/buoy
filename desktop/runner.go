@@ -169,7 +169,7 @@ func (a *app) beginRun() *runInbox {
 	a.cells = nil
 	a.runs = nil
 	a.summary = engine.Summary{}
-	a.running = true
+	a.running, a.runDone = true, false
 	return in
 }
 
@@ -215,7 +215,7 @@ func (a *app) drainRun() {
 		a.summary = rep.Summary
 	}
 	if finished {
-		a.running = false
+		a.running, a.runDone = false, true
 		a.inbox = nil
 	}
 }

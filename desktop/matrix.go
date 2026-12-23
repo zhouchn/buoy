@@ -314,13 +314,14 @@ func (a *app) matrixView(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				a.matrixGrid(c, rep, m)
 
-				// The drill-down chain: 哪几格挂了 → 时间花在哪一步 → 这一步到底
-				// 发生了什么. Each step appears only once the one above it has been
+				// The drill-down chain: 哪几格挂了 → 别的环境怎么样 → 时间花在哪
+				// 一步 → 这一步到底发生了什么. Each step appears only once the one above it has been
 				// answered, so the screen never opens with three panels of nothing.
 				if a.selectedConn != "" {
 					a.connDetailView(c, a.selectedConn)
 				}
 				if a.selectedCell != nil {
+					a.comparePanel(c, rep, m, *a.selectedCell)
 					a.laneView(c, rep, *a.selectedCell)
 				}
 				if a.selectedSeg != nil {

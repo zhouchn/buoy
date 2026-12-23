@@ -12,7 +12,6 @@ import (
 
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/message"
-	"github.com/morn/buoy/core/report"
 	"github.com/morn/buoy/desktop/widget"
 )
 
@@ -40,13 +39,6 @@ func msgCopied() string         { return "已复制" }
 func msgTabStructured() string { return "结构" }
 func msgTabHex() string        { return "十六进制" }
 func msgTabText() string       { return "文本" }
-
-// msgClientContext marks which client a cross-target conclusion holds
-// under. 客户端是结论的前提，不是结论的一部分——core/report 的文案刻意不提它，
-// 因为同一句话换一台设备可能根本不成立。标明它是呈现层的事。
-func msgClientContext(name string) string {
-	return fmt.Sprintf("（客户端：%s）", name)
-}
 
 func msgDetailHeader(stepName string, st engine.Status) string {
 	return fmt.Sprintf("%s · %s", stepName, statusText(st))
@@ -175,10 +167,6 @@ func textView(raw []byte) string {
 }
 
 // ---------------------------------------------------------------------------
-// Cross-target divergence lookup
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // View
 // ---------------------------------------------------------------------------
 
@@ -202,14 +190,6 @@ func (a *app) detailView(c *ui.Context, rep reportView, k cellKey, stepIndex int
 			a.connectionDetail(c, run)
 		} else {
 			a.stepDetail(c, run.Steps[stepIndex])
-		}
-
-		// 「同一时刻其他环境」和「复制为 Markdown」都要整份报告才算得出来，
-		// 而两者现在都只拿得到本次运行那一份（api.divergences / FailureReport
-		// 读的是 api.lastReport）。存档报告上画出来就是拿这一轮的结论去解释
-		// 另一轮的那一格。存档接上真实存储、带上完整报告之后，这个条件去掉。
-		if rep.Live {
-			a.divergenceLine(c, k, stepIndex)
 		}
 	})
 }
@@ -250,18 +230,14 @@ func (a *app) syncDetailTabs(k cellKey, stepIndex int, run *engine.CaseRun) {
 func (a *app) detailHeader(c *ui.Context, rep reportView, k cellKey, stepIndex int, run *engine.CaseRun) {
 	name, st := msgConnectionStep(), run.Connection.Status
 	if stepIndex >= 0 && stepIndex < len(run.Steps) {
-		step := run.Steps[stepIndex]
-		name, st = step.Name, step.Status
-		if name == "" {
-			name = fmt.Sprintf("步骤 %d", stepIndex+1)
-		}
+		name, st = stepName(run, stepIndex), run.Steps[stepIndex].Status
 	}
 
 	ui.Row(c).Gap(a.t().Space(2.5)).Children(func() {
 		ui.Text(c, msgDetailHeader(name, st)).SingleLine().FontSize(a.t().Text.Body).Bold()
-		// 复制按钮只在本次运行上出现，理由同 detailView 里的那段注释：
-		// FailureReport 读的是本次那份报告，在存档上按下去交出的是另一轮的
-		// 文字——粘进缺陷单就是一条错的结论。
+		// 复制按钮只在本次运行上出现：FailureReport 读的是本次那份报告，在
+		// 存档上按下去交出的是另一轮的文字——粘进缺陷单就是一条错的结论。
+		// 存档接上真实存储、带上完整报告之后，这个条件去掉。
 		if rep.Live {
 			if widget.Button(c.Key("detail-copy"), a.t(), msgCopyMarkdown()).Clicked() {
 				a.copyFailureMarkdown(c, k, stepIndex)
@@ -398,44 +374,6 @@ func (a *app) assertionColumn(c *ui.Context, step engine.StepRun) {
 		}
 		if step.Error != "" {
 			ui.Text(c, step.Error).FontSize(a.t().Text.Meta).TextColor(th.Danger)
-		}
-	})
-}
-
-// divergenceLine is the line this whole tool exists for: 同一时刻其他环境
-// 是什么情况。别的工具只会告诉你欧洲挂了；这一行顺手告诉你同一时刻其他环境
-// 是好的，把「可能是代码 bug」一句话缩小成「是那一套部署的配置问题」。
-//
-// 它只在真的存在差异时出现。所有环境一起失败不是差异——那是代码层面的问题，
-// 硬写一句「其他环境正常」会把人引到错误的方向上。
-func (a *app) divergenceLine(c *ui.Context, k cellKey, stepIndex int) {
-	if a.api == nil {
-		return
-	}
-	d := report.Match(a.api.divergences(), report.Selection{
-		EnvID:     k.EnvID,
-		CaseID:    k.CaseID,
-		Client:    k.Client,
-		StepIndex: stepIndex,
-	})
-	if d == nil {
-		return
-	}
-	// th，不是 theme：theme 是配色包的名字。
-	th := *c.Theme()
-	ui.Column(c).Gap(2).Children(func() {
-		// 标签和结论都来自 core/report：面板显示的和「复制为 Markdown」交出的
-		// 必须是同一份判断、同一份措辞。在这里重写一遍文案，就等于让用户在
-		// 界面上读到一句、在缺陷单里读到另一句。
-		//
-		// 排版是面板自己的事：缺陷单那一行用 Markdown 的加粗标记，界面上写
-		// 星号只会让用户看见星号，所以这里按中文排版用全角冒号。
-		ui.Text(c, report.CrossTargetLabel()+"："+report.CrossTargetLine(d)).
-			FontSize(a.t().Text.Meta)
-		// 匿名那一遍没有设备可标。
-		if d.Client != "" && a.lib != nil {
-			ui.Text(c, msgClientContext(clientName(a.lib.Cfg, d.Client))).
-				SingleLine().FontSize(a.t().Text.Meta).TextColor(th.TextMuted)
 		}
 	})
 }

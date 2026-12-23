@@ -87,6 +87,10 @@ type app struct {
 	// running is true between 「跑一轮」 and the run's final report. It gates
 	// the toolbar: while it is true the only thing to press is 「取消」.
 	running bool
+	// runDone is true once the current run has finished on its own: only then
+	// does a comparison across environments have a verdict (compare.go). A
+	// cancelled run never gets there.
+	runDone bool
 	// inbox is the current run's hand-off from the engine's goroutines to
 	// this struct. It is replaced on every run, so a superseded run keeps
 	// writing to an inbox nobody drains. nil when no run has started.
