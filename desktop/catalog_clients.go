@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -72,23 +73,65 @@ type clientEditing struct {
 	errField string
 	// sealed is the saved password, kept as it is unless pw or clearPW.
 	sealed string
+	// orig is the fields as opened or last saved (keepOrig).
+	orig *clientEditing
+}
+
+// keepOrig makes the fields as they are now what changed compares to.
+func (e *clientEditing) keepOrig() {
+	o := *e
+	o.orig = nil
+	o.allowed, o.tags, o.params = maps.Clone(e.allowed), slices.Clone(e.tags), slices.Clone(e.params)
+	e.orig = &o
+}
+
+// takeAllowed ticks the endpoints cl was let onto since the form was opened:
+// 工作台保存连接会放宽允许名单，表单还是旧的话，再存就等于把它们去掉。
+// 表单以外只有这一样会变；使用者自己去掉的在 orig 里有，不会补回来。
+func (e *clientEditing) takeAllowed(cl config.Client) {
+	if e.orig == nil {
+		return
+	}
+	for _, id := range cl.Endpoints {
+		if !e.orig.allowed[id] {
+			e.orig.allowed[id], e.allowed[id] = true, true
+		}
+	}
+}
+
+// changed reports whether the form holds edits not saved, an endpoint being
+// made inside it included.
+func (e *clientEditing) changed() bool {
+	o := e.orig
+	if !e.open || o == nil {
+		return false
+	}
+	// 勾上又去掉的在 allowed 里留着 false，和没有是一回事。
+	allows := func(m map[string]bool) map[string]bool {
+		m = maps.Clone(m)
+		maps.DeleteFunc(m, func(_ string, on bool) bool { return !on })
+		return m
+	}
+	return e.name != o.name || (e.of == "" && e.idEdited) || e.d != o.d || e.pw != "" || e.clearPW ||
+		!maps.Equal(allows(e.allowed), allows(o.allowed)) ||
+		!slices.Equal(e.tags, o.tags) || !slices.Equal(e.params, o.params) || e.newEP.changed()
 }
 
 // clientList is the clients, by name. + starts a new one.
 func (a *app) clientList(c *ui.Context) {
 	cfg := a.lib.Cfg
 	sel := a.catalog.selClient
-	a.listSidebar(c, &a.catalog.selClient, func() {
+	a.listSidebar(c, &sel, func() {
 		if a.listGroup(c, msgCatalogClients(), msgNewClient(), func() {
 			for _, cl := range cfg.Clients {
 				ui.SidebarItem(c, cl.ID, nil, cl.DisplayName())
 			}
 		}) {
-			a.newClient()
+			a.leaveClient(a.newClient)
 		}
 	})
-	if a.catalog.selClient != sel {
-		a.openClient(a.catalog.selClient)
+	if sel != a.catalog.selClient {
+		a.leaveClient(func() { a.openClient(sel) })
 	}
 }
 
@@ -107,6 +150,7 @@ func (a *app) openClient(id string) {
 	for _, k := range cl.Tags.Keys() {
 		e.tags = append(e.tags, tagRow{k, cl.Tags[k]})
 	}
+	e.keepOrig()
 	a.catalog.selClient, a.catalog.cl = id, e
 }
 
@@ -123,6 +167,7 @@ func (a *app) newClient() {
 	}
 	a.catalog.selClient = ""
 	a.catalog.cl = clientEditing{open: true, name: name, d: draftOfClient(config.Client{Protocol: "5"}), allowed: map[string]bool{}}
+	a.catalog.cl.keepOrig()
 	if len(a.lib.Cfg.Endpoints) == 0 {
 		a.clientNewEndpoint()
 	}
@@ -131,10 +176,7 @@ func (a *app) newClient() {
 // clientNewEndpoint opens the endpoint form inside the client form; the
 // endpoint, once saved, is allowed.
 func (a *app) clientNewEndpoint() {
-	saved := a.catalog.sel
-	a.newEndpoint(nil)
-	e := a.catalog.ep
-	a.catalog.sel, a.catalog.ep = saved, endpointEditing{}
+	e := a.newEndpointForm(nil)
 	e.onSaved = func(ep config.Endpoint) {
 		if a.catalog.cl.allowed == nil {
 			a.catalog.cl.allowed = map[string]bool{}
@@ -377,6 +419,7 @@ func (a *app) saveClient() bool {
 		return false
 	}
 	e.of, e.id, e.sealed, e.pw, e.clearPW = cl.ID, cl.ID, cl.Password, "", false
+	e.keepOrig()
 	a.catalog.selClient = cl.ID
 	return true
 }

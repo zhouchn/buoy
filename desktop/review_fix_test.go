@@ -50,6 +50,7 @@ func TestSaveAsEnvPasswordFailureWithDirtyDrawer(t *testing.T) {
 	a.drawerTarget()
 	alpha, _ := a.lib.Cfg.Environment("alpha")
 	a.envEditFor(alpha).draft.name = "half-typed"
+	connectedTo(a, s)
 	a.startSaveAsEnv(s)
 	s.saveEnv.name = "实验室"
 	_ = a.commitSaveAsEnv(s)

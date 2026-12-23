@@ -91,6 +91,22 @@ type endpointEditing struct {
 	// onSaved, when set, is told about the endpoint once saved: the client
 	// form that asked for a new one adds it to its allowed list.
 	onSaved func(config.Endpoint)
+	// orig is the fields as opened or last saved (keepOrig).
+	orig *endpointEditing
+}
+
+// keepOrig makes the fields as they are now what changed compares to.
+func (e *endpointEditing) keepOrig() {
+	o := *e
+	o.orig, o.tags = nil, slices.Clone(e.tags) // 行在原地改，要另存一份
+	e.orig = &o
+}
+
+// changed reports whether the form holds edits not saved.
+func (e *endpointEditing) changed() bool {
+	o := e.orig
+	return e.open && o != nil &&
+		(e.name != o.name || e.d != o.d || e.protected != o.protected || !slices.Equal(e.tags, o.tags))
 }
 
 // groupKey is the tag the endpoint list is grouped by: the one chosen, or
@@ -206,19 +222,19 @@ func (a *app) endpointGroups() []endpointGroup {
 // new endpoint carrying that group's tag.
 func (a *app) endpointList(c *ui.Context) {
 	sel := a.catalog.sel
-	a.listSidebar(c, &a.catalog.sel, func() {
+	a.listSidebar(c, &sel, func() {
 		for _, g := range a.endpointGroups() {
 			if a.listGroup(c, g.title, msgNewEndpoint(), func() {
 				for _, ep := range g.eps {
 					ui.SidebarItem(c, ep.ID, nil, ep.DisplayName())
 				}
 			}) {
-				a.newEndpoint(g.tag)
+				a.leaveEndpoint(func() { a.newEndpoint(g.tag) })
 			}
 		}
 	})
-	if a.catalog.sel != sel {
-		a.openEndpoint(a.catalog.sel)
+	if sel != a.catalog.sel {
+		a.leaveEndpoint(func() { a.openEndpoint(sel) })
 	}
 }
 
@@ -233,12 +249,18 @@ func (a *app) openEndpoint(id string) {
 	for _, k := range ep.Tags.Keys() {
 		e.tags = append(e.tags, tagRow{k, ep.Tags[k]})
 	}
+	e.keepOrig()
 	a.catalog.sel, a.catalog.ep, a.catalog.probe = id, e, ""
 }
 
 // newEndpoint opens the form of a new endpoint; in group g of the list, it
 // carries that group's tag.
 func (a *app) newEndpoint(g *config.TagCount) {
+	a.catalog.sel, a.catalog.ep, a.catalog.probe = "", a.newEndpointForm(g), ""
+}
+
+// newEndpointForm is the form newEndpoint opens.
+func (a *app) newEndpointForm(g *config.TagCount) endpointEditing {
 	taken := map[string]bool{}
 	for _, ep := range a.lib.Cfg.Endpoints {
 		taken[ep.DisplayName()] = true
@@ -251,7 +273,8 @@ func (a *app) newEndpoint(g *config.TagCount) {
 	if g != nil && g.Value != "" {
 		e.tags = []tagRow{{a.groupKey(), g.Value}}
 	}
-	a.catalog.sel, a.catalog.ep, a.catalog.probe = "", e, ""
+	e.keepOrig()
+	return e
 }
 
 // endpointPage is the endpoint form, its buttons, who uses it.
@@ -381,6 +404,7 @@ func (a *app) commitEndpoint(e *endpointEditing) bool {
 		return false
 	}
 	e.of = ep.ID
+	e.keepOrig()
 	if e.onSaved != nil {
 		e.onSaved(ep)
 	}
@@ -430,8 +454,12 @@ func (a *app) endpointUsers(id string) []catalogUser {
 
 // showClient goes to client id on the 客户端 tab.
 func (a *app) showClient(id string) {
-	a.section, a.catalog.tab = "catalog", catClients
-	a.openClient(id)
+	show := func() { a.section, a.catalog.tab = "catalog", catClients }
+	if e := &a.catalog.cl; e.changed() && e.of == id {
+		show() // 正在改的就是它：回去接着改
+		return
+	}
+	a.leaveClient(func() { show(); a.openClient(id) })
 }
 
 // showEnv goes to environment id: the matrix, its drawer open.

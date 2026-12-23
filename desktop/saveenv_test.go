@@ -31,6 +31,7 @@ func tempSession(t *testing.T) (*app, *ui.Tester, *connSession) {
 func TestSaveAsEnvAppliesRewritesAndOpensDrawer(t *testing.T) {
 	a, _, s := tempSession(t)
 	before := len(a.lib.Cfg.Environments)
+	connectedTo(a, s)
 	a.startSaveAsEnv(s)
 	s.saveEnv.name = "实验室"
 	if err := a.commitSaveAsEnv(s); err != nil {
@@ -54,6 +55,7 @@ func TestSaveAsEnvRejectsBadRewrite(t *testing.T) {
 	a, _, s := tempSession(t)
 	before := len(loadEnvs(t, a))
 	form := s.form
+	connectedTo(a, s)
 	a.startSaveAsEnv(s)
 	s.saveEnv.name = "  "
 	if err := a.commitSaveAsEnv(s); err == nil || s.saveEnv.err == "" {

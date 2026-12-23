@@ -456,6 +456,7 @@ func TestSaveAdhocAsEnv(t *testing.T) {
 	typeAddr(a, s, "lab", "1883")
 	a.typeClient(s)
 	typeUser(a, s, "u1", "pw")
+	connectedTo(a, s)
 	a.startSaveAsEnv(s)
 	s.saveEnv.name = "美国开发" // 重名：什么都不写
 	before := dataFiles(t, a)

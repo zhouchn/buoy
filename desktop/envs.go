@@ -596,8 +596,12 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 
 // showEndpoint goes to endpoint id on the 接入点 tab of the 连接信息 page.
 func (a *app) showEndpoint(id string) {
-	a.section, a.catalog.tab = "catalog", catEndpoints
-	a.openEndpoint(id)
+	show := func() { a.section, a.catalog.tab = "catalog", catEndpoints }
+	if e := &a.catalog.ep; e.changed() && e.of == id {
+		show() // 正在改的就是它：回去接着改
+		return
+	}
+	a.leaveEndpoint(func() { show(); a.openEndpoint(id) })
 }
 
 // envButtons is the form's row of buttons: 保存环境 / 取消 for a new one,

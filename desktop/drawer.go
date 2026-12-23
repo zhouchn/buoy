@@ -55,7 +55,7 @@ const drawerWidth float32 = 400
 const newEnvDrawer = "\x00new"
 
 func msgDiscard() string { return "放弃修改" }
-func msgDiscardDrawer(name string) string {
+func msgDiscardForm(name string) string {
 	return "放弃对「" + name + "」没保存的修改？"
 }
 
@@ -104,15 +104,21 @@ func (a *app) switchDrawer(apply func()) {
 		a.drawerNote = ""
 		inner()
 	}
-	if !a.drawerDirty() {
-		apply()
-		return
-	}
 	name := a.envEdit.draft.name
 	if name == "" {
 		name = msgNewEnvItem()
 	}
-	a.askConfirm(msgDiscardDrawer(name), "", msgDiscard(), apply)
+	a.leaveForm(a.drawerDirty(), name, apply)
+}
+
+// leaveForm runs apply, which replaces the form of name: after a yes when
+// the form is dirty. 抽屉和连接信息页的表单都走这里。
+func (a *app) leaveForm(dirty bool, name string, apply func()) {
+	if !dirty {
+		apply()
+		return
+	}
+	a.askConfirm(msgDiscardForm(name), "", msgDiscard(), apply)
 }
 
 // closeDrawer closes the drawer, asking first when there are edits.

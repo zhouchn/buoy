@@ -529,12 +529,17 @@ func (a *app) sessionHeader(c *ui.Context) {
 			addr := a.connTitleOf(m.liveForm) + " · " + m.liveAddr
 			ui.Text(c, addr).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 			ui.Spacer(c)
-			// 连上之后才知道这条值不值得留：没保存的连接在这里存。已保存的
-			// 在这一页没有可改的东西，不给按钮。
-			if !a.conn.isSaved(m.id) && !m.naming {
-				if widget.Button(c.Key("mk-save-live"), a.t(), "保存连接").Clicked() {
-					a.startNaming()
-				}
+			// 连上之后才知道这条值不值得留：没保存的连接、改过还没存就连上的
+			// 在这里存。没有可存的就不给按钮。
+			label := ""
+			switch {
+			case !a.conn.isSaved(m.id):
+				label = "保存连接"
+			case a.conn.liveUnsaved(m):
+				label = "保存修改"
+			}
+			if label != "" && !m.naming && widget.Button(c.Key("mk-save-live"), a.t(), label).Clicked() {
+				a.saveLive()
 			}
 			a.saveEnvButton(c, m)
 			switch m.phase {
@@ -577,11 +582,18 @@ func (a *app) sessionHeader(c *ui.Context) {
 }
 
 // namingRow is the header's second line while saving the live
-// connection: its name, 保存, 取消, and why a name cannot be taken.
+// connection: its name (a saved one has it already), 保存, 取消, and why it
+// cannot be saved.
 func (a *app) namingRow(c *ui.Context) {
 	t := c.Theme()
 	m := a.conn.cur()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		if a.conn.isSaved(m.id) {
+			ui.Text(c, msgWbSaveParts()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+			ui.Spacer(c)
+			a.namingButtons(c, m)
+			return
+		}
 		ui.Text(c, "保存为").FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 		in := widget.TextInput(c.Key("mk-naming"), a.t(), &m.namingDraft).Width(280).
 			Placeholder(a.connTitleOf(m.liveForm)).AutoFocus().Label("连接名")
@@ -597,17 +609,21 @@ func (a *app) namingRow(c *ui.Context) {
 		case in.Submitted():
 			a.commitNaming()
 		}
-		if widget.PrimaryButton(c.Key("mk-naming-ok"), a.t(), "保存").Clicked() {
-			a.commitNaming()
-		}
-		if widget.Button(c.Key("mk-naming-cancel"), a.t(), "取消").Clicked() {
-			a.cancelNaming()
-		}
-		if m.namingErr != "" {
-			ui.Text(c, m.namingErr).FontSize(a.t().Text.Meta).TextColor(t.Danger)
-		}
+		a.namingButtons(c, m)
 	})
+	if m.namingErr != "" {
+		ui.Text(c, m.namingErr).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
+	}
 	a.partNameRows(c, "mk-naming", m.liveForm, &m.parts)
+}
+
+func (a *app) namingButtons(c *ui.Context, m *connSession) {
+	if widget.PrimaryButton(c.Key("mk-naming-ok"), a.t(), "保存").Clicked() {
+		a.commitNaming()
+	}
+	if widget.Button(c.Key("mk-naming-cancel"), a.t(), "取消").Clicked() {
+		m.cancelNaming()
+	}
 }
 
 // subsPane is the subscriptions: each with its QoS and how many messages
@@ -769,6 +785,8 @@ func (a *app) streamView(c *ui.Context) {
 		})
 		return
 	}
+	// 按 seq 认行：丢掉最旧的、换订阅过滤时，正在看的那几条不挪位。
+	m.msgList.Key = func(row int) any { return shown[row].Seq }
 	ui.List(c, &m.msgList, len(shown), func(row int) {
 		msg := shown[row]
 		r := ui.Row(c).Gap(8).PaddingX(8).PaddingY(6).Radius(t.Radius).AlignItems(ui.Center)

@@ -290,8 +290,13 @@ func newConnSession(id string, cn connParams) *connSession {
 		newSubQoS: 1,
 		caseName:  "battery-report",
 		saveFile:  "battery.yaml",
+		msgList:   newMsgList(),
 	}
 }
+
+// newMsgList is the stream's list, at its newest message: 往上翻就停在那儿，
+// 翻回底部又接着跟。
+func newMsgList() ui.ListState { return ui.ListState{FollowEnd: true} }
 
 // newConnState is no connections yet: they come from the data directory's
 // workbench.yaml (attachConnStore), or the + beside 所有连接.
@@ -588,6 +593,7 @@ func (a *app) connectStart(s *connSession, now time.Time) {
 		// 消息从头开始，订阅表不：它是这条连接的，不是上一个地址的。
 		s.wantSubs = s.subTable()
 		s.stream = nil
+		s.msgList = newMsgList()
 		s.msgSel = 0
 		s.subFilter = ""
 		s.saving = false
@@ -1046,10 +1052,32 @@ func (s *connSession) startNaming() {
 
 func (s *connSession) cancelNaming() { s.naming, s.namingErr = false, "" }
 
-func (a *app) startNaming()  { a.conn.cur().startNaming() }
+func (a *app) startNaming() { a.conn.cur().startNaming() }
+
+// liveUnsaved reports whether s is connected with something its saved
+// connection does not have: 保存修改 is then offered beside the stream too.
+// 表单在断开后又改过的不算：那时连着的是旧参数，存它会盖掉表单存下的。
+func (m *connState) liveUnsaved(s *connSession) bool {
+	i := m.savedIndex(s.id)
+	return i >= 0 && s.form == s.liveForm && m.saved[i] != s.liveForm
+}
+
+// saveLive is the session's 「保存连接」 or 「保存修改」. A saved connection
+// has its name: only what new entries are called is asked, if there are any.
+func (a *app) saveLive() {
+	a.startNaming()
+	s := a.conn.cur()
+	if !a.conn.isSaved(s.id) {
+		return
+	}
+	if ep, cl := a.newParts(s.liveForm); !ep && !cl && a.willAllow(s.liveForm) == "" {
+		a.commitNaming()
+	}
+}
 func (a *app) cancelNaming() { a.conn.cur().cancelNaming() }
 
-// commitNaming saves the unsaved connection under the name typed.
+// commitNaming saves the connection shown: an unsaved one under the name
+// typed, a saved one under the name it has.
 //
 // 存的是连着的那份参数（liveForm），不是表单：表单可能编辑到一半又「返回
 // 消息流」了，那些改动还没连过，不该冒充这条能连上的连接存下来。
@@ -1064,6 +1092,9 @@ func (a *app) commitNaming() {
 		return
 	}
 	name := connName(s.namingDraft, refs.workbenchConn(nil).Title(cfg))
+	if i := m.savedIndex(s.id); i >= 0 {
+		name = m.saved[i].Name
+	}
 	if m.nameTaken(name, s.id) {
 		s.namingErr = msgDuplicateConn(name)
 		return

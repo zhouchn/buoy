@@ -124,7 +124,10 @@ func (a *app) catalogShow() {
 			}
 		}
 	case catClients:
-		if a.catalog.cl.open {
+		if e := &a.catalog.cl; e.open {
+			if cl, ok := cfg.Client(e.of); ok {
+				e.takeAllowed(cl)
+			}
 			return
 		}
 		if _, ok := cfg.Client(a.catalog.selClient); ok {
@@ -136,6 +139,31 @@ func (a *app) catalogShow() {
 			a.openClient(cfg.Clients[0].ID)
 		}
 	}
+}
+
+// catalogDirty reports whether either form holds edits not saved. 切分页、
+// 切到别的页都不丢表单，所以两边可能同时有没存的。
+func (a *app) catalogDirty() bool { return a.catalog.ep.changed() || a.catalog.cl.changed() }
+
+// leaveEndpoint runs apply, which replaces the endpoint form, after a yes
+// when that holds edits not saved.
+func (a *app) leaveEndpoint(apply func()) {
+	e := &a.catalog.ep
+	name := e.name
+	if name == "" {
+		name = msgNewEndpointName()
+	}
+	a.leaveForm(e.changed(), name, apply)
+}
+
+// leaveClient is the same for the client form.
+func (a *app) leaveClient(apply func()) {
+	e := &a.catalog.cl
+	name := e.name
+	if name == "" {
+		name = msgNewClientName()
+	}
+	a.leaveForm(e.changed(), name, apply)
 }
 
 // catalogEmpty is the page with nothing to show: what goes here, and the

@@ -142,6 +142,7 @@ func TestSaveAsEnvWritesRefsOnly(t *testing.T) {
 	a := wbApp(t, wbCfg())
 	s := a.conn.cur()
 	a.pickClient(s, "us-only")
+	connectedTo(a, s)
 	a.startSaveAsEnv(s)
 	s.saveEnv.name = "新美国"
 	if err := a.commitSaveAsEnv(s); err != nil {
@@ -234,6 +235,7 @@ func TestSaveAnonymousAsEnvListsNoClient(t *testing.T) {
 	s := a.conn.cur()
 	a.pickClient(s, "")
 	a.pickEndpoint(s, "ep-eu")
+	connectedTo(a, s)
 	a.startSaveAsEnv(s)
 	s.saveEnv.name = "欧洲匿名"
 	if err := a.commitSaveAsEnv(s); err != nil {

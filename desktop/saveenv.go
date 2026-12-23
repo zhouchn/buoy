@@ -35,17 +35,20 @@ type saveEnvDraft struct {
 // connection's.
 func (a *app) startSaveAsEnv(s *connSession) {
 	s.parts = partNames{}
-	s.saveEnv = saveEnvDraft{open: true, name: a.freeEnvName(connName(s.form.Name, a.connTitleOf(s.form)))}
+	s.saveEnv = saveEnvDraft{open: true, name: a.freeEnvName(connName(s.form.Name, a.connTitleOf(s.liveForm)))}
 }
 
 // commitSaveAsEnv saves s as a new environment — its endpoint and its client
 // as the only one (none when anonymous), nothing else — then shows it in
 // the matrix's drawer. What was typed becomes entries in the same write:
 // nothing is saved when it errors.
+//
+// 存的是连过的那份（liveForm），和保存连接一样：断开后改到一半的表单还没连过，
+// 不知道通不通，留在表单上。
 func (a *app) commitSaveAsEnv(s *connSession) error {
 	d := &s.saveEnv
 	fail := func(err error) error { d.err = err.Error(); return err }
-	cfg, refs, err := a.buildParts(s.form, s.parts)
+	cfg, refs, err := a.buildParts(s.liveForm, s.parts)
 	if err != nil {
 		return fail(err)
 	}
@@ -65,7 +68,7 @@ func (a *app) commitSaveAsEnv(s *connSession) error {
 	}
 	e.ID = config.NewEnvID(func(id string) bool { _, ok := cfg.Environment(id); return ok })
 	cfg.Environments = append(cfg.Environments, e)
-	if err := a.storeParts(s, s.form, cfg, refs); err != nil {
+	if err := a.storeParts(s, s.liveForm, cfg, refs); err != nil {
 		return fail(err)
 	}
 	s.saveEnv = saveEnvDraft{}
@@ -78,7 +81,7 @@ func (a *app) commitSaveAsEnv(s *connSession) error {
 // 表单上不给，还不知道通不通。For a session with an endpoint and
 // not an environment's as it is.
 func (a *app) saveEnvButton(c *ui.Context, s *connSession) {
-	if (s.fromEnv != "" && !a.partsEdited(s.form)) || !a.hasEndpoint(s.form) || s.saveEnv.open || !a.envsWritable() {
+	if (s.fromEnv != "" && !a.partsEdited(s.liveForm)) || !a.hasEndpoint(s.liveForm) || s.saveEnv.open || !a.envsWritable() {
 		return
 	}
 	if widget.Button(c.Key("mk-save-env"), a.t(), msgSaveAsEnv()).Tooltip(msgSaveAsEnvHint()).Clicked() {
@@ -99,7 +102,7 @@ func (a *app) saveEnvPanel(c *ui.Context, s *connSession) {
 		a.connRow(c, msgEnvName(), func() {
 			widget.TextInput(c.Key("se-name"), a.t(), &d.name).Grow(1).MinWidth(0).Label(msgEnvName())
 		})
-		a.partNameRows(c, "se", s.form, &s.parts)
+		a.partNameRows(c, "se", s.liveForm, &s.parts)
 		if d.err != "" {
 			ui.Text(c, d.err).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
 		}
