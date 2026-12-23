@@ -146,3 +146,55 @@ func TestEnvWithoutClientsRunsOnceAnonymous(t *testing.T) {
 		t.Fatalf("cases = %+v, want one anonymous pass", rep.Cases)
 	}
 }
+
+// 结果带上客户端当时的角色：归因按它分组，之后改角色不影响这份结果。
+func TestRunCarriesClientRole(t *testing.T) {
+	reqTopic, resTopic := "ps/req/r", "ps/res/r"
+	host, port := testbroker.Start(t)
+	startEchoForRun(t, host, port, reqTopic, resTopic, "5")
+	s := &suite.Suite{Cases: []suite.Case{caseWithRequiredSN("case-1", reqTopic, resTopic)}}
+	cfg := tcfg(config.Config{DefaultTimeoutMS: 5000, ClientIDPrefix: "buoy-test"}, makeTarget("tgt-a", host, port, false))
+	twoClients(cfg, true)
+	cfg.Clients[0].Role = "设备"
+
+	events := map[string]string{}
+	rep := (&Runner{Cfg: cfg}).Run(context.Background(), s, RunOptions{OnEvent: func(ev Event) {
+		if ev.Kind == CaseFinished {
+			events[ev.Client] = ev.Case.ClientRole
+		}
+	}})
+	want := map[string]string{"cl-tgt-a": "设备", "cl-b": ""}
+	if len(rep.Cases) != 2 || len(events) != 2 {
+		t.Fatalf("cases = %d, events = %d, want 2 and 2", len(rep.Cases), len(events))
+	}
+	for _, cr := range rep.Cases {
+		if cr.ClientRole != want[cr.Client] {
+			t.Errorf("%s: ClientRole = %q, want %q", cr.Client, cr.ClientRole, want[cr.Client])
+		}
+		if events[cr.Client] != want[cr.Client] {
+			t.Errorf("%s: 事件里的 ClientRole = %q, want %q", cr.Client, events[cr.Client], want[cr.Client])
+		}
+	}
+}
+
+func TestBlockedRunCarriesClientRole(t *testing.T) {
+	s := &suite.Suite{Cases: []suite.Case{makeCase("case-1", "a", "b", "{}", nil)}}
+	cfg := tcfg(config.Config{}, makeTarget("tgt-a", "h", 1, true))
+	twoClients(cfg, true)
+	cfg.Clients[0].Role = "设备"
+	rep := (&Runner{Cfg: cfg}).Run(context.Background(), s, RunOptions{})
+	if cr := rep.Cases[0]; cr.Status != Blocked || cr.ClientRole != "设备" {
+		t.Errorf("status = %s, ClientRole = %q, want blocked 设备", cr.Status, cr.ClientRole)
+	}
+}
+
+func TestPanicRunCarriesClientRole(t *testing.T) {
+	s := &suite.Suite{Cases: []suite.Case{makeCase("case-1", "a", "b", "{}", nil)}}
+	cfg := tcfg(config.Config{}, makeTarget("tgt-a", "h", 1, false))
+	twoClients(cfg, true)
+	cfg.Clients[0].Name, cfg.Clients[0].Role, cfg.Clients[0].Username = "甲", "设备", "u"
+	rep := (&Runner{Cfg: cfg, Passwords: panicPasswords{}}).Run(context.Background(), s, RunOptions{})
+	if cr := rep.Cases[0]; cr.Status != Error || cr.ClientName != "甲" || cr.ClientRole != "设备" {
+		t.Errorf("status = %s, client = %q, role = %q, want error 甲 设备", cr.Status, cr.ClientName, cr.ClientRole)
+	}
+}

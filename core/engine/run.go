@@ -59,12 +59,13 @@ func cellClients(t config.Environment) []string {
 	return t.Clients
 }
 
-// clientName is client id's name for results; "" for the anonymous run.
-func (r *Runner) clientName(id string) string {
+// clientLabels is client id's name and role for results; "" for the
+// anonymous run.
+func (r *Runner) clientLabels(id string) (name, role string) {
 	if c, ok := r.Cfg.Client(id); ok {
-		return c.DisplayName()
+		return c.DisplayName(), c.Role
 	}
-	return id
+	return id, ""
 }
 
 // Run executes the filtered cases against selected targets concurrently
@@ -131,6 +132,7 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 						},
 						Status: Error,
 					}
+					panicked.ClientName, panicked.ClientRole = r.clientLabels(currentClient)
 					runs = append(runs, panicked)
 					em.emit(Event{
 						Kind: CaseFinished, EnvID: t.ID,
@@ -159,7 +161,8 @@ func (r *Runner) Run(ctx context.Context, s *suite.Suite, o RunOptions) RunRepor
 					} else {
 						cr = r.runCase(ctx, t, c, clientID, em)
 					}
-					cr.Client, cr.ClientName = clientID, r.clientName(clientID)
+					cr.Client = clientID
+					cr.ClientName, cr.ClientRole = r.clientLabels(clientID)
 					runs = append(runs, cr)
 					em.emit(Event{
 						Kind: CaseFinished, EnvID: t.ID, CaseID: c.ID,

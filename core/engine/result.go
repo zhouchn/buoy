@@ -111,6 +111,9 @@ type CaseRun struct {
 	Client string
 	// ClientName 是客户端给人看的名字，和 EnvName 一样一路带到报告里。
 	ClientName string
+	// ClientRole 是客户端在这一轮的测试角色，空串是没设。归因按它分组；
+	// 之后在配置里改角色，不影响这份结果的结论。
+	ClientRole string
 	Connection ConnResult
 	Steps      []StepRun
 	Status     Status
