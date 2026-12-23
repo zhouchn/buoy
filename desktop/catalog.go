@@ -23,6 +23,7 @@ func msgNoClients() string       { return "还没有客户端" }
 func msgNoClientsHint() string {
 	return "客户端是登录 broker 的身份：用户名、密码、Client ID"
 }
+func msgSaved() string        { return "已保存" }
 func msgUsedBy() string       { return "被谁使用" }
 func msgUsedByNobody() string { return "还没有被使用" }
 
@@ -176,6 +177,20 @@ func (a *app) catalogEmpty(c *ui.Context, key, title, hint, label string, create
 			create()
 		}
 	})
+}
+
+// saveButton is a form's save button, 已保存 beside it once saved until the
+// next edit; it reports a click. 没改动时点不了，和环境抽屉、工作台一样；
+// 新条目（isNew）没改过也能存。
+func (a *app) saveButton(c *ui.Context, key, label string, isNew, edited bool, saved *bool) bool {
+	if edited {
+		*saved = false // 改过再改回去，也不再说刚存过
+	}
+	clicked := widget.PrimaryButton(c.Key(key), a.t(), label).Disabled(!isNew && !edited).Clicked()
+	if *saved {
+		ui.Text(c, msgSaved()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
+	}
+	return clicked
 }
 
 // usedByList draws who refers to the thing shown: one link per user, which

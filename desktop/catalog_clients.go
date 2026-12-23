@@ -81,6 +81,8 @@ type clientEditing struct {
 	sealed string
 	// orig is the fields as opened or last saved (keepOrig).
 	orig *clientEditing
+	// saved is whether it was just saved, not edited since.
+	saved bool
 }
 
 // keepOrig makes the fields as they are now what changed compares to.
@@ -107,7 +109,11 @@ func (e *clientEditing) takeAllowed(cl config.Client) {
 
 // changed reports whether the form holds edits not saved, an endpoint being
 // made inside it included.
-func (e *clientEditing) changed() bool {
+func (e *clientEditing) changed() bool { return e.edited() || e.open && e.newEP.changed() }
+
+// edited reports whether the client's own fields hold edits not saved: what
+// 保存客户端 would save. 里面正在新建的接入点有自己的保存按钮，不算在内。
+func (e *clientEditing) edited() bool {
 	o := e.orig
 	if !e.open || o == nil {
 		return false
@@ -120,7 +126,7 @@ func (e *clientEditing) changed() bool {
 	}
 	return e.name != o.name || e.role != o.role || (e.of == "" && e.idEdited) || e.d != o.d || e.pw != "" || e.clearPW ||
 		!maps.Equal(allows(e.allowed), allows(o.allowed)) ||
-		!slices.Equal(e.tags, o.tags) || !slices.Equal(e.params, o.params) || e.newEP.changed()
+		!slices.Equal(e.tags, o.tags) || !slices.Equal(e.params, o.params)
 }
 
 // clientList is the clients, by name. + starts a new one.
@@ -225,7 +231,7 @@ func (a *app) clientPage(c *ui.Context) {
 			}
 			a.clientForm(c, "cl", e)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if widget.PrimaryButton(c.Key("cl-save"), a.t(), msgSaveClient()).Clicked() {
+				if a.saveButton(c, "cl-save", msgSaveClient(), e.of == "", e.edited(), &e.saved) {
 					a.saveClient()
 				}
 				if e.of != "" {
@@ -446,6 +452,7 @@ func (a *app) saveClient() bool {
 	}
 	e.of, e.id, e.role, e.sealed, e.pw, e.clearPW = cl.ID, cl.ID, cl.Role, cl.Password, "", false
 	e.keepOrig()
+	e.saved = true
 	a.catalog.selClient = cl.ID
 	return true
 }

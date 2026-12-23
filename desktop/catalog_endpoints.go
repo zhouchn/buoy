@@ -93,6 +93,8 @@ type endpointEditing struct {
 	onSaved func(config.Endpoint)
 	// orig is the fields as opened or last saved (keepOrig).
 	orig *endpointEditing
+	// saved is whether it was just saved, not edited since.
+	saved bool
 }
 
 // keepOrig makes the fields as they are now what changed compares to.
@@ -293,7 +295,7 @@ func (a *app) endpointPage(c *ui.Context) {
 		ui.Column(c).Gap(12).MaxWidth(connFormW).Children(func() {
 			a.formCard(c, func() { a.endpointForm(c, "ep", e) })
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if widget.PrimaryButton(c.Key("ep-save"), a.t(), msgSaveEndpoint()).Clicked() {
+				if a.saveButton(c, "ep-save", msgSaveEndpoint(), e.of == "", e.changed(), &e.saved) {
 					a.saveEndpoint()
 				}
 				if e.of != "" {
@@ -405,6 +407,7 @@ func (a *app) commitEndpoint(e *endpointEditing) bool {
 	}
 	e.of = ep.ID
 	e.keepOrig()
+	e.saved = true
 	if e.onSaved != nil {
 		e.onSaved(ep)
 	}
