@@ -123,6 +123,8 @@ endpoints:
 
 ### 5.3 客户端 `config.Client`
 
+> 2026-12-23 修订：客户端多一个 `role`（测试角色），各环境里角色相同的客户端放在一起对比，见 [2026-12-23-client-role-compare-design.md](2026-12-23-client-role-compare-design.md)。
+
 ```yaml
 # clients.yaml
 clients:
