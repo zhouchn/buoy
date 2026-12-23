@@ -27,14 +27,8 @@ func msgCompareWait() string { return "跑完后给出对比结论" }
 func msgComparePeer(m report.Member) string {
 	return m.EnvName + " · " + statusText(m.Status) + " · " + m.ClientName
 }
-func msgCompareExcluded(e report.Excluded) string {
-	who := e.EnvName
-	if e.ClientName != "" {
-		who += " · " + e.ClientName
-	}
-	return who + "：" + e.Reason
-}
-func msgStepNumber(i int) string { return fmt.Sprintf("步骤 %d", i+1) }
+func msgCompareAbsent(e report.Excluded) string { return e.EnvName + "：" + e.Reason }
+func msgStepNumber(i int) string                { return fmt.Sprintf("步骤 %d", i+1) }
 
 // compareCardWidth is fixed, as the matrix's columns are: 宁可横着滚也不压扁。
 const compareCardWidth float32 = 200
@@ -77,14 +71,27 @@ func (a *app) comparePanel(c *ui.Context, rep reportView, m matrixModel, k cellK
 	if !ok {
 		return
 	}
+	// 没参与但跑过的（被阻塞、没跑到这一步）也是卡片：写明原因，点得过去——
+	// 连接失败的那个环境往往正是要看的。一格都没有的只写一行。
+	var cards, absent []report.Excluded
+	for _, p := range cmp.Members {
+		cards = append(cards, report.Excluded{Member: p})
+	}
+	for _, e := range cmp.Excluded {
+		if e.Status != "" {
+			cards = append(cards, e)
+		} else if a.runDone { // 没跑完时还说不准：那一格可能只是没轮到
+			absent = append(absent, e)
+		}
+	}
 	// 卡片和矩阵的列同一个顺序，不是谁先跑完谁在前。
-	place := func(p report.Member) int {
+	place := func(p report.Excluded) int {
 		if i := slices.Index(m.Cols, matrixCol{p.EnvID, p.Client}); i >= 0 {
 			return i
 		}
 		return len(m.Cols)
 	}
-	slices.SortStableFunc(cmp.Members, func(x, y report.Member) int { return place(x) - place(y) })
+	slices.SortStableFunc(cards, func(x, y report.Excluded) int { return place(x) - place(y) })
 
 	t := c.Theme()
 	meta := a.t().Text.Meta
@@ -98,17 +105,13 @@ func (a *app) comparePanel(c *ui.Context, rep reportView, m matrixModel, k cellK
 		}
 		ui.ScrollHorizontal(c).FillWidth().Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
-				for _, p := range cmp.Members {
+				for _, p := range cards {
 					a.compareCard(c, rep, k, p)
 				}
 			})
 		})
-		for _, e := range cmp.Excluded {
-			// 没跑完时「没有这个角色」还说不准：那一格可能只是没轮到。
-			if e.Status == "" && !a.runDone {
-				continue
-			}
-			ui.Text(c, msgCompareExcluded(e)).FontSize(meta).TextColor(t.TextMuted).Wrap()
+		for _, e := range absent {
+			ui.Text(c, msgCompareAbsent(e)).FontSize(meta).TextColor(t.TextMuted).Wrap()
 		}
 		if a.runDone && cmp.Caution != "" {
 			ui.Text(c, cmp.Caution).FontSize(meta).TextColor(t.TextMuted).Wrap()
@@ -116,16 +119,20 @@ func (a *app) comparePanel(c *ui.Context, rep reportView, m matrixModel, k cellK
 	})
 }
 
-// compareCard is one environment of the comparison with the cell at k;
-// clicking it selects its cell.
-func (a *app) compareCard(c *ui.Context, rep reportView, k cellKey, p report.Member) {
+// compareCard is one environment of the comparison with the cell at k, with
+// the reason when it took no part; clicking it selects its cell.
+func (a *app) compareCard(c *ui.Context, rep reportView, k cellKey, p report.Excluded) {
 	t := c.Theme()
 	meta := a.t().Text.Meta
 	to := matrixCol{p.EnvID, p.Client}.cell(k.CaseID)
-	label := msgComparePeer(p)
+	label := msgComparePeer(p.Member)
 	tip := label
-	if p.Detail != "" {
-		tip += "\n" + p.Detail
+	var notes []string
+	for _, s := range []string{p.Reason, p.Detail} {
+		if s != "" {
+			notes = append(notes, s)
+			tip += "\n" + s
+		}
 	}
 	card := ui.ButtonBase(c.Key("peer-"+p.EnvID+"/"+p.Client)).Width(compareCardWidth).Shrink(0).
 		Justify(ui.Start).AlignItems(ui.Start).PaddingX(10).PaddingY(8).
@@ -141,8 +148,8 @@ func (a *app) compareCard(c *ui.Context, rep reportView, k cellKey, p report.Mem
 				ui.Text(c, statusText(p.Status)).SingleLine().Shrink(0).TextColor(statusColor(a.t().Status, p.Status))
 			})
 			ui.Text(c, p.ClientName).SingleLine().FontSize(meta).TextColor(t.TextMuted)
-			if p.Detail != "" {
-				ui.Text(c, p.Detail).SingleLine().FontSize(meta).TextColor(t.TextMuted)
+			for _, s := range notes {
+				ui.Text(c, s).SingleLine().FontSize(meta).TextColor(t.TextMuted)
 			}
 		})
 	})

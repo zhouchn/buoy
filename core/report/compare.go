@@ -51,8 +51,9 @@ type Member struct {
 	Detail             string // why it did not pass, "" when it did
 }
 
-// Excluded is an environment that took no part, and why. One that has no
-// client of the role has an empty Client and Status.
+// Excluded is an environment that took no part, and why; its Status and
+// Detail are its case's. One that has no client of the role has an empty
+// Client and Status.
 type Excluded struct {
 	Member
 	Reason string
@@ -216,7 +217,7 @@ func Compare(runs []engine.CaseRun, sel Selection) (c Comparison, ok bool) {
 
 	present := map[string]bool{}
 	exclude := func(cr engine.CaseRun, why string) {
-		c.Excluded = append(c.Excluded, Excluded{memberOf(cr, cr.Status, ""), why})
+		c.Excluded = append(c.Excluded, Excluded{memberOf(cr, cr.Status, caseDetail(cr)), why})
 	}
 	if sel.StepIndex == ConnStep {
 		c.Members = connMembers(runs, g)

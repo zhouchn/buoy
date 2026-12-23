@@ -42,6 +42,9 @@ type API struct {
 	// cancel and runID are the run-in-progress state, guarded by mu.
 	cancel context.CancelFunc
 	runID  int64
+	// cancelled is set once run runID was cancelled: its report still lands,
+	// without conclusions across environments.
+	cancelled bool
 
 	// lastReport holds the most recent completed RunReport so that
 	// FailureReport can render a detail panel for any selection after the run.
@@ -84,6 +87,7 @@ func (a *API) setLibrary(lib *Library) {
 		a.cancel = nil
 	}
 	a.runID++
+	a.cancelled = false
 	a.lastReport, a.lastDivs = nil, nil
 	a.lib = lib
 	a.mu.Unlock()
@@ -106,6 +110,7 @@ func (a *API) launch(s *suite.Suite, opts engine.RunOptions, sink runSink) error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.runID++
+	a.cancelled = false
 	id := a.runID
 	a.cancel = cancel
 	// 上一轮的报告在这一刻作废。详情面板在运行途中就能打开，若把它留着，
@@ -120,11 +125,15 @@ func (a *API) launch(s *suite.Suite, opts engine.RunOptions, sink runSink) error
 	return nil
 }
 
-// Cancel stops the run in progress. Calling it when nothing is running, or
-// after the run has already finished, is a no-op.
+// Cancel stops the run in progress, and takes away its conclusions across
+// environments: 取消的一轮不下结论，一格失败可能只是因为被取消了。
+//
+// 引擎刚跑完、界面还没收到时按下的取消也算：使用者看到的是一轮被取消的
+// 运行，已经算好的结论要一起收回。
 func (a *API) Cancel() {
 	a.mu.Lock()
 	c := a.cancel
+	a.cancelled, a.lastDivs = true, nil
 	a.mu.Unlock()
 	if c != nil {
 		c()
@@ -218,6 +227,9 @@ func (a *API) setLastReport(id int64, rep *engine.RunReport) bool {
 	defer a.mu.Unlock()
 	if a.runID != id {
 		return false
+	}
+	if a.cancelled {
+		divs = nil
 	}
 	a.lastReport, a.lastDivs = rep, divs
 	return true

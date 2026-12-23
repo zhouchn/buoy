@@ -181,7 +181,7 @@ func TestSelectPeerWithoutStepClosesDetail(t *testing.T) {
 func TestExcludedReasonShown(t *testing.T) {
 	_, tt := compareApp(t, devicePair()[0], engine.CaseRun{EnvID: "beta", CaseID: "c1", Client: "cl-b",
 		ClientName: "设备 EU", ClientRole: "设备", Status: engine.Blocked, Connection: engine.ConnResult{Status: engine.Blocked}})
-	wantTexts(t, tt, "beta · 设备 EU：被阻塞，未参与", "可对比的环境不足两个，没有结论")
+	wantTexts(t, tt, "beta · 阻塞 · 设备 EU", "被阻塞，未参与", "可对比的环境不足两个，没有结论")
 }
 
 // 环境多到放不下时在自己里面横着滚，不能把「跑一轮」推出窗口。
@@ -196,4 +196,56 @@ func TestComparePanelScrollsNotClips(t *testing.T) {
 		t.Errorf("「跑一轮」被推出了窗口: %+v", r)
 	}
 	wantTexts(t, tt, "e8 · 通过 · 设备 e8")
+}
+
+// 取消的一轮不下结论，复制出的 Markdown 也不能下：没跑完的失败可能只是被
+// 取消的。不论报告是取消之后才到，还是已经到了、界面还没看见。
+func TestCancelledRunCopiesNoVerdict(t *testing.T) {
+	for _, reportFirst := range []bool{false, true} {
+		api := &API{}
+		rep := engine.RunReport{Cases: devicePair()}
+		if reportFirst {
+			injectReport(t, api, &rep)
+			api.Cancel()
+		} else {
+			api.Cancel()
+			injectReport(t, api, &rep)
+		}
+		md, err := api.FailureReport("beta", "c1", "cl-b", 0)
+		if err != nil {
+			t.Fatalf("取消后已完成的格子仍应能复制: %v", err)
+		}
+		if strings.Contains(md, report.CrossTargetLabel()) {
+			t.Errorf("报告先到 = %v：取消的一轮不该有跨环境结论:\n%s", reportFirst, md)
+		}
+	}
+}
+
+// 取消只管那一轮：下一份数据的报告照常有结论。
+func TestCancelDoesNotSilenceLaterReports(t *testing.T) {
+	api := &API{}
+	api.Cancel()
+	api.setLibrary(matrixLibrary(t))
+	rep := engine.RunReport{Cases: devicePair()}
+	injectReport(t, api, &rep)
+	if md, err := api.FailureReport("beta", "c1", "cl-b", 0); err != nil || !strings.Contains(md, report.CrossTargetLabel()) {
+		t.Errorf("err = %v, md = %s", err, md)
+	}
+}
+
+// 看着某一步时，连接失败的环境说得出它是错误，也点得过去；它没有这一步，
+// 详情就关掉。
+func TestClickExcludedCardClosesDetail(t *testing.T) {
+	down := compareRun("beta", "cl-b", "设备 EU", "设备", engine.Error)
+	down.Steps, down.Connection = nil, engine.ConnResult{Status: engine.Error, Error: "连不上"}
+	a, tt := compareApp(t, devicePair()[0], down)
+	a.selectedSeg = &selectedSegment{Cell: *a.selectedCell, StepIndex: 0}
+	tt.Frame()
+	wantTexts(t, tt, "没跑到这一步，未参与")
+	if err := tt.Click("beta · 错误 · 设备 EU"); err != nil {
+		t.Fatal(err)
+	}
+	if *a.selectedCell != runCell(down) || a.selectedSeg != nil {
+		t.Errorf("cell = %+v, seg = %+v", a.selectedCell, a.selectedSeg)
+	}
 }
