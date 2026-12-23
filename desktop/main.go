@@ -14,7 +14,7 @@ func main() {
 
 	a := &app{section: "reports", api: api, mock: newMockState(), conn: newConnState()}
 	a.reload()
-	// reload 已经把旧位置的东西搬好了；从这里起 mygo 写的文件也落进数据目录。
+	// 从这里起 mygo 写的文件（窗口位置等）也落进数据目录。
 	useDataDir(a.lib.Dir)
 	// 侧栏宽度这类窗口摆法在退出时存、启动时读，和 mygo 自己记窗口位置
 	// 尺寸是同一个时机：拖动途中每一帧都写盘没有必要。

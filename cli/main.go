@@ -130,11 +130,7 @@ func configPath(given string, stderr io.Writer) string {
 	if given != "" {
 		return given
 	}
-	dir, notes := config.OpenDataDir()
-	for _, n := range notes {
-		fmt.Fprintln(stderr, n)
-	}
-	path := filepath.Join(dir, config.EnvironmentsFile)
+	path := filepath.Join(config.DataDir(), config.EnvironmentsFile)
 	if cwd, err := filepath.Abs(config.EnvironmentsFile); err == nil {
 		if abs, err := filepath.Abs(path); err == nil && abs != cwd {
 			if _, err := os.Stat(cwd); err == nil {

@@ -133,21 +133,6 @@ func TestRunPrintsParamSetWarnings(t *testing.T) {
 	}
 }
 
-func TestRunLegacyTargetsFile(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, dir, "targets.yaml", "targets: []\n")
-	suite := writeFile(t, dir, "suite.yaml", suiteYAML("x", "y"))
-
-	var stdout, stderr bytes.Buffer
-	code := run([]string{"run", suite, "--config", dir + "/environments.yaml"}, &stdout, &stderr)
-	if code != exitUsageError {
-		t.Errorf("退出码 %d，want %d", code, exitUsageError)
-	}
-	if !strings.Contains(stderr.String(), "environments.yaml") || !strings.Contains(stderr.String(), "targets.yaml") {
-		t.Errorf("stderr 应说明改名:\n%s", stderr.String())
-	}
-}
-
 func TestRunHeaderCountsApplicableCells(t *testing.T) {
 	host, port := testbroker.Start(t)
 	startEcho(t, host, port, "hc/req", "hc/res")

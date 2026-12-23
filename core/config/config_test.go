@@ -1,8 +1,6 @@
 package config
 
 import (
-	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,18 +23,6 @@ func TestLoadEnvironments(t *testing.T) {
 	}
 	if c.EnvEndpoint(a).Tags["region"] != "中国" {
 		t.Errorf("tgt-a 的区域应来自接入点 tag")
-	}
-}
-
-func TestLoadLegacyTargetsFile(t *testing.T) {
-	_, err := LoadDir("testdata/legacy")
-	if !errors.Is(err, ErrLegacyTargetsFile) {
-		t.Fatalf("err = %v, want ErrLegacyTargetsFile", err)
-	}
-	for _, s := range []string{"targets.yaml", "environments.yaml"} {
-		if !strings.Contains(err.Error(), s) {
-			t.Errorf("错误信息应当提到 %s: %s", s, err)
-		}
 	}
 }
 
@@ -132,22 +118,6 @@ func containsHan(s string) bool {
 		}
 	}
 	return false
-}
-
-func TestLegacyTargetsMessageNamesOldSyntax(t *testing.T) {
-	_, err := LoadDir("testdata/legacy")
-	msg := err.Error()
-	for _, s := range []string{"{{inputs.x}}", "{{env.x}}", "{{params.x}}", "testdata/legacy"} {
-		if !strings.Contains(msg, s) {
-			t.Errorf("错误信息应包含 %q: %s", s, msg)
-		}
-	}
-	if strings.Count(msg, "已改名为") != 1 {
-		t.Errorf("「已改名为」重复了: %s", msg)
-	}
-	if !filepath.IsAbs(strings.SplitN(msg, " ", 2)[0]) {
-		t.Errorf("目录应当是绝对路径: %s", msg)
-	}
 }
 
 // 界面上只认名字：两个环境同名，列头、报告、--env 都分不开它们。

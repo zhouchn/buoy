@@ -180,8 +180,7 @@ func (a *app) windowControlsBand(c *ui.Context) {
 // forgotten clearing line can never let results computed against the old
 // files bleed into the view of the new ones.
 func (a *app) reload() {
-	// 每次载入都走一遍：搬过之后新目录有数据，再走就什么都不做。
-	dir, notes := config.OpenDataDir()
+	dir := config.DataDir()
 	lib, warnings, err := LoadLibrary(dir)
 	if err != nil {
 		// Total failure (e.g. environments.yaml unreadable): enter the interface
@@ -191,7 +190,6 @@ func (a *app) reload() {
 		lib = &Library{Dir: dir, ParamSetsErr: err, PlansErr: err, WorkbenchErr: err}
 		warnings = []string{err.Error()}
 	}
-	warnings = append(notes, warnings...)
 	if a.api != nil {
 		// 重新载入会取消并取代还在跑的那一轮：它打的是旧文件里的环境与用例，
 		// 界面却已经换成了新的。取消与代次推进都在 setLibrary 里，和 a.lib

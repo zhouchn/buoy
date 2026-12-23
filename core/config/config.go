@@ -42,10 +42,6 @@ func msgClientNotAllowed(client, endpoint, where string) string {
 
 func msgWhereEnv(env string) string { return "环境 " + env }
 
-func msgLegacyTargetsFile(dir string) string {
-	return fmt.Sprintf("%s 里只有 targets.yaml：它已改名为 environments.yaml，broker 改写在 connect 下，vars 改为 params，用例里的 {{inputs.x}} 与 {{env.x}} 都改为 {{params.x}}", dir)
-}
-
 func msgEmptyEnvID(index int) string {
 	return fmt.Sprintf("第 %d 个环境缺少 id，请给每一格填一个唯一的 id", index)
 }
@@ -204,36 +200,11 @@ var validProtocols = map[string]bool{
 // EnvironmentsFile is the file a workspace keeps its environments in.
 const EnvironmentsFile = "environments.yaml"
 
-// legacyTargetsFile is what EnvironmentsFile was called before 2026-11-24.
-const legacyTargetsFile = "targets.yaml"
-
-// ErrLegacyTargetsFile reports a workspace that still has only the old
-// targets.yaml. 它不能被当成「没有环境」打开：那样用户看到的是一个空矩阵，
-// 而不是「文件改名了」。
-var ErrLegacyTargetsFile = errors.New("legacy targets.yaml")
-
-// legacyTargetsError is ErrLegacyTargetsFile with the directory it was found
-// in. Its text is the whole user-facing message; errors.Is still matches the
-// sentinel.
-type legacyTargetsError struct{ dir string }
-
-func (e legacyTargetsError) Error() string        { return msgLegacyTargetsFile(e.dir) }
-func (e legacyTargetsError) Is(target error) bool { return target == ErrLegacyTargetsFile }
-
 // LoadDir loads the endpoints, clients and environments in dir and checks
 // them together. A directory with none of them has nothing yet, which is not
-// an error; one that has only targets.yaml gets ErrLegacyTargetsFile.
+// an error.
 func LoadDir(dir string) (*Config, error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		abs = dir
-	}
 	path := filepath.Join(dir, EnvironmentsFile)
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		if _, err := os.Stat(filepath.Join(dir, legacyTargetsFile)); err == nil {
-			return nil, legacyTargetsError{dir: abs}
-		}
-	}
 
 	var cfg Config
 	data, err := os.ReadFile(path)

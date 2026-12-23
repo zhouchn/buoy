@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,21 +8,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/paramset"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/core/suite"
 )
-
-func TestLoadLibraryLegacyTargets(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "targets.yaml"), "targets: []\n")
-	_, _, err := LoadLibrary(dir)
-	if !errors.Is(err, config.ErrLegacyTargetsFile) {
-		t.Fatalf("err = %v, want ErrLegacyTargetsFile", err)
-	}
-}
 
 // 拼错的键不进载入警告（那会挂在每一页顶上、改了也不消失），而是在参数集
 // 表格里那一行实时标出来；载入警告只留引用了不存在环境这一类。
