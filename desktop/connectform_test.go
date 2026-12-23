@@ -96,7 +96,7 @@ func TestConnectFormShowsTLSOnlyWhenSecure(t *testing.T) {
 	}{{config.TransportMQTT, false}, {config.TransportMQTTS, true}} {
 		a := &app{}
 		d := draftOfConnect(config.ConnectParams{Transport: tc.transport, Host: "h", Port: 1, Protocol: "5"})
-		var open connGroups
+		var open connGroup
 		tt := ui.NewTester(func(c *ui.Context) {
 			cf := a.connectForm(c, "t", &d, &open, false, "")
 			cf.address()
@@ -157,7 +157,7 @@ func TestSwitchingAwayFromTLSWarns(t *testing.T) {
 	a := &app{}
 	d := draftOfConnect(config.ConnectParams{Transport: config.TransportMQTTS, Host: "h", Port: 8883, Protocol: "5",
 		TLS: &config.TLSParams{CAFile: "/ca.pem"}})
-	var open connGroups
+	var open connGroup
 	tt := ui.NewTester(func(c *ui.Context) {
 		cf := a.connectForm(c, "t", &d, &open, false, "")
 		cf.address()
@@ -191,14 +191,16 @@ func TestSwitchingAwayFromTLSWarns(t *testing.T) {
 func TestConnectFormDefaultsSitInTheirInputs(t *testing.T) {
 	d := draftOfConnect(config.ConnectParams{Host: "h", Port: 8883, Protocol: "5"})
 	d.transport = 1 // mqtts：TLS 一组出来
-	open := connGroups{tls: true, session: true, will: true, props: true}
 	a := &app{}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).Fill().Children(func() {
-			cf := a.connectForm(c, "f", &d, &open, false, "")
-			cf.address()
-			cf.identity()
-			cf.advanced()
+			for g := groupTLS; g <= groupProps; g++ {
+				open := g
+				cf := a.connectForm(c, "f"+itoa(int(g)), &d, &open, false, "")
+				cf.address()
+				cf.identity()
+				cf.advanced()
+			}
 		})
 	}, 900, 3000)
 	// 框里的淡字测不到（Tester 只给画出来的字），测的是框外：说明在，单位后面

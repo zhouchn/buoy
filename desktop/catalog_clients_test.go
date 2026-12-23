@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
 )
@@ -192,5 +194,22 @@ func TestClientParamsRoundTrip(t *testing.T) {
 	}
 	if disk, _ := config.LoadDir(a.lib.Dir); !maps.Equal(disk.Clients[0].Params, want) {
 		t.Errorf("拒绝时不该写文件: %v", disk.Clients[0].Params)
+	}
+}
+
+// 连接信息页用同一排设置组按钮：设过什么写在按钮上，点一次就能改。
+func TestClientFormOpensGroupInOneClick(t *testing.T) {
+	a := wbPwApp(t)
+	a.mock = newMockState()
+	tt := ui.NewTester(a.view, 1000, 1400)
+	a.showClient("dev")
+	a.catalog.cl.d.willTopic = "lwt"
+	tt.Frame()
+	if err := tt.Click(msgGroupSet("遗嘱")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Will Delay") {
+		t.Errorf("点一次没看到遗嘱的设置: %q", tt.Texts())
 	}
 }

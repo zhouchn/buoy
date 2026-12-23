@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -325,30 +326,65 @@ func (d connDraft) droppedOnSave() string {
 	return ""
 }
 
-// connGroups is which folded groups of the connect form are open. It lives
-// with whoever owns the form (an environment's edit, a connection's
-// session), not in connDraft: opening a group changes nothing to save.
-type connGroups struct{ tls, session, will, props bool }
+// connGroup is a group of a client's less used settings.
+type connGroup int
+
+const (
+	groupNone connGroup = iota
+	groupTLS
+	groupSession
+	groupWill
+	groupProps
+)
+
+// name is what the group's button says.
+func (g connGroup) name() string {
+	return [...]string{"", "证书", "会话", "遗嘱", "属性"}[g]
+}
+
+// set reports whether d has anything set in the group.
+func (g connGroup) set(d connDraft) bool {
+	switch g {
+	case groupTLS:
+		return d.certFile+d.keyFile != ""
+	case groupSession:
+		return d.keepAlive+d.expiry+d.receiveMax+d.maxPacket+d.topicAliasMax != "" ||
+			!d.clean || d.reqResponse || !d.reqProblem
+	case groupWill:
+		return strings.TrimSpace(d.willTopic+d.willPayload) != ""
+	case groupProps:
+		return strings.TrimSpace(d.userProps) != ""
+	}
+	return false
+}
+
+// label is the button's text: the name, and whether anything is set.
+func (g connGroup) label(d connDraft) string {
+	if g.set(d) {
+		return msgGroupSet(g.name())
+	}
+	return g.name()
+}
 
 // reveal opens the group holding the input keyed field: an error outlined
-// inside a folded group is an outline nobody sees.
-func (g *connGroups) reveal(field string) {
+// in a closed group is an outline nobody sees.
+func (g *connGroup) reveal(field string) {
 	switch {
 	case strings.HasPrefix(field, "tlsOptions."):
-		g.tls = true
+		*g = groupTLS
 	case strings.HasPrefix(field, "session."):
-		g.session = true
+		*g = groupSession
 	case strings.HasPrefix(field, "will."):
-		g.will = true
+		*g = groupWill
 	case strings.HasPrefix(field, "v5."):
-		g.props = true
+		*g = groupProps
 	}
 }
 
 // connectForm starts the connect params form over d; errField is
 // the field to outline red. An endpoint's form draws address; a client's
 // draws identity, then its own rows (the password), then advanced.
-func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGroups, disabled bool, errField string) connectForm {
+func (a *app) connectForm(c *ui.Context, key string, d *connDraft, open *connGroup, disabled bool, errField string) connectForm {
 	return connectForm{a: a, c: c, key: key, d: d, open: open, disabled: disabled, errField: errField}
 }
 
@@ -361,7 +397,7 @@ type connectForm struct {
 	c        *ui.Context
 	key      string
 	d        *connDraft
-	open     *connGroups
+	open     *connGroup
 	disabled bool
 	errField string
 }
@@ -438,92 +474,93 @@ func (f connectForm) identity() {
 	})
 }
 
-// advanced draws a client's folded groups: certificate pair (mutual TLS,
-// used on mqtts and wss endpoints), session, will, MQTT 5 properties.
+// advanced draws a client's less used settings: one row of buttons, one per
+// group, and below it the rows of the group that is open. 多数连接用不到这些，
+// 平时只占一行；要改时点一次就到，设过的组在按钮上写明。
+//
+// 不用折叠标题：四个标题各占一行，表单太长；外面再套一层「更多设置」又要点
+// 两次才改得到。
 func (f connectForm) advanced() {
-	a, c, d, k, disabled, open, key := f.a, f.c, f.d, f.k, f.disabled, f.open, f.key
+	a, c := f.a, f.c
+	groups := []connGroup{groupTLS, groupSession, groupWill}
+	if envProtocols[f.d.protocol] == "5" {
+		groups = append(groups, groupProps)
+	}
+	a.connRow(c, msgMore(), func() {
+		for _, g := range groups {
+			on := *f.open == g
+			was := on
+			a.flagChip(c, f.key+"-adv-"+itoa(int(g)), &on, g.label(*f.d)).Border(1, c.Theme().Border)
+			if on != was {
+				*f.open = groupNone
+				if on {
+					*f.open = g
+				}
+			}
+		}
+	})
+	if slices.Contains(groups, *f.open) {
+		f.group(*f.open)
+	}
+}
+
+// group draws the rows of group g: certificate pair (mutual TLS, used on
+// mqtts and wss endpoints), session, will, or MQTT 5 properties.
+func (f connectForm) group(g connGroup) {
+	a, c, d, k, disabled, key := f.a, f.c, f.d, f.k, f.disabled, f.key
 	rows := f.rows()
 	v5 := envProtocols[d.protocol] == "5"
-	ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
-		cert := "双向 TLS 证书"
-		if strings.TrimSpace(d.certFile) == "" {
-			cert += " · 未设置"
-		}
-		ui.Divider(c)
-		ui.Collapsible(k("adv-tls"), cert, &open.tls, func() {
-			a.connGroup(c, func() {
-				rows.text(k("cert"), "客户端证书", &d.certFile, "双向认证时填", "tlsOptions.certFile")
-				rows.text(k("key"), "客户端私钥", &d.keyFile, "", "tlsOptions.keyFile")
-				// 格式说明不是默认值，不进框：两个文件都一样，写一次。
-				rows.note(msgCertPathNote())
-			})
-		})
-
+	switch g {
+	case groupTLS:
+		rows.text(k("cert"), "客户端证书", &d.certFile, "双向认证时填", "tlsOptions.certFile")
+		rows.text(k("key"), "客户端私钥", &d.keyFile, "", "tlsOptions.keyFile")
+		// 格式说明不是默认值，不进框：两个文件都一样，写一次。
+		rows.note(msgCertPathNote())
+	case groupSession:
 		clean := "Clean Session"
 		if v5 {
 			clean = "Clean Start"
 		}
-		ui.Divider(c)
-		ui.Collapsible(k("adv-session"), "会话", &open.session, func() {
-			a.connGroup(c, func() {
-				rows.number(k("keepalive"), "Keep Alive", &d.keepAlive, "秒", strconv.Itoa(config.DefaultKeepAliveSec), "session.keepAliveSec")
-				a.connRow(c, clean, func() {
-					ui.Checkbox(k("clean"), &d.clean, "连接时丢弃旧会话").Disabled(disabled)
-				})
-				if v5 {
-					rows.number(k("sexp"), "Session Expiry", &d.expiry, "秒", "断开即结束", "session.expirySec")
-					rows.number(k("rmax"), "Receive Max", &d.receiveMax, "", "", "session.receiveMax")
-					rows.number(k("pmax"), "Max Packet", &d.maxPacket, "字节", "不限", "session.maxPacketSize")
-					rows.number(k("alias"), "Topic Alias Max", &d.topicAliasMax, "", "", "session.topicAliasMax")
-					a.connRow(c, "", func() {
-						ui.Checkbox(k("reqresp"), &d.reqResponse, "请求响应信息").Disabled(disabled)
-						ui.Checkbox(k("reqprob"), &d.reqProblem, "请求问题信息").Disabled(disabled)
-					})
-				}
-			})
+		rows.number(k("keepalive"), "Keep Alive", &d.keepAlive, "秒", strconv.Itoa(config.DefaultKeepAliveSec), "session.keepAliveSec")
+		a.connRow(c, clean, func() {
+			ui.Checkbox(k("clean"), &d.clean, "连接时丢弃旧会话").Disabled(disabled)
 		})
-
-		will := "遗嘱"
-		if strings.TrimSpace(d.willTopic) == "" {
-			will += " · 未设置"
-		}
-		ui.Divider(c)
-		ui.Collapsible(k("adv-will"), will, &open.will, func() {
-			a.connGroup(c, func() {
-				rows.text(k("will-topic"), "主题", &d.willTopic, msgDefault("不设遗嘱"), "will.topic")
-				a.connRow(c, "内容", func() {
-					widget.TextArea(k("will-body"), a.t(), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
-						Font("monospace").Disabled(disabled)
-				})
-				a.connRow(c, "QoS", func() {
-					a.qosPicker(c, key+"-will-qos", &d.willQoS)
-					ui.Checkbox(k("will-retain"), &d.willRetain, "retain").Disabled(disabled)
-				})
-				if v5 {
-					rows.number(k("will-delay"), "Will Delay", &d.willDelay, "秒", "", "will.delaySec")
-					rows.number(k("will-exp"), "消息过期", &d.willExpiry, "秒", "不过期", "will.expirySec")
-					rows.text(k("will-ct"), "Content-Type", &d.willContentType, "application/json", "will.contentType")
-					rows.text(k("will-rt"), "Response Topic", &d.willResponse, "", "will.responseTopic")
-					rows.text(k("will-cd"), "Correlation", &d.willCorrel, "", "will.correlationData")
-					a.connRow(c, "", func() {
-						ui.Checkbox(k("will-utf8"), &d.willUTF8, "内容是 UTF-8 文本").Disabled(disabled)
-					})
-				}
-			})
-		})
-
 		if v5 {
-			ui.Divider(c)
-			ui.Collapsible(k("adv-props"), "属性", &open.props, func() {
-				a.connGroup(c, func() {
-					a.connRow(c, "User Properties", func() {
-						widget.TextArea(k("uprops"), a.t(), &d.userProps).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
-							Font("monospace").Placeholder("每行一个 key=value").Disabled(disabled)
-					})
-				})
+			rows.number(k("sexp"), "Session Expiry", &d.expiry, "秒", "断开即结束", "session.expirySec")
+			rows.number(k("rmax"), "Receive Max", &d.receiveMax, "", "", "session.receiveMax")
+			rows.number(k("pmax"), "Max Packet", &d.maxPacket, "字节", "不限", "session.maxPacketSize")
+			rows.number(k("alias"), "Topic Alias Max", &d.topicAliasMax, "", "", "session.topicAliasMax")
+			a.connRow(c, "", func() {
+				ui.Checkbox(k("reqresp"), &d.reqResponse, "请求响应信息").Disabled(disabled)
+				ui.Checkbox(k("reqprob"), &d.reqProblem, "请求问题信息").Disabled(disabled)
 			})
 		}
-	})
+	case groupWill:
+		rows.text(k("will-topic"), "主题", &d.willTopic, msgDefault("不设遗嘱"), "will.topic")
+		a.connRow(c, "内容", func() {
+			widget.TextArea(k("will-body"), a.t(), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
+				Font("monospace").Disabled(disabled)
+		})
+		a.connRow(c, "QoS", func() {
+			a.qosPicker(c, key+"-will-qos", &d.willQoS)
+			ui.Checkbox(k("will-retain"), &d.willRetain, "retain").Disabled(disabled)
+		})
+		if v5 {
+			rows.number(k("will-delay"), "Will Delay", &d.willDelay, "秒", "", "will.delaySec")
+			rows.number(k("will-exp"), "消息过期", &d.willExpiry, "秒", "不过期", "will.expirySec")
+			rows.text(k("will-ct"), "Content-Type", &d.willContentType, "application/json", "will.contentType")
+			rows.text(k("will-rt"), "Response Topic", &d.willResponse, "", "will.responseTopic")
+			rows.text(k("will-cd"), "Correlation", &d.willCorrel, "", "will.correlationData")
+			a.connRow(c, "", func() {
+				ui.Checkbox(k("will-utf8"), &d.willUTF8, "内容是 UTF-8 文本").Disabled(disabled)
+			})
+		}
+	case groupProps:
+		a.connRow(c, "User Properties", func() {
+			widget.TextArea(k("uprops"), a.t(), &d.userProps).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
+				Font("monospace").Placeholder("每行一个 key=value").Disabled(disabled)
+		})
+	}
 }
 
 // formRows draws the labelled rows of the connect form: one form's

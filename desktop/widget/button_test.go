@@ -56,3 +56,38 @@ func TestIconButtonIsASquareNamedByItsLabel(t *testing.T) {
 		t.Error("点了没反应")
 	}
 }
+
+// TextButton 的字要画得出来：QuietButton 的 label 只是名字，按文字查找的测试
+// 看不出它没画，所以查像素。
+func TestTextButtonDrawsItsLabel(t *testing.T) {
+	tok := theme.For(false, ui.Preferences{})
+	inked := func(quiet bool) bool {
+		tt := ui.NewTester(func(c *ui.Context) {
+			c.SetTheme(tok.UI)
+			ui.Row(c).Children(func() {
+				if quiet {
+					QuietButton(c, tok, "还原").Size(60, 24)
+				} else {
+					TextButton(c, tok, "还原").Size(60, 24)
+				}
+			})
+		}, 120, 60)
+		tt.Frame()
+		img := tt.Image()
+		bg := img.RGBAAt(img.Rect.Max.X-1, img.Rect.Max.Y-1)
+		for y := 0; y < 24; y++ {
+			for x := 0; x < 60; x++ {
+				if img.RGBAAt(x, y) != bg {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if inked(true) {
+		t.Fatal("前置条件不成立：QuietButton 自己不该画字")
+	}
+	if !inked(false) {
+		t.Error("TextButton 没把字画出来")
+	}
+}

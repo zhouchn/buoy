@@ -118,39 +118,6 @@ func (a *app) card(c *ui.Context, e ui.Element) ui.Element {
 	return e.Background(a.t().Panel).Radius(c.Theme().Radius).Border(1, c.Theme().Border)
 }
 
-// segmented is a segmented control in the app's look: a sunken track, the
-// chosen segment raised out of it in the control face, its text full
-// strength and the others muted.
-//
-// 不用 ui.Segmented 的样子：它的轨道是控件面色（白）、选中段是按下色（浅灰），
-// 两者在这套配色里只差几个色阶，「MQTT 3.1.1 | MQTT 5」看不出选的是哪个。
-// 方向也反了——选中的应该浮起来，不是陷下去。
-func (a *app) segmented(c *ui.Context, selected *int, labels ...string) ui.Element {
-	t := c.Theme()
-	parts := ui.SegmentedBase(c, selected, len(labels))
-	tok := a.t()
-	track := parts.Track.Padding(2).Gap(2).Radius(t.Radius).Background(tok.Fill.Well)
-	track.Children(func() {
-		for i, label := range labels {
-			seg := parts.Segment(i).PaddingX(tok.Control.Segment.X).PaddingY(tok.Control.Segment.Y).Radius(tok.Radius.Inner)
-			on := i == *selected
-			switch {
-			case on:
-				seg.Background(t.Surface).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.14))
-			case seg.Hovered():
-				seg.Background(tok.Fill.Hover)
-			}
-			seg.Children(func() {
-				txt := ui.Text(c, label).SingleLine()
-				if !on {
-					txt.TextColor(t.TextMuted)
-				}
-			})
-		}
-	})
-	return track
-}
-
 // windowControlsBand 是侧栏最上面那条空带，让开窗口按钮（macOS 的红绿灯）
 // 和钉在它们右边的显示/隐藏侧栏按钮。
 //

@@ -12,11 +12,15 @@ import (
 	"github.com/morn/buoy/core/fsutil"
 )
 
-// uiPrefs is how the user arranged the app: the sidebar width and, kept for
-// mygo by StateKey, each window's position and size.
+// uiPrefs is how the user arranged the app: the sidebar width, how the
+// endpoint list is grouped (EndpointGroupBy is a tag, "" the workspace's;
+// EndpointsFlat is 不分组) and, kept for mygo by StateKey, each window's
+// position and size.
 type uiPrefs struct {
-	SidebarWidth float32                     `json:"sidebarWidth,omitempty"`
-	Windows      map[string]mygo.WindowState `json:"windows,omitempty"`
+	SidebarWidth    float32                     `json:"sidebarWidth,omitempty"`
+	EndpointGroupBy string                      `json:"endpointGroupBy,omitempty"`
+	EndpointsFlat   bool                        `json:"endpointsFlat,omitempty"`
+	Windows         map[string]mygo.WindowState `json:"windows,omitempty"`
 }
 
 // prefsFile is where uiPrefs is kept, in the data directory.
@@ -52,11 +56,13 @@ func (s *prefsStore) prefs() uiPrefs {
 	return s.p
 }
 
-// saveSidebarWidth remembers w and writes the file.
-func (s *prefsStore) saveSidebarWidth(w float32) error {
+// save remembers p, all but its windows, and writes the file: 窗口位置由
+// mygo 经 SaveWindowStates 交来，这里不碰。
+func (s *prefsStore) save(p uiPrefs) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.p.SidebarWidth = w
+	p.Windows = s.p.Windows
+	s.p = p
 	return s.write()
 }
 
@@ -91,4 +97,10 @@ func (s *prefsStore) write() error {
 // applyPrefs takes what was remembered.
 func (a *app) applyPrefs(p uiPrefs) {
 	a.sidebarWidth = clampSidebar(p.SidebarWidth)
+	a.catalog.groupKey, a.catalog.flat = p.EndpointGroupBy, p.EndpointsFlat
+}
+
+// currentPrefs is what to remember: applyPrefs the other way round.
+func (a *app) currentPrefs() uiPrefs {
+	return uiPrefs{SidebarWidth: a.sidebarW(), EndpointGroupBy: a.catalog.groupKey, EndpointsFlat: a.catalog.flat}
 }

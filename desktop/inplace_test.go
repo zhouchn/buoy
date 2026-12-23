@@ -119,7 +119,7 @@ func TestInPlaceEditLeftEmptyKeepsTheName(t *testing.T) {
 			tt.TypeKey(ui.Cmd, ui.KeyA, "")
 			tt.Key(0, ui.KeyBackspace)
 			tt.Frame()
-			tt.Click("自动重连")
+			tt.Click("传输")
 		}},
 		{"只剩空格回车", func(tt *ui.Tester) {
 			tt.TypeKey(ui.Cmd, ui.KeyA, "")

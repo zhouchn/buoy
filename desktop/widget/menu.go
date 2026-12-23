@@ -50,11 +50,14 @@ func (m *MenuState) Highlighted() int { return m.hi }
 
 // MenuItem is one item of a menu. A Danger item (删除) is set apart by a
 // line above it and drawn in the danger color: it cannot be undone.
-// SepAbove sets an item apart so too (另一组). Checked shows a ✓; a
+// SepAbove sets an item apart so too (另一组). Heading, when set, is small
+// print above the item naming the group it starts (分组方式): 不是一项，选不
+// 中，方向键也不停。Checked shows a ✓; a
 // Disabled item shows, muted, and cannot be chosen. Do runs when it is
 // chosen.
 type MenuItem struct {
 	Key, Label string
+	Heading    string
 	Danger     bool
 	SepAbove   bool
 	Checked    bool
@@ -111,6 +114,10 @@ func MenuPopover(c *ui.Context, tok *theme.Tokens, m *MenuState, id string, anch
 			for i, e := range items {
 				if (e.Danger || e.SepAbove) && i > 0 {
 					ui.Column(c).Height(1).MarginY(ms.SepY).MarginX(ms.Item.X).Background(t.Border).Shrink(0)
+				}
+				if e.Heading != "" {
+					ui.Text(c, e.Heading).FontSize(tok.Text.Meta).TextColor(t.TextMuted).SingleLine().
+						Margin(ms.Item.Y, ms.Item.X, 2, ms.Item.X)
 				}
 				row := ui.ButtonBase(c.Key(spec.KeyPrefix + e.Key)).FillWidth().Justify(ui.Start).
 					Gap(ms.MarkGap).PaddingX(ms.Item.X).PaddingY(ms.Item.Y).Radius(t.Radius).

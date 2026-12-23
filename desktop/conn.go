@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/config"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/session"
@@ -76,9 +75,9 @@ const (
 )
 
 // connParams is one connection as the 连接 page holds it: which client to
-// connect as and which endpoint to connect to (连接信息页定义的), and the
-// 工作台's own state — config.WorkbenchConn in the page's shape. 地址和身份
-// 都不在这里：改接入点、改客户端，用到它们的环境和工作台连接一起跟着变。
+// connect as and which endpoint to connect to (连接信息页定义的), what was
+// typed over them (connedit.go), and the 工作台's own state. 保存下来的只有
+// 引用（config.WorkbenchConn）：填的内容保存时先变成接入点和客户端。
 //
 // 它可以用 == 比较：表单「改没改过」就靠这个。
 type connParams struct {
@@ -86,8 +85,13 @@ type connParams struct {
 	// connection is renamed. 名字只用来显示。
 	ID   string
 	Name string
-	// Client is who it connects as, "" anonymously; Endpoint is where to.
+	// Client is the saved client the form was filled from, Endpoint the
+	// saved endpoint; "" is none: typed from scratch, or anonymous.
 	Client, Endpoint string
+	// ep and cl are what the form shows instead of those, zero while it
+	// shows them as they are.
+	ep epEdit
+	cl clEdit
 	// ClientID is the MQTT client ID made on first connect when the client
 	// leaves it empty: kept, so that reconnecting resumes the same session
 	// and two connections do not take each other's.
@@ -167,6 +171,15 @@ type connSession struct {
 	// it, so that 新建连接 clicked and left does not pile empty rows up in
 	// the sidebar.
 	form, initForm connParams
+	// typedEp and typedCl are what 临时填写 held when a saved entry was
+	// picked in its place; pwFocus is whether the password field had the
+	// focus the frame before; groups is which folded groups are open.
+	typedEp epEdit
+	typedCl clEdit
+	pwFocus bool
+	group   connGroup
+	// parts is the names for the entries saving makes.
+	parts partNames
 
 	phase      connPhase
 	startedAt  time.Time
@@ -192,6 +205,8 @@ type connSession struct {
 	// 没连过的地址。
 	liveForm connParams
 	liveAddr string
+	// liveProtected is whether that address was protected on connecting.
+	liveProtected bool
 	// editing is the form shown in place of the session: 断开后点了「编辑连接」。
 	editing bool
 
@@ -506,7 +521,7 @@ func (m *connState) keep(id string, cn connParams) error {
 // place among the unsaved, the selection.
 func (m *connState) rekey(from, to string) string {
 	if s := m.sessions[from]; s != nil {
-		s.id, s.form.ID = to, to
+		s.id, s.form.ID, s.liveForm.ID = to, to, to
 		m.sessions[to] = s
 		delete(m.sessions, from)
 	}
@@ -546,51 +561,26 @@ func (s *connSession) hasSession() bool { return s.stream != nil }
 // the form: not while the user is editing it.
 func (s *connSession) showsSession() bool { return s.hasSession() && !s.editing }
 
-// connAddr is where cn goes, transport://host:port/path, "" when its
-// endpoint is gone: what decides whether a reconnect carries on with the
-// stream. Keep Alive、遗嘱这些变了还是同一个 broker；接入点的地址变了就是
-// 另一个。
-func (a *app) connAddr(cn connParams) string {
-	if a.lib == nil || a.lib.Cfg == nil {
-		return ""
-	}
-	ep, ok := a.lib.Cfg.Endpoint(cn.Endpoint)
-	if !ok {
-		return ""
-	}
-	return envAddress(ep)
-}
-
 // keepsStream reports whether connecting the form now carries on with the
 // stream already there: the same address.
 func (a *app) keepsStream(s *connSession) bool {
 	return s.stream != nil && s.liveAddr == a.connAddr(s.form)
 }
 
-// connTitleOf is what an unnamed connection is called: 客户端 @ 接入点.
-func (a *app) connTitleOf(cn connParams) string {
-	if a.lib == nil || a.lib.Cfg == nil {
-		return cn.Endpoint
-	}
-	return cn.workbenchConn(nil).Title(a.lib.Cfg)
-}
-
-// connProtected reports whether cn connects to a protected endpoint:
-// publishing then needs the 本轮解锁.
-func (a *app) connProtected(cn connParams) bool {
-	if a.lib == nil || a.lib.Cfg == nil {
-		return false
-	}
-	ep, ok := a.lib.Cfg.Endpoint(cn.Endpoint)
-	return ok && ep.Protected
-}
-
 // connectStart connects connection s: the one shown, or one in the sidebar
 // from its menu. 别的连接照旧连着：这里不是「换一条连」，是「把这一条也
 // 连上」。拨号在会话的 goroutine 里，这里立即返回。
+//
+// 填写有误就不拨号：原因写在表单上，已有的消息流不动。
 func (a *app) connectStart(s *connSession, now time.Time) {
 	m := &a.conn
 	m.ensure()
+	s.formErr, s.formErrField = "", ""
+	if _, _, err := a.connTarget(s.form); err != nil {
+		s.formFailed(err)
+		s.editing = s.hasSession()
+		return
+	}
 	// 重新连接、地址没变：订阅和消息流接着往下记。地址改了：从头开始——
 	// 上一个 broker 的消息摆在这一条的流里只会冒充它的回包。在按下的这一刻
 	// 就清，而不是等连上：连接中的那段时间里，旧消息摆在新地址底下同样是冒充。
@@ -601,10 +591,12 @@ func (a *app) connectStart(s *connSession, now time.Time) {
 		s.msgSel = 0
 		s.subFilter = ""
 		s.saving = false
+		s.unlocked = false // 解锁的是上一个地址
 	}
 	m.closeSession(s)
 	s.failReason, s.attempt, s.retryAt = "", 0, time.Time{}
 	s.liveForm, s.liveAddr = s.form, a.connAddr(s.form)
+	s.liveProtected = a.connProtected(s.form)
 	s.editing = false
 	s.cancelNaming()
 	o, err := a.sessionOptions(s)
@@ -618,23 +610,15 @@ func (a *app) connectStart(s *connSession, now time.Time) {
 
 // sessionOptions is what session.Start needs for s's live picks: the
 // connect params engine.Compose puts together from the endpoint and the
-// client, the client's password, and
-// the subscriptions to make. A client that leaves the client ID empty gets
+// client as the form showed them, the password, and the subscriptions to
+// make. A client that leaves the client ID empty gets
 // one made on first connect, kept on the connection (and saved with it).
 func (a *app) sessionOptions(s *connSession) (session.Options, error) {
-	cfg := a.lib.Cfg
+	cfg := a.wbCfg()
 	cn := s.liveForm
-	ep, ok := cfg.Endpoint(cn.Endpoint)
-	if !ok {
-		return session.Options{}, errors.New(msgPickEndpointFirst())
-	}
-	var cl *config.Client
-	if cn.Client != "" {
-		found, ok := cfg.Client(cn.Client)
-		if !ok {
-			return session.Options{}, errors.New(msgClientGone())
-		}
-		cl = &found
+	ep, cl, err := a.connTarget(cn)
+	if err != nil {
+		return session.Options{}, err
 	}
 	p := engine.Compose(ep, cl)
 	if p.ClientID == "" {
@@ -645,12 +629,9 @@ func (a *app) sessionOptions(s *connSession) (session.Options, error) {
 		p.ClientID = s.form.ClientID
 		s.liveForm.ClientID = s.form.ClientID
 	}
-	pw := ""
-	if cl != nil && cl.Username != "" {
-		var err error
-		if pw, err = a.lib.Passwords.Get(*cl); err != nil {
-			return session.Options{}, errors.New(msgClientPasswordProblem(cl.DisplayName(), err))
-		}
+	pw, err := a.connPassword(cn, cl)
+	if err != nil {
+		return session.Options{}, err
 	}
 	var subs []session.Sub
 	for _, r := range s.subTable() {
@@ -846,6 +827,11 @@ func (a *app) copyConn(id string) {
 	cn := src.form
 	cn.Name = m.copyName(m.title(id))
 	cn.ClientID = ""
+	if cn.cl.on { // 手填或改过的 Client ID 同理；没改过的跟着客户端
+		d := cn.cl.d
+		d.clientID = ""
+		a.setClDraft(&cn, d)
+	}
 	m.choose(m.newDraft(cn))
 }
 
@@ -884,34 +870,69 @@ func (a *app) deleteConn(id string) {
 //
 // 一条新连接存的名字是标题上起的那个，没起就用地址。名字和已有的连接重了
 // 就不存，转去改名、说明原因：侧栏按名字认连接，两条同名的点哪条都分不清。
+//
+// 填的内容先存成接入点和客户端（buildParts），问一次名字；先写 buoy.yaml、
+// 再写 workbench.yaml：第二步失败时表单已经改成引用，再存一次不会重复新建。
 func (a *app) saveConn() {
 	m := &a.conn
 	s := m.cur()
 	s.formErr, s.formErrField = "", ""
-	if s.form.Endpoint == "" {
-		s.formErr = msgPickEndpointFirst()
+	cfg, refs, err := a.buildParts(s.form, s.parts)
+	if err != nil {
+		s.formFailed(err)
 		return
 	}
-	if m.isSaved(s.id) {
-		if err := m.keep(s.id, s.form); err != nil {
-			s.formErr = err.Error()
+	if err := a.workbenchUnwritable(); err != nil {
+		s.formFailed(err)
+		return
+	}
+	if ep, cl := a.newParts(s.form); (ep || cl || a.willAllow(s.form) != "") && !s.parts.open {
+		s.parts = partNames{open: true}
+		return
+	}
+	if !m.isSaved(s.id) {
+		name := connName(s.form.Name, refs.workbenchConn(nil).Title(cfg))
+		if m.nameTaken(name, s.id) {
+			s.startRename()
+			s.nameDraft = name
+			s.nameEdit.err = msgDuplicateConn(name)
+			return
 		}
+		refs.Name = name
+	}
+	if err := a.storeParts(s, s.form, cfg, refs); err != nil {
+		s.formFailed(err)
 		return
 	}
-	name := connName(s.form.Name, a.connTitleOf(s.form))
-	if m.nameTaken(name, s.id) {
-		s.startRename()
-		s.nameDraft = name
-		s.nameEdit.err = msgDuplicateConn(name)
-		return
-	}
-	s.form.Name = name
+	s.form.Name = refs.Name
 	if s.hasSession() {
-		s.liveForm.Name = name
+		s.liveForm.Name = refs.Name
 	}
-	if err := m.keep(s.id, s.form); err != nil {
-		s.formErr = err.Error()
+	if err := m.keep(s.id, refs); err != nil {
+		s.formFailed(err)
 	}
+}
+
+// formFailed puts err on the form, its field outlined and in view.
+func (s *connSession) formFailed(err error) {
+	s.formErr = err.Error()
+	var fe fieldError
+	if errors.As(err, &fe) {
+		s.formErrField = fe.field
+		s.group.reveal(fe.field)
+	}
+}
+
+// workbenchUnwritable is why the connections cannot be saved: asked before
+// the entries they would refer to are written.
+func (a *app) workbenchUnwritable() error {
+	if m := &a.conn; m.store == nil && m.loadErr != "" {
+		return errors.New(m.loadErr)
+	}
+	if a.lib != nil && a.lib.WorkbenchErr != nil {
+		return errors.New(msgConnectionsLoad(a.lib.WorkbenchErr))
+	}
+	return nil
 }
 
 // formChanged reports whether the form differs from the saved connection.
@@ -1020,6 +1041,7 @@ func (a *app) commitSideRename() {
 // 客户端 @ 接入点.
 func (s *connSession) startNaming() {
 	s.naming, s.namingErr, s.namingDraft = true, "", ""
+	s.parts = partNames{}
 }
 
 func (s *connSession) cancelNaming() { s.naming, s.namingErr = false, "" }
@@ -1035,17 +1057,33 @@ func (a *app) cancelNaming() { a.conn.cur().cancelNaming() }
 func (a *app) commitNaming() {
 	m := &a.conn
 	s := m.cur()
-	name := connName(s.namingDraft, a.connTitleOf(s.liveForm))
+	fail := func(err error) { s.namingErr = err.Error() }
+	cfg, refs, err := a.buildParts(s.liveForm, s.parts)
+	if err != nil {
+		fail(err)
+		return
+	}
+	name := connName(s.namingDraft, refs.workbenchConn(nil).Title(cfg))
 	if m.nameTaken(name, s.id) {
 		s.namingErr = msgDuplicateConn(name)
 		return
 	}
-	live := s.liveForm
-	live.Name = name
-	if err := m.keep(s.id, live); err != nil {
-		s.namingErr = err.Error()
+	if err := a.workbenchUnwritable(); err != nil {
+		fail(err)
 		return
 	}
+	if err := a.storeParts(s, s.liveForm, cfg, refs); err != nil {
+		fail(err)
+		return
+	}
+	refs.Name = name
+	form := s.form // 编辑到一半的改动不存，也不丢：重新连接时还要用
+	if err := m.keep(s.id, refs); err != nil {
+		fail(err)
+		return
+	}
+	form.ID, form.Name = s.form.ID, name
+	s.form = form
 	s.liveForm.Name = name
 	s.cancelNaming()
 }
@@ -1190,7 +1228,7 @@ func msgSubsNotSaved(err error) string { return fmt.Sprintf("%s：%v", msgSubsNo
 func (a *app) publish(now time.Time) {
 	s := a.conn.cur()
 	topic := strings.TrimSpace(s.pubTopic)
-	if topic == "" || (a.connProtected(s.liveForm) && !s.unlocked) {
+	if topic == "" || a.liveLocked(s) {
 		return // 受保护的连接要先「本轮解锁」才发（执行锁）
 	}
 	if s.live == nil || s.stream == nil || s.phase != connConnected {
@@ -1256,12 +1294,9 @@ func msgConnectionDeleteFailed(err error) string {
 func msgConnectionsLoad(err error) string {
 	return fmt.Sprintf("保存的连接读不出来，这一页先不保存，免得把文件里原来的连接冲掉：%v", err)
 }
-func msgPickEndpointFirst() string { return "先选一个接入点" }
-func msgClientGone() string        { return "这个客户端已经不在了" }
+func msgNoLibraryYet() string { return "数据还没载入，暂时不能连接" }
+func msgClientGone() string   { return "这个客户端已经不在了" }
 func msgClientPasswordProblem(client string, err error) string {
-	if errors.Is(err, creds.ErrMiss) {
-		return "客户端 " + client + " 有用户名，但没有设置密码：在连接信息页设置"
-	}
 	return "客户端 " + client + " 的密码读不出来，需重新输入：" + err.Error()
 }
 

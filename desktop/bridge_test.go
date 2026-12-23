@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -301,9 +300,8 @@ func TestReproducedSessionSurvivesSwitchingAway(t *testing.T) {
 	}
 }
 
-// 客户端有用户名、本机却没存它的密码：会话照开，连接时说清楚去哪儿设
-// （密码跟着客户端走，在连接信息页设），不悄悄用空密码去连。
-func TestConnectWithoutClientPasswordSaysWhere(t *testing.T) {
+// 客户端有用户名、没有密码：密码框里写明不带密码，连接就按显示的来。
+func TestConnectWithoutClientPasswordSaysSo(t *testing.T) {
 	a, _ := bridgeApp(t)
 	cfg := a.lib.Cfg.Clone()
 	for i := range cfg.Clients {
@@ -316,8 +314,11 @@ func TestConnectWithoutClientPasswordSaysWhere(t *testing.T) {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
-	a.connectStart(s, time.Now())
-	if s.phase != connFailed || !strings.Contains(s.failReason, "在连接信息页设置") {
-		t.Errorf("没密码时 phase %v reason %q", s.phase, s.failReason)
+	if got := a.passwordHint(s.form); got != msgWbPasswordNone() {
+		t.Errorf("没说不带密码: %q", got)
+	}
+	s.liveForm = s.form
+	if o, err := a.sessionOptions(s); err != nil || o.ConnectParams.Username != "ops" || o.Password != "" {
+		t.Errorf("err=%v options=%+v", err, o)
 	}
 }

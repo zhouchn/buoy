@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/session"
 	"github.com/morn/buoy/desktop/widget"
 )
@@ -24,8 +25,8 @@ func (a *app) connectPage(c *ui.Context) {
 	// 根节点按连接 ID 挂 key：几条连接用的是同一套控件，不分开的话光标、
 	// 撤销记录、折叠的动画、消息列表的滚动位置会从一条连接串到另一条。
 	ui.Column(c.Key("conn-" + m.id)).Fill().MinWidth(0).Gap(10).Children(func() {
-		a.saveEnvPanel(c, m)
 		if m.showsSession() {
+			a.saveEnvPanel(c, m)
 			a.sessionView(c)
 			return
 		}
@@ -33,12 +34,12 @@ func (a *app) connectPage(c *ui.Context) {
 	})
 }
 
-// connForm is the page while not connected: which client to connect as and
-// which endpoint to connect to, and under the 连接 button what is happening
+// connForm is the page while not connected: where to connect to and who as —
+// picked, typed, or picked and changed — and under the 连接 button what is happening
 // — 连接中…, or why it failed.
 //
-// 地址和身份不在这一页填：它们是连接信息页里的接入点和客户端，矩阵的环境
-// 也用它们。这里只选；两个下拉的末项新建，旁边的「编辑」去连接信息页改。
+// 下拉决定表单里填什么，填进来的每一项都能改；连接用的就是这里显示的内容。
+// 改动不写回原条目（矩阵的环境也用它们），要改原条目去连接信息页。
 func (a *app) connForm(c *ui.Context) {
 	t := c.Theme()
 	m := a.conn.cur()
@@ -49,7 +50,7 @@ func (a *app) connForm(c *ui.Context) {
 	why := a.connMissing(m.form)
 
 	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).MaxWidth(560).Gap(8).Children(func() {
+		ui.Column(c).MaxWidth(connFormW).Gap(12).Children(func() {
 			for _, e := range []string{a.conn.loadErr, a.conn.saveErr} {
 				if e != "" {
 					ui.Text(c, e).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
@@ -58,44 +59,45 @@ func (a *app) connForm(c *ui.Context) {
 			if m.note != "" {
 				ui.Text(c, m.note).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap()
 			}
-			if a.lib != nil && a.lib.Cfg != nil {
-				a.connPicker(c, m, busy)
-			}
-			a.connRow(c, "自动重连", func() {
-				ui.Checkbox(c.Key("mk-reconnect"), &m.form.AutoReconnect, "断开后自动重连").Disabled(busy)
-			})
+			a.connPicker(c, m, busy)
 			if why != "" {
 				ui.Text(c, why).FontSize(a.t().Text.Meta).TextColor(t.Warning).Wrap()
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(8, 0, 0, 0).Children(func() {
-				if busy {
-					ui.Spinner(c)
-					ui.Text(c, "连接中…").TextColor(t.TextMuted)
-					if widget.Button(c.Key("mk-cancel"), a.t(), "取消").Clicked() {
-						a.cancelConnect()
+			// 起名的面板占按钮行的位置：两排按钮摆在一起，不知道该按哪个，
+			// 面板还会掉到窗口外面。
+			if m.parts.open && !busy {
+				a.savePartsPanel(c, m)
+			} else {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					if busy {
+						ui.Spinner(c)
+						ui.Text(c, "连接中…").TextColor(t.TextMuted)
+						if widget.Button(c.Key("mk-cancel"), a.t(), "取消").Clicked() {
+							a.cancelConnect()
+						}
+						return
 					}
-					return
-				}
-				if widget.PrimaryButton(c.Key("mk-connect"), a.t(), "连接").Disabled(why != "").Clicked() {
-					a.connectStart(m, time.Now())
-				}
-				// 已保存的连接叫「保存修改」，没有改动时点不了；新连接叫
-				// 「保存连接」——连不上的 broker 也能先把选择存下来。
-				label, unchanged := "保存连接", false
-				if a.conn.isSaved(m.id) {
-					label, unchanged = "保存修改", !a.conn.formChanged()
-				}
-				if widget.Button(c.Key("mk-save-conn"), a.t(), label).Disabled(unchanged || m.form.Endpoint == "").Clicked() {
-					a.saveConn()
-				}
-				a.saveEnvButton(c, m)
-				if editing {
+					if widget.PrimaryButton(c.Key("mk-connect"), a.t(), "连接").Disabled(why != "").Clicked() {
+						a.connectStart(m, time.Now())
+					}
+					// 已保存的连接叫「保存修改」，没有改动时点不了；新连接叫
+					// 「保存连接」——连不上的 broker 也能先把选择存下来。
+					label, unchanged := "保存连接", false
+					if a.conn.isSaved(m.id) {
+						label, unchanged = "保存修改", !a.conn.formChanged()
+					}
+					if widget.Button(c.Key("mk-save-conn"), a.t(), label).Disabled(unchanged || !a.hasEndpoint(m.form)).Clicked() {
+						a.saveConn()
+					}
 					ui.Spacer(c)
-					if widget.Button(c.Key("mk-back-stream"), a.t(), "返回消息流").Clicked() {
-						a.backToStream()
+					ui.Checkbox(c.Key("mk-reconnect"), &m.form.AutoReconnect, "断开后自动重连").Shrink(0)
+					if editing {
+						if widget.Button(c.Key("mk-back-stream"), a.t(), "返回消息流").Clicked() {
+							a.backToStream()
+						}
 					}
-				}
-			})
+				})
+			}
 			// 改的是一条有消息流的连接：连上之后那些消息还在不在，按下之前
 			// 就该知道。
 			if editing {
@@ -115,104 +117,275 @@ func (a *app) connForm(c *ui.Context) {
 	})
 }
 
-func msgWbAnonymous() string    { return "匿名" }
-func msgWbNewClient() string    { return "+ 新建客户端" }
-func msgWbNewEndpoint() string  { return "+ 新建接入点" }
-func msgWbPickEndpoint() string { return "选一个接入点" }
-func msgWbNoEndpointAllowed() string {
-	return "这个客户端还没有允许的接入点"
+func msgWbTyped() string               { return "临时填写" }
+func msgWbEdited() string              { return "已改动" }
+func msgMore() string                  { return "更多设置" }
+func msgGroupSet(name string) string   { return name + " · 已设" }
+func msgWbRestore() string             { return "还原" }
+func msgWbEditedHint() string          { return "只在这条连接里生效，原条目不变" }
+func msgWbEditEndpoint() string        { return "编辑原接入点" }
+func msgWbEditClient() string          { return "编辑原客户端" }
+func msgWbUseIt() string               { return "改用它" }
+func msgWbPasswordKept() string        { return "输入新密码，留空则用原密码" }
+func msgWbPasswordNone() string        { return "不带密码" }
+func msgWbNewEndpointName() string     { return "新接入点名称" }
+func msgWbNewClientName() string       { return "新客户端名称" }
+func msgWbSaveParts() string           { return "填写的内容会存成新条目，原来的条目不变" }
+func msgWbSameAddress(n string) string { return "和「" + n + "」是同一个地址" }
+func msgWbWillAllow(n string) string   { return "会允许客户端「" + n + "」连接它" }
+func msgWbNotAllowed() string          { return "这个客户端不允许连接这个接入点" }
+
+// connFormW is how wide the form is: 卡片、按钮行、起名的面板都是这个宽。
+const connFormW = 640
+
+// passMask is what a saved password shows as: the same row of dots, however
+// long the password is.
+const passMask = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
+
+// hasEndpoint reports whether cn says where to connect to at all.
+func (a *app) hasEndpoint(cn connParams) bool {
+	return cn.Endpoint != "" || strings.TrimSpace(cn.ep.d.host) != ""
 }
 
-// connPicker is the form's picks: 客户端 ▾ and 接入点 ▾ (only those the
-// client may connect to).
+// connPicker is the form's two halves, each a source ▾ and the fields it
+// fills: 接入点 (only those the client may connect to), then 客户端.
+//
+// 字段每帧从来源算出来，画完和来源比：一样就只是引用，不一样才是改动。
 func (a *app) connPicker(c *ui.Context, m *connSession, busy bool) {
-	cfg := a.lib.Cfg
-	f := &m.form
-	cl, hasClient := cfg.Client(f.Client)
-	a.connRow(c, "客户端", func() {
-		label := msgWbAnonymous()
-		if hasClient {
-			label = cl.DisplayName()
-		} else if f.Client != "" {
-			label = f.Client
+	a.formCard(c, func() { a.endpointPart(c, m, busy) })
+	a.formCard(c, func() { a.clientPart(c, m, busy) })
+}
+
+// partRow is a half's first line: the source ▾, whether it was changed,
+// and the way to the original.
+func (a *app) partRow(c *ui.Context, key, title, label string, items []widget.MenuItem, busy, saved, edited bool, editLabel string, restore, edit func()) {
+	t := c.Theme()
+	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(32).Children(func() {
+		ui.Text(c, title).Width(connLabelW).Shrink(0).FontSize(a.t().Text.Body).Bold()
+		// 按内容宽、左缘对齐下面的输入框：拉满一行时字落在正中，看着像一个
+		// 大按钮，和左对齐的输入框也对不上。
+		widget.Dropdown(c, a.t(), &a.dropdownState, key, label, items).MinWidth(0).Shrink(1).Disabled(busy)
+		if !saved {
+			return
 		}
-		items := []widget.MenuItem{{Key: "anon", Label: msgWbAnonymous(), Checked: f.Client == "", Do: func() { a.pickClient(m, "") }}}
-		for _, x := range cfg.Clients {
-			id := x.ID
-			items = append(items, widget.MenuItem{Key: id, Label: x.DisplayName(), Checked: id == f.Client, Do: func() { a.pickClient(m, id) }})
-		}
-		items = append(items, widget.MenuItem{Key: "new", Label: msgWbNewClient(), SepAbove: true, Do: func() {
-			a.section, a.catalog.tab = "catalog", catClients
-			a.newClient()
-		}})
-		widget.Dropdown(c, a.t(), &a.dropdownState, "mk-client", label, items).Grow(1).MinWidth(0).Disabled(busy)
-		if hasClient && widget.QuietButton(c.Key("mk-client-edit"), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
-			a.showClient(cl.ID)
-		}
-	})
-	a.connRow(c, "接入点", func() {
-		label := msgWbPickEndpoint()
-		ep, hasEP := cfg.Endpoint(f.Endpoint)
-		if hasEP {
-			label = ep.DisplayName() + "  " + envAddress(ep)
-		}
-		var items []widget.MenuItem
-		for _, x := range sortedEndpoints(cfg) {
-			if hasClient && !cl.Allows(x.ID) {
-				continue
+		if edited {
+			ui.Text(c, msgWbEdited()).FontSize(a.t().Text.Meta).TextColor(t.Warning).Shrink(0)
+			if widget.TextButton(c.Key(key+"-restore"), a.t(), msgWbRestore()).Tooltip(msgWbEditedHint()).Disabled(busy).Clicked() {
+				restore()
 			}
-			id := x.ID
-			items = append(items, widget.MenuItem{Key: id, Label: x.DisplayName() + "  " + x.Host, Checked: id == f.Endpoint, Do: func() { a.pickEndpoint(m, id) }})
 		}
-		items = append(items, widget.MenuItem{Key: "new", Label: msgWbNewEndpoint(), SepAbove: true, Do: func() {
-			a.section, a.catalog.tab = "catalog", catEndpoints
-			a.newEndpoint(nil)
-		}})
-		widget.Dropdown(c, a.t(), &a.dropdownState, "mk-endpoint", label, items).Grow(1).MinWidth(0).Disabled(busy)
-		if hasEP && widget.QuietButton(c.Key("mk-endpoint-edit"), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
-			a.showEndpoint(ep.ID)
+		ui.Spacer(c)
+		if widget.TextButton(c.Key(key+"-edit"), a.t(), editLabel).MarginEnd(-a.t().Control.Quiet.X).Tooltip(msgEditInCatalogHint()).Clicked() {
+			edit()
 		}
 	})
 }
 
-// pickClient picks client id ("" for anonymous): an endpoint it may not
-// connect to is dropped.
-func (a *app) pickClient(m *connSession, id string) {
-	f := &m.form
-	f.Client = id
-	cl, ok := a.lib.Cfg.Client(id)
-	if ok && f.Endpoint != "" && !cl.Allows(f.Endpoint) {
-		f.Endpoint = ""
+func (a *app) endpointPart(c *ui.Context, m *connSession, busy bool) {
+	cfg := a.wbCfg()
+	cl, hasClient := cfg.Client(m.form.Client)
+	ep, saved := cfg.Endpoint(m.form.Endpoint)
+	label := msgWbTyped()
+	if saved {
+		label = ep.DisplayName()
+	} else if m.form.Endpoint != "" {
+		label = m.form.Endpoint
 	}
-	if ok && f.Endpoint == "" && len(cl.Endpoints) == 1 {
-		f.Endpoint = cl.Endpoints[0] // 只允许一个：不用再选
+	items := []widget.MenuItem{{Key: "typed", Label: msgWbTyped(), Checked: m.form.Endpoint == "", Do: func() { a.typeEndpoint(m) }}}
+	for i, x := range sortedEndpoints(cfg) {
+		if hasClient && !cl.Allows(x.ID) {
+			continue
+		}
+		id := x.ID
+		items = append(items, widget.MenuItem{Key: id, Label: x.DisplayName() + "  " + x.Host, SepAbove: i == 0,
+			Checked: id == m.form.Endpoint, Do: func() { a.pickEndpoint(m, id) }})
+	}
+	a.partRow(c, "mk-endpoint", "接入点", label, items, busy, saved, m.form.ep.on, msgWbEditEndpoint(),
+		func() { a.restoreEndpoint(m) }, func() { a.showEndpoint(ep.ID) })
+
+	d := a.epDraft(m.form)
+	before := d
+	a.connectForm(c, "wb-ep-"+m.id, &d, &m.group, busy, m.formErrField).address()
+	if d != before {
+		a.setEpDraft(&m.form, d)
+		m.formErr, m.formErrField = "", ""
+	}
+	a.sameAddressRow(c, m, busy)
+}
+
+// sameAddressRow says that the address typed is a saved endpoint's already.
+func (a *app) sameAddressRow(c *ui.Context, m *connSession, busy bool) {
+	if !m.form.endpointEdited() {
+		return
+	}
+	ep, err := a.connEndpoint(m.form)
+	if err != nil {
+		return
+	}
+	same, ok := a.sameAddress(ep, false)
+	if !ok || same.ID == m.form.Endpoint {
+		return
+	}
+	a.connRow(c, "", func() {
+		ui.Text(c, msgWbSameAddress(same.DisplayName())).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted).Wrap().Shrink(1).MinWidth(0)
+		if cl, ok := a.wbCfg().Client(m.form.Client); ok && !cl.Allows(same.ID) {
+			return // 换过去就连不了：保存时会引用它并加进允许名单
+		}
+		if widget.TextButton(c.Key("mk-endpoint-same"), a.t(), msgWbUseIt()).Disabled(busy).Clicked() {
+			a.pickEndpoint(m, same.ID)
+		}
+	})
+}
+
+func (a *app) clientPart(c *ui.Context, m *connSession, busy bool) {
+	cfg := a.wbCfg()
+	cl, saved := cfg.Client(m.form.Client)
+	typed := m.form.Client == "" && m.form.cl.on
+	label := msgAnonymous()
+	switch {
+	case saved:
+		label = cl.DisplayName()
+	case m.form.Client != "":
+		label = m.form.Client
+	case typed:
+		label = msgWbTyped()
+	}
+	items := []widget.MenuItem{
+		{Key: "anon", Label: msgAnonymous(), Checked: m.form.Client == "" && !typed, Do: func() { a.pickClient(m, "") }},
+		{Key: "typed", Label: msgWbTyped(), Checked: typed, Do: func() { a.typeClient(m) }},
+	}
+	for i, x := range cfg.Clients {
+		id := x.ID
+		items = append(items, widget.MenuItem{Key: id, Label: x.DisplayName(), SepAbove: i == 0,
+			Checked: id == m.form.Client, Do: func() { a.pickClient(m, id) }})
+	}
+	a.partRow(c, "mk-client", "客户端", label, items, busy, saved, m.form.clientEdited(), msgWbEditClient(),
+		func() { a.restoreClient(m) }, func() { a.showClient(cl.ID) })
+	if !saved && !typed {
+		return
+	}
+
+	d := a.clDraft(m.form)
+	before, pw := d, m.form.cl
+	f := a.connectForm(c, "wb-cl-"+m.id, &d, &m.group, busy, m.formErrField)
+	f.identity()
+	a.passwordRow(c, m, cl, busy)
+	f.advanced()
+	if d != before {
+		a.setClDraft(&m.form, d)
+	}
+	if d != before || m.form.cl.pwTyped != pw.pwTyped || m.form.cl.pw != pw.pw {
+		m.formErr, m.formErrField = "", ""
 	}
 }
 
-// pickEndpoint picks endpoint id.
-func (a *app) pickEndpoint(m *connSession, id string) {
-	m.form.Endpoint = id
+// passwordHint is what the empty password field says: what connecting then
+// does about the password.
+func (a *app) passwordHint(cn connParams) string {
+	state := pwNone
+	if src, ok := a.wbCfg().Client(cn.Client); ok && !cn.cl.pwTyped {
+		state = a.passwordState(src)
+	}
+	switch {
+	case strings.TrimSpace(a.clDraft(cn).username) == "":
+		return ""
+	case state == pwSet:
+		return msgWbPasswordKept()
+	case state == pwUnreadable:
+		return state.String()
+	}
+	return msgWbPasswordNone()
 }
 
-// connMissing is why cn cannot be connected yet, "" when it can: no
-// endpoint, a client gone, or a client not allowed on the endpoint.
+// passwordRow is the client's password. A saved client's shows as a row of
+// dots until one is typed in its place; 清除密码 goes without.
+func (a *app) passwordRow(c *ui.Context, m *connSession, src config.Client, busy bool) {
+	e := &m.form.cl
+	state := pwNone
+	if src.ID != "" {
+		state = a.passwordState(src)
+	}
+	// 没有用户名就不会发密码：不摆一排圆点装作会发。
+	kept := state == pwSet && !e.pwTyped && strings.TrimSpace(a.clDraft(m.form).username) != ""
+	a.connRow(c, msgPassword(), func() {
+		value := e.pw
+		if kept && !m.pwFocus {
+			value = passMask
+		}
+		before := value
+		in := widget.TextInput(c.Key("wb-pw-"+m.id), a.t(), &value).Password().Grow(1).MinWidth(0).
+			Placeholder(a.passwordHint(m.form)).Label(msgPassword()).Disabled(busy)
+		m.pwFocus = in.Focused()
+		if value != before {
+			// 圆点只是「有密码」的样子，不是密码的一部分。
+			if before == passMask {
+				value = strings.ReplaceAll(value, "\u2022", "")
+			}
+			if before != passMask || value != "" {
+				// 原来就没有密码，打了又删干净：没改。
+				e.pwTyped, e.pw = value != "" || state != pwNone, value
+			}
+		}
+		if kept && widget.TextButton(c.Key("wb-pw-clear"), a.t(), msgPasswordClear()).MarginEnd(-a.t().Control.Quiet.X).Disabled(busy).Clicked() {
+			e.pwTyped, e.pw = true, ""
+		}
+	})
+}
+
+// partNameRows asks what the entries saving cn makes are called, each with
+// its default in the empty input, and says whose allowed list grows.
+func (a *app) partNameRows(c *ui.Context, key string, cn connParams, names *partNames) {
+	ep, cl := a.newParts(cn)
+	if ep {
+		a.connRow(c, msgWbNewEndpointName(), func() {
+			widget.TextInput(c.Key(key+"-epname"), a.t(), &names.ep).Grow(1).MinWidth(0).
+				Placeholder(a.newEndpointName(cn)).Label(msgWbNewEndpointName())
+		})
+	}
+	if cl {
+		a.connRow(c, msgWbNewClientName(), func() {
+			widget.TextInput(c.Key(key+"-clname"), a.t(), &names.cl).Grow(1).MinWidth(0).
+				Placeholder(a.newClientName(cn)).Label(msgWbNewClientName())
+		})
+	}
+	if n := a.willAllow(cn); n != "" {
+		ui.Text(c, msgWbWillAllow(n)).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted).Wrap()
+	}
+}
+
+// savePartsPanel is 保存连接 asking for the new entries' names.
+func (a *app) savePartsPanel(c *ui.Context, m *connSession) {
+	a.card(c, ui.Column(c).Gap(8).Padding(12, 14)).Children(func() {
+		ui.Text(c, msgWbSaveParts()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted).Wrap()
+		a.partNameRows(c, "sp", m.form, &m.parts)
+		ui.Row(c).Gap(8).Children(func() {
+			if widget.PrimaryButton(c.Key("sp-do"), a.t(), "保存").Clicked() {
+				a.saveConn()
+			}
+			if widget.Button(c.Key("sp-cancel"), a.t(), msgCancel()).Clicked() {
+				m.parts = partNames{}
+			}
+		})
+	})
+}
+
+// connMissing is why cn cannot be connected whatever is typed, "" when it
+// can: no data yet, a source gone, or a saved client not allowed on a saved
+// endpoint. 手填和改过的地址不受允许名单限制：是使用者当场填的。
 func (a *app) connMissing(cn connParams) string {
 	if a.lib == nil || a.lib.Cfg == nil {
-		return msgPickEndpointFirst()
+		return msgNoLibraryYet()
 	}
 	cfg := a.lib.Cfg
-	ep, ok := cfg.Endpoint(cn.Endpoint)
-	if !ok {
-		return msgPickEndpointFirst()
+	if _, ok := cfg.Endpoint(cn.Endpoint); cn.Endpoint != "" && !ok {
+		return msgEndpointGone()
 	}
-	if cn.Client != "" {
-		found, ok := cfg.Client(cn.Client)
-		if !ok {
-			return msgClientGone()
-		}
-		if !found.Allows(ep.ID) {
-			return msgWbNoEndpointAllowed()
-		}
+	cl, ok := cfg.Client(cn.Client)
+	if cn.Client != "" && !ok {
+		return msgClientGone()
+	}
+	if ok && !cn.endpointEdited() && !cl.Allows(cn.Endpoint) {
+		return msgWbNotAllowed()
 	}
 	return ""
 }
@@ -252,6 +425,14 @@ var pencilIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg"
 <line x1="9" y1="4" x2="12" y2="7" stroke="currentColor" stroke-width="1.2"/>
 </svg>`))
 
+// formCard is one block of a form's labelled rows.
+func (a *app) formCard(c *ui.Context, build func()) {
+	a.card(c, ui.Column(c).Gap(8).Padding(12, 14)).Children(build)
+}
+
+// connLabelW is the labels' column.
+const connLabelW = 112
+
 // connRow is one labelled row of the connection form. 它不用 fieldRow：
 // 那边 72 的标签宽装不下 Session Expiry、Topic Alias Max 这些协议原名，而
 // 这些名字要按原样写——它们就是 broker 文档和抓包里出现的那个词。
@@ -260,18 +441,9 @@ var pencilIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg"
 // 忽小。
 func (a *app) connRow(c *ui.Context, label string, build func()) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(32).Children(func() {
-		ui.Text(c, label).Width(112).Shrink(0).FontSize(a.t().Text.Body).TextColor(c.Theme().TextMuted)
+		ui.Text(c, label).Width(connLabelW).Shrink(0).FontSize(a.t().Text.Body).TextColor(c.Theme().TextMuted)
 		build()
 	})
-}
-
-// connGroup is the body of an advanced group. 不缩进：标签和上面基本参数的
-// 标签对齐同一列，组的范围靠标题和分隔线已经看得出来。
-//
-// ui.Collapsible 的内容区自带 Space(5.5) 的起始内边距（为了和箭头后的标题
-// 对齐），而且没有开口改它；这里用等量的负外边距抵掉。
-func (a *app) connGroup(c *ui.Context, build func()) {
-	ui.Column(c).Gap(8).Padding(4, 0, 10, 0).MarginStart(-c.Theme().Space(5.5)).Children(build)
 }
 
 // randomClientID is buoy- and eight hex digits: brokers kick the older
@@ -396,7 +568,7 @@ func (a *app) sessionHeader(c *ui.Context) {
 		// 里改过的那份。两者不一样时说一声，否则「重新连接」连去哪儿是个谜。
 		if m.phase != connConnected && m.phase != connConnecting && m.form != m.liveForm {
 			note := "参数改过了，重新连接时生效"
-			if addr := a.connAddr(m.form); addr != m.liveAddr {
+			if addr := a.connAddr(m.form); addr != "" && addr != m.liveAddr {
 				note = "地址改成了 " + addr + "，重新连接后消息流从头开始"
 			}
 			ui.Text(c, note).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Wrap()
@@ -435,6 +607,7 @@ func (a *app) namingRow(c *ui.Context) {
 			ui.Text(c, m.namingErr).FontSize(a.t().Text.Meta).TextColor(t.Danger)
 		}
 	})
+	a.partNameRows(c, "mk-naming", m.liveForm, &m.parts)
 }
 
 // subsPane is the subscriptions: each with its QoS and how many messages
@@ -757,8 +930,8 @@ func sortedKeys(m map[string]string) []string {
 func (a *app) publishBox(c *ui.Context) {
 	t := c.Theme()
 	m := a.conn.cur()
-	protected := a.connProtected(m.liveForm)
-	locked := protected && !m.unlocked
+	locked := a.liveLocked(m)
+	protected := locked || m.unlocked
 	_, encErr := a.encodePub(m)
 	canSend := strings.TrimSpace(m.pubTopic) != "" && !locked && encErr == nil
 	send := func() {
@@ -831,11 +1004,12 @@ func qosEntries(cur int, choose func(int)) []widget.MenuItem {
 	return entries
 }
 
-// flagChip is an on/off flag as a chip of the composer: a check box to
+// flagChip is an on/off flag as a chip (发布框的 retain、表单的设置组): a check box to
 // assistive technology, a tinted chip to the eye.
-func (a *app) flagChip(c *ui.Context, key string, on *bool, label string) {
+func (a *app) flagChip(c *ui.Context, key string, on *bool, label string) ui.Element {
 	b := widget.Chip(a.t(), ui.CheckboxBase(c.Key(key), on), *on).Label(label)
 	b.Children(func() { ui.Text(c, label).FontSize(a.t().Text.Meta).SingleLine() })
+	return b
 }
 
 // saveCasePanel turns the sent message selected and the reply after it

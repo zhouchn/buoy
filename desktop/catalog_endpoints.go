@@ -17,8 +17,10 @@ import (
 	"github.com/morn/buoy/desktop/widget"
 )
 
-func msgGroupBy(key string) string { return "按 " + key + " 分组" }
-func msgNoTag() string             { return "未打此 tag" }
+func msgGrouping() string              { return "分组方式" }
+func msgGroupingNow(how string) string { return msgGrouping() + "：" + how }
+func msgNoGrouping() string            { return "不分组" }
+func msgNoTag() string                 { return "未分组" }
 func msgGroupTitle(v string, n int) string {
 	if v == "" {
 		v = msgNoTag()
@@ -44,7 +46,7 @@ func msgProbeOK(d time.Duration) string {
 }
 func msgProbeAs(client string) string { return "用客户端 " + client + " 连" }
 func msgProbeAnon() string            { return "匿名连" }
-func msgFilterHint() string           { return "筛选：region:us 或名字" }
+func msgFilterHint() string           { return "筛选名字或标签" }
 func msgUserClient() string           { return "客户端" }
 func msgUserEnv() string              { return "环境" }
 func msgUserWorkbench() string        { return "工作台连接" }
@@ -81,7 +83,7 @@ type endpointEditing struct {
 	of        string
 	name      string
 	d         connDraft
-	groups    connGroups
+	group     connGroup
 	protected bool
 	tags      []tagRow
 	err       string
@@ -91,9 +93,11 @@ type endpointEditing struct {
 	onSaved func(config.Endpoint)
 }
 
-// groupKey is the tag the endpoint list is grouped by.
+// groupKey is the tag the endpoint list is grouped by: the one chosen, or
+// the workspace's. 选过的标签可能已经没人用了（上次记下的、换了数据），那就
+// 回到默认的，不让列表莫名其妙地不分组。
 func (a *app) groupKey() string {
-	if a.catalog.groupKey != "" {
+	if slices.Contains(a.lib.Cfg.TagKeys(), a.catalog.groupKey) {
 		return a.catalog.groupKey
 	}
 	return a.lib.Cfg.GroupBy()
@@ -109,46 +113,108 @@ func (a *app) endpointMatches(ep config.Endpoint) bool {
 		return ep.Tags[strings.TrimSpace(k)] == strings.TrimSpace(v)
 	}
 	f = strings.ToLower(f)
-	return strings.Contains(strings.ToLower(ep.DisplayName()), f) || strings.Contains(strings.ToLower(ep.Host), f)
+	if strings.Contains(strings.ToLower(ep.DisplayName()), f) || strings.Contains(strings.ToLower(ep.Host), f) {
+		return true
+	}
+	for _, v := range ep.Tags {
+		if strings.Contains(strings.ToLower(v), f) {
+			return true
+		}
+	}
+	return false
 }
 
-// endpointList is the endpoints grouped by the chosen tag: one group per
-// value with its count, those without the tag last. + on a group starts a
-// new endpoint carrying that group's tag.
-func (a *app) endpointList(c *ui.Context) {
-	t := c.Theme()
+// searchOver is how many entries a list has before it is worth a search
+// box: 再少一眼就看完了，框只是占地方。
+const searchOver = 6
+
+// showsFilter reports whether the endpoint list has its filter box: with
+// many endpoints, or while something is still typed in it.
+func (a *app) showsFilter() bool {
+	return len(a.lib.Cfg.Endpoints) > searchOver || a.catalog.filter != ""
+}
+
+// grouped reports whether the endpoint list is split by tag: not when 不分组
+// is chosen, nor when no endpoint has the tag — 全在「未分组」里就是没分。
+func (a *app) grouped() bool {
+	return !a.catalog.flat && slices.Contains(a.lib.Cfg.TagKeys(), a.groupKey())
+}
+
+// groupMenu is the icon choosing how the endpoint list is grouped: by one of
+// the tags in use, or not at all. 一个标签都没有时没得选，不显示。
+func (a *app) groupMenu(c *ui.Context) {
+	keys := a.lib.Cfg.TagKeys()
+	if len(keys) == 0 {
+		return
+	}
+	now := msgNoGrouping()
+	if a.grouped() {
+		now = a.groupKey()
+	}
+	var items []widget.MenuItem
+	for _, k := range keys {
+		items = append(items, widget.MenuItem{Key: "tag-" + k, Label: k, Checked: a.grouped() && k == a.groupKey(),
+			Do: func() { a.catalog.groupKey, a.catalog.flat = k, false }})
+	}
+	items[0].Heading = msgGrouping()
+	items = append(items, widget.MenuItem{Key: "none", Label: msgNoGrouping(), SepAbove: true, Checked: !a.grouped(),
+		Do: func() { a.catalog.flat = true }})
+	b := widget.IconButton(c.Key("cat-group"), a.t(), msgGroupingNow(now), widget.ListIcon)
+	widget.MenuButton(c, a.t(), &a.catalog.menu, "cat-group", b, widget.MenuSpec{Title: msgGrouping(), KeyPrefix: "cat-group-item-", Items: items, AlignEnd: true})
+}
+
+// endpointGroup is one group of the endpoint list: its title, the tag value a
+// new endpoint in it gets (nil when the list is not grouped), its endpoints.
+type endpointGroup struct {
+	title string
+	tag   *config.TagCount
+	eps   []config.Endpoint
+}
+
+// endpointGroups is the endpoint list as shown: by tag value, those without
+// the tag last, or one plain group; only what passes the filter. 筛选时不留空
+// 的组。
+func (a *app) endpointGroups() []endpointGroup {
 	cfg := a.lib.Cfg
-	key := a.groupKey()
-	ui.Column(c).PaddingX(t.Space(2)).Gap(t.Space(1.5)).Shrink(0).Children(func() {
-		keys := cfg.TagKeys()
-		if !slices.Contains(keys, key) {
-			keys = append([]string{key}, keys...)
-		}
-		var items []widget.MenuItem
-		for _, k := range keys {
-			k := k
-			items = append(items, widget.MenuItem{Key: k, Label: k, Checked: k == key, Do: func() { a.catalog.groupKey = k }})
-		}
-		widget.Dropdown(c, a.t(), &a.catalog.menu, "cat-group", msgGroupBy(key), items)
-		widget.TextInput(c.Key("cat-filter"), a.t(), &a.catalog.filter).Placeholder(msgFilterHint()).Label(msgFilterHint()).FillWidth()
-	})
-	sel := a.catalog.sel
-	a.listSidebar(c, &a.catalog.sel, func() {
-		for _, g := range cfg.TagValues(key) {
-			g := g
-			title := msgGroupTitle(g.Value, g.Endpoints)
-			if a.listGroup(c, title, msgNewEndpoint(), func() {
-				for _, ep := range cfg.Endpoints {
-					if ep.Tags[key] == g.Value && a.endpointMatches(ep) {
-						ui.SidebarItem(c, ep.ID, nil, ep.DisplayName())
-					}
-				}
-			}) {
-				a.newEndpoint(&g)
+	if !a.grouped() {
+		g := endpointGroup{title: msgCatalogEndpoints()}
+		for _, ep := range cfg.Endpoints {
+			if a.endpointMatches(ep) {
+				g.eps = append(g.eps, ep)
 			}
 		}
-		if len(cfg.Endpoints) == 0 && a.listGroup(c, msgCatalogEndpoints(), msgNewEndpoint(), func() {}) {
-			a.newEndpoint(nil)
+		return []endpointGroup{g}
+	}
+	key := a.groupKey()
+	var out []endpointGroup
+	for _, v := range cfg.TagValues(key) {
+		g := endpointGroup{tag: &v}
+		for _, ep := range cfg.Endpoints {
+			if ep.Tags[key] == v.Value && a.endpointMatches(ep) {
+				g.eps = append(g.eps, ep)
+			}
+		}
+		if len(g.eps) > 0 {
+			g.title = msgGroupTitle(v.Value, len(g.eps))
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// endpointList is the endpoints, grouped as chosen. + on a group starts a
+// new endpoint carrying that group's tag.
+func (a *app) endpointList(c *ui.Context) {
+	sel := a.catalog.sel
+	a.listSidebar(c, &a.catalog.sel, func() {
+		for _, g := range a.endpointGroups() {
+			if a.listGroup(c, g.title, msgNewEndpoint(), func() {
+				for _, ep := range g.eps {
+					ui.SidebarItem(c, ep.ID, nil, ep.DisplayName())
+				}
+			}) {
+				a.newEndpoint(g.tag)
+			}
 		}
 	})
 	if a.catalog.sel != sel {
@@ -192,18 +258,30 @@ func (a *app) newEndpoint(g *config.TagCount) {
 func (a *app) endpointPage(c *ui.Context) {
 	e := &a.catalog.ep
 	if !e.open {
-		a.catalogEmpty(c)
+		title, hint := msgNoEndpoints(), msgNoEndpointsHint()
+		if len(a.lib.Cfg.Endpoints) > 0 {
+			title, hint = msgNoEndpointMatch(), msgNoMatchHint()
+		}
+		a.catalogEmpty(c, "ep-first", title, hint, msgNewEndpoint(), func() { a.newEndpoint(nil) })
 		return
 	}
 	t := c.Theme()
 	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).Gap(t.Space(1.5)).MaxWidth(720).Children(func() {
-			a.endpointForm(c, "ep", e)
-			ui.Row(c).Gap(t.Space(2)).Margin(t.Space(2), 0, 0, 0).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Gap(12).MaxWidth(connFormW).Children(func() {
+			a.formCard(c, func() { a.endpointForm(c, "ep", e) })
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if widget.PrimaryButton(c.Key("ep-save"), a.t(), msgSaveEndpoint()).Clicked() {
 					a.saveEndpoint()
 				}
 				if e.of != "" {
+					label := msgProbeEndpoint()
+					if a.catalog.probe == msgProbing() {
+						label = msgProbing()
+					}
+					if widget.Button(c.Key("ep-probe"), a.t(), label).Disabled(a.catalog.probe == msgProbing()).Clicked() {
+						a.probeEndpoint(e.of)
+					}
+					ui.Spacer(c) // 删除离保存远一点
 					u := a.lib.Cfg.UsersOfEndpoint(e.of, a.lib.Workbench)
 					del := widget.Button(c.Key("ep-del"), a.t(), msgDeleteEndpoint()).TextColor(t.Danger).Disabled(!u.Empty())
 					if !u.Empty() {
@@ -213,20 +291,13 @@ func (a *app) endpointPage(c *ui.Context) {
 						id, name := e.of, e.name
 						a.askDelete(msgDeleteEndpointAsk(name), msgDeleteEndpointDetail(), func() { a.deleteEndpoint(id) })
 					}
-					label := msgProbeEndpoint()
-					if a.catalog.probe == msgProbing() {
-						label = msgProbing()
-					}
-					if widget.Button(c.Key("ep-probe"), a.t(), label).Disabled(a.catalog.probe == msgProbing()).Clicked() {
-						a.probeEndpoint(e.of)
-					}
 				}
 			})
 			if e.err != "" {
-				ui.Text(c, e.err).TextColor(t.Danger).Wrap()
+				ui.Text(c, e.err).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
 			}
 			if a.catalog.probe != "" && a.catalog.probe != msgProbing() {
-				ui.Text(c, a.catalog.probe).TextColor(t.TextMuted).Wrap()
+				ui.Text(c, a.catalog.probe).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Wrap()
 			}
 			if e.of != "" {
 				a.usedByList(c, "ep", a.endpointUsers(e.of))
@@ -236,7 +307,7 @@ func (a *app) endpointPage(c *ui.Context) {
 }
 
 // endpointForm draws e's fields: name, address, protected, tags. The
-// client form and the 工作台 open the same form for a new endpoint.
+// client form opens the same form for a new endpoint.
 func (a *app) endpointForm(c *ui.Context, key string, e *endpointEditing) {
 	t := c.Theme()
 	a.connRow(c, msgEndpointName(), func() {
@@ -245,27 +316,11 @@ func (a *app) endpointForm(c *ui.Context, key string, e *endpointEditing) {
 			in.Border(1, t.Danger)
 		}
 	})
-	a.connectForm(c, key, &e.d, &e.groups, false, e.errField).address()
+	a.connectForm(c, key, &e.d, &e.group, false, e.errField).address()
 	a.connRow(c, "", func() {
 		ui.Checkbox(c.Key(key+"-protected"), &e.protected, msgEndpointProtected())
 	})
-	a.connRow(c, msgTags(), func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-			for i := range e.tags {
-				i := i
-				ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-					widget.TextInput(c.Key(key+"-tagk-"+itoa(i)), a.t(), &e.tags[i].key).Width(140).Placeholder(msgTagKey()).Label(msgTagKey())
-					widget.TextInput(c.Key(key+"-tagv-"+itoa(i)), a.t(), &e.tags[i].value).Grow(1).MinWidth(0).Placeholder(msgTagValue()).Label(msgTagValue())
-					if widget.QuietButton(c.Key(key+"-tagdel-"+itoa(i)), a.t(), "×").Label("删除标签").Clicked() {
-						e.tags = slices.Delete(e.tags, i, i+1)
-					}
-				})
-			}
-			if widget.QuietButton(c.Key(key+"-tagadd"), a.t(), msgAddTag()).Clicked() {
-				e.tags = append(e.tags, tagRow{})
-			}
-		})
-	})
+	a.tagRows(c, key, &e.tags)
 }
 
 // endpointOf is e as an endpoint, checked on its own.
@@ -310,7 +365,7 @@ func (a *app) commitEndpoint(e *endpointEditing) bool {
 		var fe fieldError
 		if errors.As(err, &fe) {
 			e.errField = fe.field
-			e.groups.reveal(fe.field)
+			e.group.reveal(fe.field)
 		}
 		e.err = err.Error()
 		return false
@@ -339,10 +394,12 @@ func (a *app) deleteEndpoint(id string) {
 	}
 	cfg := a.lib.Cfg.Clone()
 	cfg.Endpoints = slices.DeleteFunc(cfg.Endpoints, func(x config.Endpoint) bool { return x.ID == id })
+	detach := a.detachSources(id, "")
 	if err := a.saveEnvs(cfg); err != nil {
 		a.catalog.ep.err = err.Error()
 		return
 	}
+	detach()
 	a.catalog.sel, a.catalog.ep = "", endpointEditing{}
 }
 

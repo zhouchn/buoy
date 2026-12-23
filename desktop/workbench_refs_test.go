@@ -62,7 +62,7 @@ func TestPickerListsOnlyAllowedEndpoints(t *testing.T) {
 	s.form.Endpoint = ""
 	tt := wbTester(a)
 	tt.Frame()
-	if err := tt.Click(msgWbPickEndpoint()); err != nil {
+	if err := tt.Click(msgWbTyped()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -171,7 +171,7 @@ func TestEditEndpointFromWorkbenchAffectsEnv(t *testing.T) {
 	a.pickClient(s, "us-only")
 	tt := wbTester(a)
 	tt.Frame()
-	if err := tt.Click(msgEditInCatalog()); err != nil { // 客户端旁的「编辑」
+	if err := tt.Click(msgWbEditClient()); err != nil { // 客户端旁的「编辑原客户端」
 		t.Fatal(err)
 	}
 	a.showEndpoint("ep-us") // 接入点旁的「编辑」做的事
@@ -198,8 +198,12 @@ func TestSaveAsEnvHiddenForSessionFromEnv(t *testing.T) {
 	if blocked := a.openInWorkbench("us-dev", "us-only"); blocked != "" {
 		t.Fatal(blocked)
 	}
+	connectedTo(a, a.conn.cur())
 	tt := wbTester(a)
 	tt.Frame()
+	if !tt.HasText("断开") {
+		t.Fatalf("没显示连上后的页面: %q", tt.Texts())
+	}
 	if tt.HasText(msgSaveAsEnv()) {
 		t.Error("从环境打开的会话不该有「存成环境」")
 	}

@@ -54,7 +54,7 @@ type clientEditing struct {
 	// autoID is the ID made from autoFor, the name it was made from.
 	autoID, autoFor string
 	d               connDraft
-	groups          connGroups
+	group           connGroup
 	// pw is a new password typed in; "" keeps the one there. clearPW
 	// takes the one there away.
 	pw      string
@@ -164,23 +164,24 @@ func (a *app) clientID() string {
 func (a *app) clientPage(c *ui.Context) {
 	e := &a.catalog.cl
 	if !e.open {
-		a.catalogEmpty(c)
+		a.catalogEmpty(c, "cl-first", msgNoClients(), msgNoClientsHint(), msgNewClient(), a.newClient)
 		return
 	}
 	t := c.Theme()
 	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).Gap(t.Space(1.5)).MaxWidth(720).Children(func() {
+		ui.Column(c).Gap(12).MaxWidth(connFormW).Children(func() {
 			var u config.Users
 			if e.of != "" {
 				u = a.lib.Cfg.UsersOfClient(e.of, a.lib.Workbench)
-				ui.Text(c, msgClientUsage(len(u.Envs), len(u.Workbench))).TextColor(t.TextMuted)
+				ui.Text(c, msgClientUsage(len(u.Envs), len(u.Workbench))).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 			}
 			a.clientForm(c, "cl", e)
-			ui.Row(c).Gap(t.Space(2)).Margin(t.Space(2), 0, 0, 0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if widget.PrimaryButton(c.Key("cl-save"), a.t(), msgSaveClient()).Clicked() {
 					a.saveClient()
 				}
 				if e.of != "" {
+					ui.Spacer(c) // 删除离保存远一点
 					del := widget.Button(c.Key("cl-del"), a.t(), msgDeleteClient()).TextColor(t.Danger).Disabled(!u.Empty())
 					if !u.Empty() {
 						del.Tooltip(msgDeleteEndpointBlocked(u))
@@ -192,7 +193,7 @@ func (a *app) clientPage(c *ui.Context) {
 				}
 			})
 			if e.err != "" {
-				ui.Text(c, e.err).TextColor(t.Danger).Wrap()
+				ui.Text(c, e.err).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
 			}
 			if e.of != "" {
 				a.usedByList(c, "cl", a.clientUsers(e.of))
@@ -201,77 +202,83 @@ func (a *app) clientPage(c *ui.Context) {
 	})
 }
 
-// clientForm draws e's fields: name, ID, identity, password, the folded
-// groups, allowed endpoints and tags. The 工作台 opens it for a new client.
+// clientForm draws e's fields in three cards: 它是谁（名称、ID），怎么登录
+// （和工作台的客户端卡片一样），能连哪里、带什么参数和标签。
 func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 	t := c.Theme()
-	a.connRow(c, msgClientName(), func() {
-		widget.TextInput(c.Key(key+"-name"), a.t(), &e.name).Grow(1).MinWidth(0).Label(msgClientName())
-	})
-	a.connRow(c, msgClientIDLabel(), func() {
-		if e.of != "" {
-			ui.Text(c, e.of).Font("monospace")
-			return
-		}
-		if !e.idEdited {
-			e.id = a.clientID()
-		}
-		before := e.id
-		in := widget.TextInput(c.Key(key+"-id"), a.t(), &e.id).Grow(1).MinWidth(0).Font("monospace").Label(msgClientIDLabel())
-		if errOn(e.errField, "id") {
-			in.Border(1, t.Danger)
-		}
-		if e.id != before {
-			e.idEdited = true
-		}
-	})
-	if e.of == "" {
-		formRows{a: a, c: c}.note(msgClientIDNote())
-	}
-	f := a.connectForm(c, key, &e.d, &e.groups, false, e.errField)
-	f.identity()
-	a.connRow(c, msgPassword(), func() {
-		ph := ""
-		if e.of != "" {
-			cl, _ := a.lib.Cfg.Client(e.of)
-			ph = a.passwordState(cl).String()
-			if ph != pwNone.String() {
-				ph += "，" + msgPasswordKeep()
+	a.formCard(c, func() {
+		a.connRow(c, msgClientName(), func() {
+			widget.TextInput(c.Key(key+"-name"), a.t(), &e.name).Grow(1).MinWidth(0).Label(msgClientName())
+		})
+		a.connRow(c, msgClientIDLabel(), func() {
+			if e.of != "" {
+				ui.Text(c, e.of).Font("monospace")
+				return
 			}
-		}
-		widget.TextInput(c.Key(key+"-pw"), a.t(), &e.pw).Password().Grow(1).MinWidth(0).Placeholder(ph).Label(msgPassword()).Disabled(e.clearPW)
-		if e.sealed != "" {
-			ui.Checkbox(c.Key(key+"-pwclear"), &e.clearPW, msgPasswordClear())
+			if !e.idEdited {
+				e.id = a.clientID()
+			}
+			before := e.id
+			in := widget.TextInput(c.Key(key+"-id"), a.t(), &e.id).Grow(1).MinWidth(0).Font("monospace").Label(msgClientIDLabel())
+			if errOn(e.errField, "id") {
+				in.Border(1, t.Danger)
+			}
+			if e.id != before {
+				e.idEdited = true
+			}
+		})
+		if e.of == "" {
+			formRows{a: a, c: c}.note(msgClientIDNote())
 		}
 	})
-	f.advanced()
-	a.connRow(c, msgAllowedEndpoints(), func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-			if len(a.lib.Cfg.Endpoints) > 6 {
+	a.formCard(c, func() {
+		f := a.connectForm(c, key, &e.d, &e.group, false, e.errField)
+		f.identity()
+		a.connRow(c, msgPassword(), func() {
+			ph := ""
+			if e.of != "" {
+				cl, _ := a.lib.Cfg.Client(e.of)
+				ph = a.passwordState(cl).String()
+				if ph != pwNone.String() {
+					ph += "，" + msgPasswordKeep()
+				}
+			}
+			widget.TextInput(c.Key(key+"-pw"), a.t(), &e.pw).Password().Grow(1).MinWidth(0).Placeholder(ph).Label(msgPassword()).Disabled(e.clearPW)
+			if e.sealed != "" {
+				ui.Checkbox(c.Key(key+"-pwclear"), &e.clearPW, msgPasswordClear())
+			}
+		})
+		f.advanced()
+	})
+	a.formCard(c, func() {
+		a.labeledRow(c, msgAllowedEndpoints(), "", func() {
+			if len(a.lib.Cfg.Endpoints) > searchOver {
 				widget.TextInput(c.Key(key+"-epsearch"), a.t(), &e.search).Placeholder(msgSearchEndpoints()).Label(msgSearchEndpoints()).FillWidth()
 			}
 			q := strings.ToLower(strings.TrimSpace(e.search))
-			for _, ep := range sortedEndpoints(a.lib.Cfg) {
-				label := ep.DisplayName() + "  " + ep.Host
-				if q != "" && !strings.Contains(strings.ToLower(label), q) && !e.allowed[ep.ID] {
-					continue
-				}
-				on := e.allowed[ep.ID]
-				ui.Checkbox(c.Key(key+"-ep-"+ep.ID), &on, label)
-				if on != e.allowed[ep.ID] {
-					if e.allowed == nil {
-						e.allowed = map[string]bool{}
+			ui.Column(c).Gap(8).PaddingY(6).Children(func() {
+				for _, ep := range sortedEndpoints(a.lib.Cfg) {
+					label := ep.DisplayName() + "  " + ep.Host
+					if q != "" && !strings.Contains(strings.ToLower(label), q) && !e.allowed[ep.ID] {
+						continue
 					}
-					e.allowed[ep.ID] = on
+					on := e.allowed[ep.ID]
+					ui.Checkbox(c.Key(key+"-ep-"+ep.ID), &on, label)
+					if on != e.allowed[ep.ID] {
+						if e.allowed == nil {
+							e.allowed = map[string]bool{}
+						}
+						e.allowed[ep.ID] = on
+					}
 				}
-			}
+			})
 			if !e.newEP.open {
-				if widget.QuietButton(c.Key(key+"-newep"), a.t(), msgNewEndpointInline()).Clicked() {
+				if a.linkButton(c.Key(key+"-newep"), msgNewEndpointInline()).AlignSelf(ui.Start).Clicked() {
 					a.clientNewEndpoint()
 				}
 				return
 			}
-			ui.Column(c).Gap(t.Space(1)).Padding(t.Space(2)).Radius(a.t().Radius.Inner).Background(a.t().Fill.Well).Children(func() {
+			ui.Column(c).Gap(8).Padding(12).Radius(a.t().Radius.Inner).Background(a.t().Fill.Well).Children(func() {
 				a.endpointForm(c, key+"-newep", &e.newEP)
 				ui.Row(c).Gap(t.Space(2)).Children(func() {
 					if widget.PrimaryButton(c.Key(key+"-newep-save"), a.t(), msgSaveEndpoint()).Clicked() {
@@ -286,26 +293,10 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 				}
 			})
 		})
-	})
-	a.labeledRow(c, msgClientParams(), msgClientParamsHint(), func() {
-		a.paramRows(c, key+"-p", &e.params, true, e.errField == "params")
-	})
-	a.connRow(c, msgTags(), func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-			for i := range e.tags {
-				i := i
-				ui.Row(c).Gap(t.Space(1)).Children(func() {
-					widget.TextInput(c.Key(key+"-tagk-"+itoa(i)), a.t(), &e.tags[i].key).Width(140).Placeholder(msgTagKey()).Label(msgTagKey())
-					widget.TextInput(c.Key(key+"-tagv-"+itoa(i)), a.t(), &e.tags[i].value).Grow(1).MinWidth(0).Placeholder(msgTagValue()).Label(msgTagValue())
-					if widget.QuietButton(c.Key(key+"-tagdel-"+itoa(i)), a.t(), "×").Label("删除标签").Clicked() {
-						e.tags = slices.Delete(e.tags, i, i+1)
-					}
-				})
-			}
-			if widget.QuietButton(c.Key(key+"-tagadd"), a.t(), msgAddTag()).Clicked() {
-				e.tags = append(e.tags, tagRow{})
-			}
+		a.labeledRow(c, msgClientParams(), msgClientParamsHint(), func() {
+			a.paramRows(c, key+"-p", &e.params, true, e.errField == "params")
 		})
+		a.tagRows(c, key, &e.tags)
 	})
 }
 
@@ -370,7 +361,7 @@ func (a *app) saveClient() bool {
 		var fe fieldError
 		if errors.As(err, &fe) {
 			e.errField = fe.field
-			e.groups.reveal(fe.field)
+			e.group.reveal(fe.field)
 		}
 		e.err = err.Error()
 		return false
@@ -397,10 +388,12 @@ func (a *app) deleteClient(id string) {
 	}
 	cfg := a.lib.Cfg.Clone()
 	cfg.Clients = slices.DeleteFunc(cfg.Clients, func(x config.Client) bool { return x.ID == id })
+	detach := a.detachSources("", id)
 	if err := a.saveEnvs(cfg); err != nil {
 		a.catalog.cl.err = err.Error()
 		return
 	}
+	detach()
 	a.catalog.selClient, a.catalog.cl = "", clientEditing{}
 }
 

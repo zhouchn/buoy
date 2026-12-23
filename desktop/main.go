@@ -25,7 +25,7 @@ func main() {
 		// 不让退出卡住。关掉最后一个窗口也走这里：没注册 OnWindowAllClosed，
 		// mygo 就直接退出。
 		a.conn.shutdown(2 * time.Second)
-		if err := prefs.saveSidebarWidth(a.sidebarW()); err != nil {
+		if err := prefs.save(a.currentPrefs()); err != nil {
 			log.Printf("保存界面偏好失败: %v", err)
 		}
 	})

@@ -539,7 +539,7 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 			outline(dd, "endpoint")
 			if d.endpoint != "" {
 				id := d.endpoint
-				if widget.QuietButton(c.Key("env-ep-edit-"+e.ID), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
+				if widget.TextButton(c.Key("env-ep-edit-"+e.ID), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
 					a.showEndpoint(id)
 				}
 			}
@@ -645,10 +645,10 @@ func (a *app) envClientRows(c *ui.Context, envID string, writable bool) {
 					ui.Text(c, msgEnvDefaultClient()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 				}
 				ui.Spacer(c)
-				if writable && i > 0 && widget.QuietButton(c.Key(fmt.Sprintf("env-cl-first-%s-%s", envID, id)), a.t(), msgMakeDefault()).Clicked() {
+				if writable && i > 0 && widget.TextButton(c.Key(fmt.Sprintf("env-cl-first-%s-%s", envID, id)), a.t(), msgMakeDefault()).Clicked() {
 					first = i
 				}
-				if widget.QuietButton(c.Key(fmt.Sprintf("env-cl-edit-%s-%s", envID, id)), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
+				if widget.TextButton(c.Key(fmt.Sprintf("env-cl-edit-%s-%s", envID, id)), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
 					a.showClient(id)
 				}
 				if writable && widget.IconButton(c.Key(fmt.Sprintf("env-cl-x-%s-%s", envID, id)), a.t(), msgRemoveEnvClient(name), widget.CloseIcon).Clicked() {
@@ -689,11 +689,30 @@ func (a *app) envClientRows(c *ui.Context, envID string, writable bool) {
 func (a *app) labeledRow(c *ui.Context, label, hint string, fn func()) {
 	t := c.Theme()
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Width(112).Shrink(0).MinHeight(32).Justify(ui.Center).Children(func() {
+		ui.Column(c).Width(connLabelW).Shrink(0).MinHeight(32).Justify(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(a.t().Text.Body).TextColor(t.TextMuted).Tooltip(hint)
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(fn)
 	})
+}
+
+// linkButton is a text button in the inputs' column (加一行、去看某一条).
+// 字和上面输入框的左缘对齐，不是按钮的边。
+func (a *app) linkButton(kc *ui.Context, label string) ui.Element {
+	return widget.TextButton(kc, a.t(), label).MarginStart(-a.t().Control.Quiet.X)
+}
+
+// addRow is the linkButton under a list of n rows that adds one. 一行都没有时
+// 它就是第一行，和左边的标签对齐同一条中线。
+func (a *app) addRow(c *ui.Context, key, label string, n int) (clicked bool) {
+	h := float32(0)
+	if n == 0 {
+		h = 32
+	}
+	ui.Row(c).MinHeight(h).AlignItems(ui.Center).Children(func() {
+		clicked = a.linkButton(c.Key(key), label).Clicked()
+	})
+	return clicked
 }
 
 // paramRows edits rows: one key and value per row, a × to drop it, and 添加
@@ -720,10 +739,7 @@ func (a *app) paramRows(c *ui.Context, key string, rows *[]paramDraft, writable,
 		*rows = append((*rows)[:drop:drop], (*rows)[drop+1:]...)
 	}
 	if writable {
-		b := widget.QuietButton(c.Key(key+"-add"), a.t(), msgAddParam()).
-			AlignSelf(ui.Start) // 靠左，不被拉成居中的一条
-		b.Children(func() { ui.Text(c, msgAddParam()).TextColor(t.TextMuted) })
-		if b.Clicked() {
+		if a.addRow(c, key+"-add", msgAddParam(), len(*rows)) {
 			*rows = append(*rows, paramDraft{})
 		}
 	} else if len(*rows) == 0 {

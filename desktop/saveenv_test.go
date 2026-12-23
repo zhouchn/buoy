@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/session"
 )
 
 // tempSession is a fresh workbench session connecting as cl-lab (client ID
@@ -68,16 +69,34 @@ func TestSaveAsEnvRejectsBadRewrite(t *testing.T) {
 	}
 }
 
-func TestSaveAsEnvOnlyForNonEnvSessions(t *testing.T) {
-	a, tt, _ := tempSession(t)
+// connectedTo puts s in the state of having connected as its form says.
+func connectedTo(a *app, s *connSession) {
+	s.phase, s.liveForm, s.liveAddr = connConnected, s.form, a.connAddr(s.form)
+	s.stream = session.NewStream(session.DefaultLimit)
+}
+
+// 连上了才给「存成环境」：没连过的表单上不知道通不通，只留「连接」和「保存
+// 连接」。从环境来的会话本来就是那个环境，连上了也没有。
+func TestSaveAsEnvOnlyOnceConnected(t *testing.T) {
+	a, tt, s := tempSession(t)
 	a.section = "connect"
 	tt.Frame()
-	if !tt.HasText(msgSaveAsEnv()) {
-		t.Errorf("临时会话应有「存成环境」: %q", tt.Texts())
+	if tt.HasText(msgSaveAsEnv()) {
+		t.Error("还没连接的表单不该有「存成环境」")
+	}
+	connectedTo(a, s)
+	tt.Frame()
+	if err := tt.Click(msgSaveAsEnv()); err != nil {
+		t.Fatalf("连上后应有「存成环境」: %v; %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !s.saveEnv.open || !tt.HasText(msgSaveEnvDo()) {
+		t.Error("点了没打开面板")
 	}
 	if blocked := a.openInWorkbench("alpha", "cl-v5"); blocked != "" {
 		t.Fatal(blocked)
 	}
+	connectedTo(a, a.conn.cur())
 	tt.Frame()
 	if tt.HasText(msgSaveAsEnv()) {
 		t.Error("从环境来的会话不该有")

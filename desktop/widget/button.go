@@ -6,11 +6,12 @@ import (
 	"github.com/morn/buoy/desktop/theme"
 )
 
-// 按钮只有四种样子，界面文件从这里挑一种，不自己给库的按钮补内边距和底色：
+// 按钮只有五种样子，界面文件从这里挑一种，不自己给库的按钮补内边距和底色：
 //
 //   - Button：有面、有边框的普通按钮，一个动作（保存、取消、巡检）。
 //   - PrimaryButton：强调色的那一个，一块地方至多一个（连接、跑一轮）。
 //   - QuietButton：没有面，指着时压一层薄底（表头、「+ 添加参数」、可点的标题）。
+//   - TextButton：写着字的 QuietButton（编辑、还原、「+ 添加」）。
 //   - IconButton：方的 QuietButton，里面一个图标（×、+、⋯）。
 //
 // 原来同一个「×」有三种做法：带边框的库按钮、指着有底色的、指着什么都不变的。
@@ -39,6 +40,18 @@ func QuietButton(c *ui.Context, tok *theme.Tokens, label string) ui.Element {
 	if b.Hovered() {
 		b.Background(tok.Fill.Hover)
 	}
+	return b
+}
+
+// TextButton is a QuietButton showing label. QuietButton 的 label 只是给辅助
+// 技术的名字，不画出来：要字的地方用这个，不然就是一块看不见的按钮。
+func TextButton(c *ui.Context, tok *theme.Tokens, label string) ui.Element {
+	b := QuietButton(c, tok, label).Shrink(0)
+	col := tok.UI.TextMuted
+	if b.Hovered() {
+		col = tok.UI.Text
+	}
+	b.Children(func() { ui.Text(c, label).FontSize(tok.Text.Meta).TextColor(col).SingleLine() })
 	return b
 }
 

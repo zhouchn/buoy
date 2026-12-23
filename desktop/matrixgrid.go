@@ -61,7 +61,7 @@ const (
 )
 
 // envGroup is the columns whose endpoint carries one value of the group-by
-// tag. Value "" is 未打此 tag. First is the group's first endpoint: a new
+// tag. Value "" is 未分组. First is the group's first endpoint: a new
 // environment made from the group's + connects to it.
 type envGroup struct {
 	Value string
@@ -79,7 +79,7 @@ func stageOf(cfg *config.Config, e config.Environment) string {
 }
 
 // groupEnvs groups envs by the group-by tag of their endpoint (cfg.GroupBy):
-// values in order of first appearance, 未打此 tag always last; within a
+// values in order of first appearance, 未分组 always last; within a
 // group by stage, then name.
 func groupEnvs(cfg *config.Config, envs []config.Environment) []envGroup {
 	key := cfg.GroupBy()

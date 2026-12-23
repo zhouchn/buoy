@@ -46,7 +46,7 @@ func TestCatalogGroupsByTag(t *testing.T) {
 	a := catalogApp(t, taggedCfg())
 	tt := catalogTester(a)
 	tt.Frame()
-	for _, want := range []string{"us (2)", "未打此 tag (1)", "美国一", "无标签"} {
+	for _, want := range []string{"us (2)", "未分组 (1)", "美国一", "无标签"} {
 		if !tt.HasText(want) {
 			t.Errorf("没有 %q；看到 %q", want, tt.Texts())
 		}
@@ -57,7 +57,7 @@ func TestCatalogSwitchGroupKey(t *testing.T) {
 	a := catalogApp(t, taggedCfg())
 	tt := catalogTester(a)
 	tt.Frame()
-	if err := tt.Click("按 region 分组"); err != nil {
+	if err := tt.Click(msgGroupingNow("region")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -65,7 +65,7 @@ func TestCatalogSwitchGroupKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("prod (1)") || !tt.HasText("未打此 tag (2)") {
+	if !tt.HasText("prod (1)") || !tt.HasText("未分组 (2)") {
 		t.Errorf("按 stage 分组后看到 %q", tt.Texts())
 	}
 }

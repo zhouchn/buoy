@@ -47,7 +47,11 @@ func Segmented(c *ui.Context, tok *theme.Tokens, selected *int, labels ...string
 			on := i == *selected
 			switch {
 			case on:
-				seg.Background(t.Surface).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.14))
+				face := t.Surface
+				if t.Dark { // 暗色的卡片上轨道比控件面还亮，选中段会陷下去
+					face = t.SurfacePressed
+				}
+				seg.Background(face).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.14))
 			case seg.Hovered():
 				seg.Background(tok.Fill.Hover)
 			}
@@ -86,7 +90,7 @@ func Chip(tok *theme.Tokens, b ui.Element, on bool) ui.Element {
 
 // ChevronIcon is the small 「⌄」 of a dropdown; CheckIcon the ✓ of a
 // checked menu item; CloseIcon the × that removes or closes; MoreIcon the
-// 「⋯」 of a row's menu; PlusIcon the + that adds; CopyIcon the two sheets
+// 「⋯」 of a row's menu; ListIcon the lines of how a list is shown (分组); PlusIcon the + that adds; CopyIcon the two sheets
 // of 复制; BellIcon / BellOffIcon a subscription on / paused.
 var (
 	ChevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10">
@@ -102,6 +106,9 @@ var (
 <circle cx="3.5" cy="8" r="1.3" fill="currentColor"/>
 <circle cx="8" cy="8" r="1.3" fill="currentColor"/>
 <circle cx="12.5" cy="8" r="1.3" fill="currentColor"/>
+</svg>`))
+	ListIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
 </svg>`))
 	PlusIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
 <path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>

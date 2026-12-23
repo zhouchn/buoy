@@ -74,8 +74,8 @@ func TestReloadKeepsSidebarWidth(t *testing.T) {
 	}
 }
 
-// 侧栏宽度和 mygo 交来的窗口位置存进同一个 ui.json：哪一边先写都不会把
-// 另一边冲掉，下次启动两样都读得回来。
+// 侧栏宽度、接入点的分组方式和 mygo 交来的窗口位置存进同一个 ui.json：哪一边先写都不会把
+// 另一边冲掉，下次启动都读得回来。
 func TestPrefsRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", prefsFile)
 	s := openPrefs(path)
@@ -83,7 +83,9 @@ func TestPrefsRoundTrip(t *testing.T) {
 	if err := s.SaveWindowStates(win); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.saveSidebarWidth(260); err != nil {
+	a := &app{sidebarWidth: 260}
+	a.catalog.groupKey, a.catalog.flat = "stage", true
+	if err := s.save(a.currentPrefs()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveWindowStates(win); err != nil {
@@ -95,6 +97,9 @@ func TestPrefsRoundTrip(t *testing.T) {
 	b.applyPrefs(r.prefs())
 	if b.sidebarWidth != 260 {
 		t.Errorf("读回来的宽度 = %.1f，want 260", b.sidebarWidth)
+	}
+	if b.catalog.groupKey != "stage" || !b.catalog.flat {
+		t.Errorf("读回来的分组 = %q、不分组 %v，want stage、true", b.catalog.groupKey, b.catalog.flat)
 	}
 	got, err := r.LoadWindowStates()
 	if err != nil || !reflect.DeepEqual(got, win) {
