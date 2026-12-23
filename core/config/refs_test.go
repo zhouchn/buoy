@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -83,19 +82,16 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
-func TestLoadDirNeedsMigration(t *testing.T) {
+// 连接参数还写在环境里的旧文件不会被当成空配置默默读进来：环境没有接入点，
+// 载入报错。
+func TestLoadDirRejectsOldShape(t *testing.T) {
 	dir := t.TempDir()
 	old := "environments:\n  - id: e1\n    connect: {host: h, port: 1, protocol: \"5\"}\n"
 	if err := os.WriteFile(filepath.Join(dir, EnvironmentsFile), []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadDir(dir); !errors.Is(err, ErrNeedsMigration) {
-		t.Errorf("旧格式应 ErrNeedsMigration，得到 %v", err)
-	}
-	dir2 := t.TempDir()
-	os.WriteFile(filepath.Join(dir2, "connections.yaml"), []byte("connections: []\n"), 0o644)
-	if _, err := LoadDir(dir2); !errors.Is(err, ErrNeedsMigration) {
-		t.Errorf("有 connections.yaml 应 ErrNeedsMigration，得到 %v", err)
+	if _, err := LoadDir(dir); err == nil || !strings.Contains(err.Error(), "没有选接入点") {
+		t.Errorf("旧格式应报没有接入点，得到 %v", err)
 	}
 }
 

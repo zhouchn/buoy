@@ -21,10 +21,6 @@ func msgMoveLegacyFailed(from, to string, err error) string {
 	return fmt.Sprintf("把数据从 %s 搬到 %s 失败: %v", from, to, err)
 }
 
-// CredentialsFile is the file in the data directory that keeps passwords
-// (spec §7.12), apart from everything that is shown or shared.
-const CredentialsFile = "credentials.yaml"
-
 // dataEntries are the files and directories in a data directory that are
 // Buoy's data, which move all at once (moveLegacyData). Everything else the
 // app keeps there — window state, preferences — is not data but lives in
@@ -32,8 +28,7 @@ const CredentialsFile = "credentials.yaml"
 // of its installation goes in it.
 var dataEntries = []string{
 	EnvironmentsFile, legacyTargetsFile, EndpointsFile, ClientsFile, WorkbenchFile,
-	"paramsets.yaml", "plans.yaml", "master.key", "connections.yaml",
-	CredentialsFile, "suites",
+	"paramsets.yaml", "plans.yaml", "master.key", "suites",
 }
 
 // DataDir is where Buoy keeps its data, the same for the desktop app and the

@@ -1,16 +1,10 @@
 package config
 
-import (
-	"fmt"
-)
+import ()
 
 // ---------------------------------------------------------------------------
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
-
-func msgLegacyTLSConflict(env, transport string) string {
-	return fmt.Sprintf("环境 %s: 旧的 connect.tls 与 connect.transport %q 矛盾，删掉 tls 那一行", env, transport)
-}
 
 // Transports a connection can go over.
 const (
@@ -52,16 +46,10 @@ type ConnectParams struct {
 	// 跟着客户端加密存在 clients.yaml（2026-12-22 spec）。
 	Username string `yaml:"username,omitempty"`
 
-	// TLS 的键是 tlsOptions，不是 tls：旧文件里的 tls 是布尔开关（见
-	// UnmarshalYAML），两者不能同名。
 	TLS     *TLSParams     `yaml:"tlsOptions,omitempty"`
 	Session *SessionParams `yaml:"session,omitempty"`
 	Will    *WillParams    `yaml:"will,omitempty"`
 	V5      *V5Params      `yaml:"v5,omitempty"`
-
-	// legacyTLS is the old connect.tls as read, kept only so validate can
-	// name the environment when it contradicts Transport.
-	legacyTLS *bool
 }
 
 // TLSParams are the certificates for mqtts and wss. Paths, not contents: the
@@ -114,40 +102,6 @@ type V5Params struct {
 type KV struct {
 	Key   string `yaml:"key"`
 	Value string `yaml:"value"`
-}
-
-// UnmarshalYAML reads p, folding the old boolean connect.tls into Transport:
-// tls: true with no transport is mqtts. A tls that contradicts a transport
-// is left for validate to report, with the environment's name.
-//
-// 只在内存里折：文件下次保存时才以新形态写回（新结构里没有 tls 键）。
-func (p *ConnectParams) UnmarshalYAML(unmarshal func(any) error) error {
-	type Plain ConnectParams // 没有方法，避免递归；嵌入字段要导出名 yaml 才肯填
-	var shadow struct {
-		Plain `yaml:",inline"`
-		TLS   *bool `yaml:"tls"`
-	}
-	if err := unmarshal(&shadow); err != nil {
-		return err
-	}
-	*p = ConnectParams(shadow.Plain)
-	p.legacyTLS = shadow.TLS
-	if shadow.TLS != nil && *shadow.TLS && p.Transport == "" {
-		p.Transport = TransportMQTTS
-	}
-	return nil
-}
-
-// legacyTLSConflict reports whether the old tls flag says something other
-// than Transport does.
-func (p ConnectParams) legacyTLSConflict() bool {
-	if p.legacyTLS == nil {
-		return false
-	}
-	if *p.legacyTLS {
-		return !p.Secure()
-	}
-	return p.Secure()
 }
 
 // EffectiveTransport is Transport, with "" read as mqtt.

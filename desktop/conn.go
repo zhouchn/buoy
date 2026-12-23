@@ -287,7 +287,7 @@ func newConnSession(id string, cn connParams) *connSession {
 }
 
 // newConnState is no connections yet: they come from the data directory's
-// connections.yaml (attachConnStore), or the + beside 所有连接.
+// workbench.yaml (attachConnStore), or the + beside 所有连接.
 //
 // 进来选中第一条保存的连接（attachConnStore 选），和用例、参数集、环境几页一样；
 // 一条保存的都没有时，cur 自己开一条空白的。

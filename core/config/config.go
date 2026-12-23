@@ -42,10 +42,6 @@ func msgClientNotAllowed(client, endpoint, where string) string {
 
 func msgWhereEnv(env string) string { return "环境 " + env }
 
-func msgNeedsMigration(dir string) string {
-	return fmt.Sprintf("%s 里的连接配置还是旧格式（连接参数写在环境里），要先转换成接入点与客户端", dir)
-}
-
 func msgLegacyTargetsFile(dir string) string {
 	return fmt.Sprintf("%s 里只有 targets.yaml：它已改名为 environments.yaml，broker 改写在 connect 下，vars 改为 params，用例里的 {{inputs.x}} 与 {{env.x}} 都改为 {{params.x}}", dir)
 }
@@ -224,50 +220,9 @@ type legacyTargetsError struct{ dir string }
 func (e legacyTargetsError) Error() string        { return msgLegacyTargetsFile(e.dir) }
 func (e legacyTargetsError) Is(target error) bool { return target == ErrLegacyTargetsFile }
 
-// ErrNeedsMigration reports a data directory whose connections are still in
-// the old shape: connect params inside each environment, connections.yaml,
-// credentials.yaml. core/migrate converts it; nothing else reads it.
-var ErrNeedsMigration = errors.New("needs migration")
-
-type needsMigrationError struct{ dir string }
-
-func (e needsMigrationError) Error() string        { return msgNeedsMigration(e.dir) }
-func (e needsMigrationError) Is(target error) bool { return target == ErrNeedsMigration }
-
-// legacyFiles are files only the old shape has.
-var legacyFiles = []string{"connections.yaml", CredentialsFile}
-
-// NeedsMigration reports whether dir holds connections in the old shape.
-func NeedsMigration(dir string) bool {
-	for _, f := range legacyFiles {
-		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
-			return true
-		}
-	}
-	data, err := os.ReadFile(filepath.Join(dir, EnvironmentsFile))
-	if err != nil {
-		return false
-	}
-	var probe struct {
-		Environments []struct {
-			Connect any `yaml:"connect"`
-		} `yaml:"environments"`
-	}
-	if goyaml.Unmarshal(data, &probe) != nil {
-		return false
-	}
-	for _, e := range probe.Environments {
-		if e.Connect != nil {
-			return true
-		}
-	}
-	return false
-}
-
 // LoadDir loads the endpoints, clients and environments in dir and checks
 // them together. A directory with none of them has nothing yet, which is not
-// an error; one that has only targets.yaml gets ErrLegacyTargetsFile, one in
-// the old connections shape ErrNeedsMigration.
+// an error; one that has only targets.yaml gets ErrLegacyTargetsFile.
 func LoadDir(dir string) (*Config, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -278,9 +233,6 @@ func LoadDir(dir string) (*Config, error) {
 		if _, err := os.Stat(filepath.Join(dir, legacyTargetsFile)); err == nil {
 			return nil, legacyTargetsError{dir: abs}
 		}
-	}
-	if NeedsMigration(dir) {
-		return nil, needsMigrationError{dir: abs}
 	}
 
 	var cfg Config

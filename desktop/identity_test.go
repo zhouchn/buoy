@@ -3,34 +3,11 @@ package main
 import (
 	"testing"
 
-	"github.com/morn/buoy/core/creds"
-
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/paramset"
 )
-
-// fakeKeychain is a keychain kept in memory: the login keychain API reads
-// old passwords from during the one-time conversion.
-type fakeKeychain map[string]creds.Credential
-
-func (k fakeKeychain) Resolve(a string) (creds.Credential, error) {
-	c, ok := k[a]
-	if !ok {
-		return creds.Credential{}, creds.ErrMiss
-	}
-	return c, nil
-}
-func (k fakeKeychain) Set(a string, c creds.Credential) error { k[a] = c; return nil }
-func (k fakeKeychain) Delete(a string) error                  { delete(k, a); return nil }
-
-// withKeychain gives a an API whose keychain is kept in memory.
-func withKeychain(a *app) fakeKeychain {
-	kc := fakeKeychain{}
-	a.api = &API{keychain: kc}
-	return kc
-}
 
 // withAllClient adds to a's library a client 全通 allowed on every
 // environment's endpoint, alpha, beta and the protected gamma.

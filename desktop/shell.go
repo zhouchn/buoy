@@ -54,7 +54,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.shownSection = a.section
 	// 连接页的保存的连接跟着数据目录走：打开了数据目录就从它的
-	// connections.yaml 读，侧栏和内容区读到的是同一份。
+	// workbench.yaml 读，侧栏和内容区读到的是同一份。
 	a.mock.ensure()
 	a.conn.ensure()
 	a.attachConnStore()
@@ -109,7 +109,6 @@ func (a *app) view(c *ui.Context) {
 		a.sidebarToggle(c)
 	})
 	a.deleteAskDialog(c)
-	a.noticeDialogView(c)
 }
 
 // card gives an element the look of a block laid on the page: 卡片的面、
@@ -183,17 +182,12 @@ func (a *app) windowControlsBand(c *ui.Context) {
 func (a *app) reload() {
 	// 每次载入都走一遍：搬过之后新目录有数据，再走就什么都不做。
 	dir, notes := config.OpenDataDir()
-	notice, err := a.migrateOnStart(dir)
-	var lib *Library
-	var warnings []string
-	if err == nil {
-		lib, warnings, err = LoadLibrary(dir)
-	}
+	lib, warnings, err := LoadLibrary(dir)
 	if err != nil {
 		// Total failure (e.g. environments.yaml unreadable): enter the interface
 		// with the error shown as a warning, not a blank screen.
 		// 什么都没载入：每一份文件都当「读不出来」，哪一页都不许写——拿空
-		// 内容去存，会盖掉还没转换的旧文件（review Critical）。
+		// 内容去存，会盖掉磁盘上那份还没修好的文件。
 		lib = &Library{Dir: dir, ParamSetsErr: err, PlansErr: err, WorkbenchErr: err}
 		warnings = []string{err.Error()}
 	}
@@ -208,7 +202,7 @@ func (a *app) reload() {
 	}
 	// 还在拨号的巡检问的是旧文件里的环境：停掉，不让它们堵在旧通道上。
 	a.stopHealthChecks()
-	// connections.yaml 上次读不出来：重新载入就是人修好了文件来看的，再读一次
+	// workbench.yaml 上次读不出来：重新载入就是人修好了文件来看的，再读一次
 	// （attachConnStore 只在目录变了时读）。
 	if a.conn.loadErr != "" {
 		a.conn.reread = true
@@ -239,9 +233,6 @@ func (a *app) reload() {
 		sidebarWidth:  a.sidebarWidth,
 		// unlocked 刻意不带过去：受保护环境的解锁不持久化，重新载入之后
 		// 环境可能已经换了内容，旧的解锁不该替新的环境作数。
-	}
-	if notice != nil {
-		a.notice = *notice
 	}
 }
 

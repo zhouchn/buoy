@@ -128,9 +128,6 @@ type app struct {
 	delAsk deleteAsk
 	// catalog is the 连接信息 page.
 	catalog catalogState
-	// notice is what the window says once and waits for 知道了 on — the
-	// report of converting old connection settings.
-	notice noticeDialog
 
 	// tok is this frame's resolved visual decisions: the type scale, the
 	// panel color and the verdict colors. view installs it before building

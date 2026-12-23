@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/report"
 	"github.com/morn/buoy/core/suite"
@@ -40,10 +39,6 @@ type runSink struct {
 type API struct {
 	mu  sync.Mutex
 	lib *Library
-	// keychain is the login keychain, which the one-time conversion reads
-	// old passwords from; nil in tests that need none.
-	keychain creds.Store
-
 	// cancel and runID are the run-in-progress state, guarded by mu.
 	cancel context.CancelFunc
 	runID  int64

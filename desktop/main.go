@@ -6,12 +6,11 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/morn/buoy/core/creds"
 	"github.com/morn/buoy/desktop/theme"
 )
 
 func main() {
-	api := &API{keychain: creds.NewKeychainStore(creds.KeychainService)}
+	api := &API{}
 
 	a := &app{section: "reports", api: api, mock: newMockState(), conn: newConnState()}
 	a.reload()

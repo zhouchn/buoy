@@ -2,12 +2,10 @@
 //
 //	buoy run <suite.yaml> [flags]    执行测试用例
 //	buoy check [flags]               仅检查 broker 连通性
-//	buoy migrate [flags]             旧格式数据目录一次性转换
 package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -42,7 +40,6 @@ func msgUsage() string {
                         [--param k=v ...] [--param-set id ...] [--unlock 名字,名字|all]
                         [--json out.json]
   buoy check [--config environments.yaml] [--env 名字,名字|--all]
-  buoy migrate [--config environments.yaml] [--creds path]   把旧格式的数据目录转成接入点与客户端
 
 不给 --config 时读数据目录（$BUOY_DATA_DIR，否则 ~/.config/buoy）里的 environments.yaml，
 和桌面版是同一份。`
@@ -117,8 +114,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdRun(args[1:], stdout, stderr)
 	case "check":
 		return cmdCheck(args[1:], stdout, stderr)
-	case "migrate":
-		return cmdMigrate(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, msgUnknownSubcommand(subcmd))
 		fmt.Fprintln(stderr, msgUsage())
@@ -150,11 +145,9 @@ func configPath(given string, stderr io.Writer) string {
 	return path
 }
 
-// needsMigrationMsg is what every command but migrate says about a data
-// directory still in the old shape.
-func msgNeedsMigration() string {
-	return "数据目录还是旧格式：用桌面端打开一次，或运行 buoy migrate"
-}
+// loadMasterKey is this installation's master key; tests replace it to stay
+// off the login keychain.
+var loadMasterKey = creds.LoadOrCreateMasterKey
 
 // passwords gives clients' passwords: BUOY_PASSWORD_<客户端 id> first (CI has
 // no master key), then the sealed value in clients.yaml, opened with this
@@ -186,18 +179,14 @@ func (p *passwords) Get(c config.Client) (string, error) {
 }
 
 // loadConfig loads the data directory the environments file at cfgPath is
-// in. One in the old shape is exit code 2 with what to do about it.
+// in.
 func loadConfig(cfgPath string, stderr io.Writer) (*config.Config, int, bool) {
 	if filepath.Base(cfgPath) != config.EnvironmentsFile {
 		fmt.Fprintln(stderr, msgConfigNotEnvironments(cfgPath))
 		return nil, exitUsageError, false
 	}
 	cfg, err := config.LoadDir(filepath.Dir(cfgPath))
-	switch {
-	case errors.Is(err, config.ErrNeedsMigration):
-		fmt.Fprintln(stderr, msgNeedsMigration())
-		return nil, exitError, false
-	case err != nil:
+	if err != nil {
 		fmt.Fprintln(stderr, msgConfigLoad(cfgPath, err))
 		return nil, exitUsageError, false
 	}

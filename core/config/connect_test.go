@@ -3,30 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
-
-	goyaml "github.com/goccy/go-yaml"
 )
-
-// 旧的 connect.tls 布尔只在转换旧文件时读到（core/migrate）：读进来折成
-// transport，与 transport 矛盾的能被发现。
-func TestLegacyTLSBoolBecomesMQTTS(t *testing.T) {
-	var p ConnectParams
-	if err := goyaml.Unmarshal([]byte("host: h\nport: 1\nprotocol: \"5\"\ntls: true\n"), &p); err != nil {
-		t.Fatal(err)
-	}
-	if p.EffectiveTransport() != TransportMQTTS || p.legacyTLSConflict() {
-		t.Errorf("tls: true 读成 %q", p.EffectiveTransport())
-	}
-	for _, bad := range []string{"tls: true\ntransport: ws\n", "tls: false\ntransport: mqtts\n"} {
-		var q ConnectParams
-		if err := goyaml.Unmarshal([]byte("host: h\nport: 1\n"+bad), &q); err != nil {
-			t.Fatal(err)
-		}
-		if !q.legacyTLSConflict() {
-			t.Errorf("%q 应判为矛盾", bad)
-		}
-	}
-}
 
 func TestConnectDefaults(t *testing.T) {
 	var p ConnectParams

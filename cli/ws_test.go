@@ -50,50 +50,11 @@ func writeConfig(t *testing.T, dir, fixture string) string {
 	return filepath.Join(dir, config.EnvironmentsFile)
 }
 
-// fakeKeychain keeps the test off the login keychain: a fixed master key
-// and an empty keychain.
+// fakeKeychain keeps the test off the login keychain: a fixed master key.
 func fakeKeychain(t *testing.T) {
-	key, kc := loadMasterKey, keychain
-	t.Cleanup(func() { loadMasterKey, keychain = key, kc })
+	key := loadMasterKey
+	t.Cleanup(func() { loadMasterKey = key })
 	loadMasterKey = func(string) (creds.MasterKey, bool, error) { return creds.MasterKey{7}, true, nil }
-	keychain = func() creds.Store { return nil }
-}
-
-func TestCLINeedsMigration(t *testing.T) {
-	dir := t.TempDir()
-	cfg := writeFile(t, dir, "environments.yaml", `environments:
-  - id: a
-    connect: {host: h, port: 1883, protocol: "5"}
-`)
-	for _, args := range [][]string{{"check", "--config", cfg}, {"run", writeFile(t, dir, "s.yaml", "name: s\ncases: []\n"), "--config", cfg}} {
-		var stdout, stderr bytes.Buffer
-		if code := run(args, &stdout, &stderr); code != exitError {
-			t.Errorf("%v: exit %d，想要 %d", args[0], code, exitError)
-		}
-		if !strings.Contains(stderr.String(), "数据目录还是旧格式：用桌面端打开一次，或运行 buoy migrate") {
-			t.Errorf("%v: stderr = %q", args[0], stderr.String())
-		}
-	}
-}
-
-func TestCLIMigrate(t *testing.T) {
-	dir := t.TempDir()
-	fakeKeychain(t)
-	cfg := writeFile(t, dir, "environments.yaml", `environments:
-  - id: a
-    name: A
-    connect: {host: h, port: 1883, protocol: "5"}
-`)
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"migrate", "--config", cfg}, &stdout, &stderr); code != exitOK {
-		t.Fatalf("exit %d: %s", code, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "1 个接入点") || !strings.Contains(stdout.String(), "1 个客户端") {
-		t.Errorf("报告 = %q", stdout.String())
-	}
-	if _, err := config.LoadDir(dir); err != nil {
-		t.Errorf("转换后读不出来: %v", err)
-	}
 }
 
 // 密码由 BUOY_PASSWORD_<客户端 id> 给出：CI 上没有主密钥也能跑。
