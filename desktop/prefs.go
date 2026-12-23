@@ -3,90 +3,92 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"log"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/egoist/mygo"
+
+	"github.com/morn/buoy/core/fsutil"
 )
 
-// uiPrefs is what the app remembers of how the user arranged the window,
-// beyond what mygo's StateKey keeps (position and size). It lives next to
-// mygo's window-state.json, in the data directory (useDataDir).
+// uiPrefs is how the user arranged the app: the sidebar width and, kept for
+// mygo by StateKey, each window's position and size.
 type uiPrefs struct {
-	SidebarWidth float32 `json:"sidebarWidth"`
+	SidebarWidth float32                     `json:"sidebarWidth,omitempty"`
+	Windows      map[string]mygo.WindowState `json:"windows,omitempty"`
 }
 
-const prefsFile = "ui-prefs.json"
+// prefsFile is where uiPrefs is kept, in the data directory.
+const prefsFile = "ui.json"
 
-// prefsPath is where uiPrefs is kept, or "" when the platform has no user
-// data directory — the app then simply forgets between launches.
-func prefsPath() string {
-	dir, err := mygo.App.Path(mygo.PathUserData)
-	if err != nil || dir == "" {
-		return ""
-	}
-	return filepath.Join(dir, prefsFile)
+// prefsStore keeps uiPrefs in one file. It is also mygo's WindowStateStore
+// (App.SetWindowStateStore), so window states land in the same file instead
+// of a window-state.json of mygo's own; every write is the whole of what it
+// holds, so neither side drops the other's part.
+type prefsStore struct {
+	path string
+	mu   sync.Mutex
+	p    uiPrefs
 }
 
-// loadPrefs reads path. A missing or unreadable file is the defaults: a
+// openPrefs reads path. A missing or unreadable file is the defaults: a
 // preference is never a reason to keep the app from opening.
-func loadPrefs(path string) uiPrefs {
-	if path == "" {
-		return uiPrefs{}
+func openPrefs(path string) *prefsStore {
+	s := &prefsStore{path: path}
+	if data, err := os.ReadFile(path); err == nil {
+		var p uiPrefs
+		if json.Unmarshal(data, &p) == nil {
+			s.p = p
+		}
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return uiPrefs{}
-	}
-	var p uiPrefs
-	if json.Unmarshal(data, &p) != nil {
-		return uiPrefs{}
-	}
-	return p
+	return s
 }
 
-// savePrefs writes p to path, creating its directory.
-func savePrefs(path string, p uiPrefs) error {
-	if path == "" {
-		return errors.New("no user data directory")
+// prefs is what was remembered.
+func (s *prefsStore) prefs() uiPrefs {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.p
+}
+
+// saveSidebarWidth remembers w and writes the file.
+func (s *prefsStore) saveSidebarWidth(w float32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.p.SidebarWidth = w
+	return s.write()
+}
+
+// LoadWindowStates is for mygo: the window states read at launch.
+func (s *prefsStore) LoadWindowStates() (map[string]mygo.WindowState, error) {
+	return s.prefs().Windows, nil
+}
+
+// SaveWindowStates is for mygo: it remembers states and writes the file.
+func (s *prefsStore) SaveWindowStates(states map[string]mygo.WindowState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.p.Windows = states
+	return s.write()
+}
+
+// write writes s.p to s.path, creating its directory; s.mu is held.
+func (s *prefsStore) write() error {
+	if s.path == "" {
+		return errors.New("no data directory")
 	}
-	data, err := json.MarshalIndent(p, "", "  ")
+	data, err := json.MarshalIndent(s.p, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
-}
-
-// prefs is what the app's current state says to remember.
-func (a *app) prefs() uiPrefs {
-	return uiPrefs{SidebarWidth: a.sidebarW()}
+	return fsutil.WriteAtomic(s.path, data, 0o644)
 }
 
 // applyPrefs takes what was remembered.
 func (a *app) applyPrefs(p uiPrefs) {
 	a.sidebarWidth = clampSidebar(p.SidebarWidth)
-}
-
-// useDataDir makes the desktop framework keep what it writes — window
-// state, recent documents, the chosen language, web view sessions, logs —
-// in dir, the data directory (spec §7.12): every file Buoy writes that is
-// not part of its installation goes there, nothing in
-// ~/Library/Application Support, Caches or Logs. Call it before the first
-// window opens.
-func useDataDir(dir string) {
-	if dir == "" {
-		return
-	}
-	// 换过的路径 mygo 不替人建：头一次启动时数据目录可能还不存在，窗口状态
-	// 就写不进去。
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("建数据目录 %s 失败: %v", dir, err)
-	}
-	mygo.App.SetPath(mygo.PathUserData, dir)
-	mygo.App.SetPath(mygo.PathCache, filepath.Join(dir, "cache"))
-	mygo.App.SetPath(mygo.PathLogs, filepath.Join(dir, "logs"))
 }

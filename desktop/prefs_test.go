@@ -1,6 +1,9 @@
 package main
 
 import (
+	"reflect"
+
+	"github.com/egoist/mygo"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,17 +74,35 @@ func TestReloadKeepsSidebarWidth(t *testing.T) {
 	}
 }
 
-// 宽度存下来、下次启动读回来是同一个数。
+// 侧栏宽度和 mygo 交来的窗口位置存进同一个 ui.json：哪一边先写都不会把
+// 另一边冲掉，下次启动两样都读得回来。
 func TestPrefsRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", prefsFile)
-	a := &app{sidebarWidth: 260}
-	if err := savePrefs(path, a.prefs()); err != nil {
+	s := openPrefs(path)
+	win := map[string]mygo.WindowState{"main": {X: 263, Y: 123, Width: 960, Height: 640}}
+	if err := s.SaveWindowStates(win); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.saveSidebarWidth(260); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveWindowStates(win); err != nil {
+		t.Fatal(err)
+	}
+
+	r := openPrefs(path)
 	b := &app{}
-	b.applyPrefs(loadPrefs(path))
+	b.applyPrefs(r.prefs())
 	if b.sidebarWidth != 260 {
 		t.Errorf("读回来的宽度 = %.1f，want 260", b.sidebarWidth)
+	}
+	got, err := r.LoadWindowStates()
+	if err != nil || !reflect.DeepEqual(got, win) {
+		t.Errorf("读回来的窗口 = %v, %v，want %v", got, err, win)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	if len(entries) != 1 {
+		t.Errorf("目录里应只有 %s，得到 %v", prefsFile, entries)
 	}
 }
 
@@ -107,7 +128,7 @@ func TestBadPrefsFallBackToUsableWidth(t *testing.T) {
 				}
 			}
 			a := &app{}
-			a.applyPrefs(loadPrefs(path))
+			a.applyPrefs(openPrefs(path).prefs())
 			if a.sidebarWidth != tc.want {
 				t.Errorf("宽度 = %.1f，want %.1f", a.sidebarWidth, tc.want)
 			}

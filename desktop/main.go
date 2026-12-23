@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -14,18 +15,17 @@ func main() {
 
 	a := &app{section: "reports", api: api, mock: newMockState(), conn: newConnState()}
 	a.reload()
-	// 从这里起 mygo 写的文件（窗口位置等）也落进数据目录。
-	useDataDir(a.lib.Dir)
-	// 侧栏宽度这类窗口摆法在退出时存、启动时读，和 mygo 自己记窗口位置
-	// 尺寸是同一个时机：拖动途中每一帧都写盘没有必要。
-	prefsAt := prefsPath()
-	a.applyPrefs(loadPrefs(prefsAt))
+	// 侧栏宽度和窗口位置尺寸都记在数据目录的 ui.json 里：启动时读，退出时
+	// （窗口的还有关窗时）写，拖动途中每一帧都写盘没有必要。
+	prefs := openPrefs(filepath.Join(a.lib.Dir, prefsFile))
+	a.applyPrefs(prefs.prefs())
+	mygo.App.SetWindowStateStore(prefs)
 	mygo.App.OnQuit(func() {
 		// 工作台的连接正常下线（发 DISCONNECT，不触发遗嘱），最多等 2 秒，
 		// 不让退出卡住。关掉最后一个窗口也走这里：没注册 OnWindowAllClosed，
 		// mygo 就直接退出。
 		a.conn.shutdown(2 * time.Second)
-		if err := savePrefs(prefsAt, a.prefs()); err != nil {
+		if err := prefs.saveSidebarWidth(a.sidebarW()); err != nil {
 			log.Printf("保存界面偏好失败: %v", err)
 		}
 	})
