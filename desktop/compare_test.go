@@ -118,7 +118,7 @@ func TestComparePanelNoVerdictAfterCancel(t *testing.T) {
 	k := runCell(a.runs[0])
 	a.selectedCell = &k
 	tt := ui.NewTester(a.view, 1300, 1000)
-	wantTexts(t, tt, "beta · 失败 · 设备 EU")
+	wantTexts(t, tt, "beta · 失败 · 设备 EU", "这一轮已取消，没有对比结论")
 	if tt.HasText(lineOf(t, a, report.WholeCase)) || tt.HasText("跑完后给出对比结论") {
 		t.Errorf("取消的一轮不下结论，也不会再有: %q", tt.Texts())
 	}

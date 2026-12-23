@@ -22,6 +22,8 @@ func msgNoResponse() string  { return "未收到响应" }
 func msgAssertFail() string  { return "断言失败" }
 func msgActual() string      { return "实际" }
 func msgConnFailed() string  { return "连接失败" }
+func msgConn() string        { return "连接" }
+func msgConnOK() string      { return "正常" }
 func msgNotRun() string      { return "未执行" }
 func msgDetail() string      { return "详细信息" }
 func msgNoReason() string    { return "没有拿到失败原因" }
@@ -83,7 +85,7 @@ func Markdown(rep engine.RunReport, div []Divergence, sel Selection) (string, bo
 	fmt.Fprintf(&b, "**%s**:%s · %s\n", msgEnv(), envLabel, ts)
 
 	if sel.StepIndex == -1 {
-		renderConnFailure(&b, cr)
+		renderConn(&b, cr)
 	} else {
 		renderStepFailure(&b, cr, sel.StepIndex)
 	}
@@ -135,8 +137,14 @@ func CrossTargetLine(d *Divergence) string {
 // rendering helpers
 // ---------------------------------------------------------------------------
 
-func renderConnFailure(b *strings.Builder, cr *engine.CaseRun) {
+func renderConn(b *strings.Builder, cr *engine.CaseRun) {
 	fmt.Fprintf(b, "**%s**:%s\n", msgCase(), cr.CaseID)
+
+	// 连接段正常时也能选中来复制：照实说，不能贴出一句「连接失败」。
+	if cr.Connection.Status == engine.Pass {
+		fmt.Fprintf(b, "**%s**:%s\n", msgConn(), msgConnOK())
+		return
+	}
 
 	// 标题跟着结论走：被保护未解锁的环境没有「连接失败」，它根本没拨号。
 	title := msgConnFailed()

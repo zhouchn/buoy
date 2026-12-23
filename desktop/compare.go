@@ -23,7 +23,8 @@ func msgCompareTitle(cmp report.Comparison, what string) string {
 	}
 	return "匿名对比：" + what
 }
-func msgCompareWait() string { return "跑完后给出对比结论" }
+func msgCompareWait() string      { return "跑完后给出对比结论" }
+func msgCompareCancelled() string { return "这一轮已取消，没有对比结论" }
 func msgComparePeer(m report.Member) string {
 	return m.EnvName + " · " + statusText(m.Status) + " · " + m.ClientName
 }
@@ -102,6 +103,8 @@ func (a *app) comparePanel(c *ui.Context, rep reportView, m matrixModel, k cellK
 			ui.Text(c, msgCompareWait()).FontSize(meta).TextColor(t.TextMuted)
 		case a.runDone:
 			ui.Text(c, cmp.Line).Wrap()
+		default:
+			ui.Text(c, msgCompareCancelled()).FontSize(meta).TextColor(t.TextMuted)
 		}
 		ui.ScrollHorizontal(c).FillWidth().Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Stretch).Children(func() {

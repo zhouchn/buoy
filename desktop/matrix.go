@@ -9,6 +9,7 @@ import (
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/plan"
+	"github.com/morn/buoy/core/report"
 	"github.com/morn/buoy/desktop/theme"
 	"github.com/morn/buoy/desktop/widget"
 )
@@ -414,39 +415,51 @@ func (a *app) summaryBar(c *ui.Context, rep reportView) {
 	}
 }
 
-// peerCols is the columns of m whose cells the one at k is compared with:
-// the same role, or with no role the same client (core/report 的分组).
+// roleOf is the role col's client stands for in rep: the one it ran with,
+// else the one it has now. 这一屏画的是一轮的结果：跑完再改角色，表头、描边和
+// 对比都还按当时的说。
+func (a *app) roleOf(rep reportView, col matrixCol) string {
+	if rep.Live { // 存档是假数据，没记角色
+		for _, cr := range rep.Runs {
+			if cr.EnvID == col.EnvID && cr.Client == col.Client {
+				return cr.ClientRole
+			}
+		}
+	}
+	cl, _ := a.lib.Cfg.Client(col.Client)
+	return cl.Role
+}
+
+// peerCols is the columns of m whose cells the one at k is compared with.
+// 谁和谁比由 report.Compare 说了算，描边和下面的对比不会是两套话。
 //
-// 跑过的格子看当时的角色，没跑的看现在的配置：跑完再改角色，描边不能和下面
-// 的对比说两套话。存档是假数据，没有对比，也就没有同组。
+// 还没跑、正在跑时，没有结果的格子也描：先按没参与算进去。跑完（或取消）以后
+// 没有结果的列是后来才加的，对比里没有它。存档是假数据，没有对比。
 func (a *app) peerCols(rep reportView, m matrixModel, k cellKey) map[matrixCol]bool {
 	if a.lib == nil || !rep.Live {
 		return nil
 	}
-	ran := map[matrixCol]string{}
-	for _, cr := range rep.Runs {
-		if cr.CaseID == k.CaseID {
-			ran[matrixCol{cr.EnvID, cr.Client}] = cr.ClientRole
+	runs := rep.Runs
+	if a.running || len(runs) == 0 {
+		runs = slices.Clone(runs)
+		for _, col := range m.Cols {
+			if rep.findRun(col.cell(k.CaseID)) == nil {
+				runs = append(runs, engine.CaseRun{CaseID: k.CaseID, EnvID: col.EnvID, Client: col.Client,
+					ClientRole: a.roleOf(rep, col), Status: engine.Blocked})
+			}
 		}
 	}
-	group := func(col matrixCol) [2]string {
-		role, ok := ran[col]
-		if !ok {
-			cl, _ := a.lib.Cfg.Client(col.Client)
-			role = cl.Role
-		}
-		if role != "" {
-			return [2]string{role, ""}
-		}
-		return [2]string{"", col.Client}
-	}
-	self := matrixCol{k.EnvID, k.Client}
+	cmp, _ := report.Compare(runs, report.Selection{EnvID: k.EnvID, CaseID: k.CaseID, Client: k.Client, StepIndex: report.WholeCase})
 	out := map[matrixCol]bool{}
-	for _, col := range m.Cols {
-		if col != self && group(col) == group(self) {
-			out[col] = true
+	for _, p := range cmp.Members {
+		out[matrixCol{p.EnvID, p.Client}] = true
+	}
+	for _, e := range cmp.Excluded {
+		if e.Status != "" { // 空的是没有这个角色的环境
+			out[matrixCol{e.EnvID, e.Client}] = true
 		}
 	}
+	delete(out, matrixCol{k.EnvID, k.Client})
 	return out
 }
 

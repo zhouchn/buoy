@@ -60,3 +60,12 @@ func TestJSONRole(t *testing.T) {
 		t.Errorf("没角色时不该有 role:\n%s", buf.String())
 	}
 }
+
+// 连接正常的格子也能选中连接段来复制：不能写成「连接失败」贴进缺陷单。
+func TestMarkdownPassedConnectionIsNotAFailure(t *testing.T) {
+	rep, _ := euFails("dev-eu", "设备 EU-01", "设备")
+	md, ok := Markdown(rep, Attribute(rep), Selection{EnvID: "eu", CaseID: "c1", Client: "dev-eu", StepIndex: ConnStep})
+	if !ok || strings.Contains(md, "失败") || !strings.Contains(md, "**连接**:正常\n") {
+		t.Errorf("ok = %v, md:\n%s", ok, md)
+	}
+}

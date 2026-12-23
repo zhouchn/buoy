@@ -41,6 +41,14 @@ func msgCopyEnv() string         { return "复制环境" }
 func msgHeadMenuTitle() string   { return "环境操作" }
 func msgClientsRow() string      { return "客户端" }
 
+// msgRoleNow says a role was changed after the run shown.
+func msgRoleNow(role string) string {
+	if role == "" {
+		return "（现在没有角色）"
+	}
+	return "（现在的角色是「" + role + "」）"
+}
+
 // ---------------------------------------------------------------------------
 // 矩阵网格（主界面改版 spec §5.2）：列头是环境卡片，按区域分组；一个环境有
 // 几个客户端就分几列，卡片横跨它们，下面一行写各列是哪个角色或客户端；再下一行是
@@ -149,14 +157,19 @@ func colLabel(cfg *config.Config, e config.Environment, col matrixCol) string {
 	return e.DisplayName() + " · " + clientName(cfg, col.Client)
 }
 
-// colHead is what the clients row says of col, and its tooltip: the
-// client's role, else its name.
-func colHead(cfg *config.Config, col matrixCol) (text, tip string) {
-	name := clientName(cfg, col.Client)
-	if cl, ok := cfg.Client(col.Client); ok && cl.Role != "" {
-		return cl.Role, cl.Role + " · " + name
+// colHead is what the clients row of rep says of col, and its tooltip: the
+// role it stands for there (roleOf), else the client's name.
+func (a *app) colHead(rep reportView, col matrixCol) (text, tip string) {
+	name := clientName(a.lib.Cfg, col.Client)
+	text, tip = name, name
+	role := a.roleOf(rep, col)
+	if role != "" {
+		text, tip = role, role+" · "+name
 	}
-	return name, name
+	if cl, ok := a.lib.Cfg.Client(col.Client); ok && cl.Role != role {
+		tip += msgRoleNow(cl.Role)
+	}
+	return text, tip
 }
 
 // matrixGrid draws m, the grid of rep: region row, environment cards, the
@@ -175,10 +188,7 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 	}
 	// 只有一个客户端（或匿名）的环境就是普通的一列；有环境分了列，或者有客户端
 	// 标了角色，才多画一行，不然这一行全是空的。
-	roles := slices.ContainsFunc(m.Cols, func(col matrixCol) bool {
-		cl, _ := cfg.Client(col.Client)
-		return cl.Role != ""
-	})
+	roles := slices.ContainsFunc(m.Cols, func(col matrixCol) bool { return a.roleOf(rep, col) != "" })
 	split := roles || slices.ContainsFunc(m.Envs, func(e config.Environment) bool { return len(e.Clients) > 1 })
 	// 先记下来：下面画到一半，点击就会改掉 a.selectedCell。
 	var peers map[matrixCol]bool
@@ -265,7 +275,7 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 							for _, col := range envCols(e) {
 								name, tip := "", ""
 								if roles || len(e.Clients) > 1 {
-									name, tip = colHead(cfg, col)
+									name, tip = a.colHead(rep, col)
 								}
 								ui.Row(c).Width(matrixColumnWidth).Shrink(0).Justify(ui.Center).Children(func() {
 									ui.Text(c, name).SingleLine().Shrink(1).MinWidth(0).FontSize(meta).TextColor(t.TextMuted).Tooltip(tip)

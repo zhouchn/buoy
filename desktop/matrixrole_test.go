@@ -111,3 +111,41 @@ func TestRolelessHintOpensClient(t *testing.T) {
 		t.Errorf("section = %q, selClient = %q", a.section, a.catalog.selClient)
 	}
 }
+
+// 表头和下面的对比说的是同一轮：跑完再改角色，表头仍写当时的，悬停说明改过。
+func TestClientsRowKeepsRunRole(t *testing.T) {
+	a, tt := compareApp(t, devicePair()...)
+	ownClients(a)
+	setRole(t, a, "cl-a", "运维")
+	setRole(t, a, "cl-b", "设备")
+	tt.Frame()
+	if slices.Contains(tt.Texts(), "运维") {
+		t.Errorf("表头写了跑完后才改的角色: %q", tt.Texts())
+	}
+	rep := a.currentReport()
+	text, tip := a.colHead(rep, matrixCol{"alpha", "cl-a"})
+	if text != "设备" || tip != "设备 · 常规设备（现在的角色是「运维」）" {
+		t.Errorf("colHead = %q, %q", text, tip)
+	}
+	a.runs = nil
+	if text, _ := a.colHead(a.currentReport(), matrixCol{"alpha", "cl-a"}); text != "运维" {
+		t.Errorf("没有结果时应写现在的角色: %q", text)
+	}
+}
+
+// 跑完后才加进来的列没有结果，对比里没有它，也就不描边；正在跑的一轮里没轮到
+// 的格子照描。
+func TestPeerColsSkipColumnsAddedAfterRun(t *testing.T) {
+	a, _ := matrixApp(t)
+	setRole(t, a, "cl-a", "设备")
+	a.runs = devicePair()[:1]
+	a.runDone = true
+	k := runCell(a.runs[0])
+	if got := peersOf(a, k); len(got) != 0 {
+		t.Errorf("没跑过的列不该描边: %v", got)
+	}
+	a.running, a.runDone = true, false
+	if got := peersOf(a, k); !slices.Equal(got, []matrixCol{{"beta", "cl-a"}}) {
+		t.Errorf("跑着时没轮到的同角色格子应描边: %v", got)
+	}
+}
