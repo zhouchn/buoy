@@ -41,6 +41,9 @@ func msgPlanPreflight(cases, targets, cols, cells int) string {
 	}
 	return fmt.Sprintf("跑一轮是 %d 条用例 × %d 个环境（客户端轮流跑，共 %d 列）= %d 格", cases, targets, cols, cells)
 }
+func msgRolelessClients(n int) string {
+	return fmt.Sprintf("%d 个客户端没设测试角色，不会参与跨环境对比", n)
+}
 func msgPlanPreflightBlocked(n int) string {
 	return fmt.Sprintf("其中 %d 格会因缺少必填参数而阻塞", n)
 }
@@ -303,6 +306,29 @@ func (a *app) planPreflight(p plan.Plan) preflight {
 		}
 	}
 	return out
+}
+
+// rolelessClients is the clients of p's environments with no role that only
+// one of them uses, in column order: nothing in another environment is
+// compared with them. 只有一个环境时本来就没有对比，不提。
+func (a *app) rolelessClients(p plan.Plan) []string {
+	envs := columnOrder(a.lib.Cfg, a.lib.PlanEnvs(p))
+	if len(envs) < 2 {
+		return nil
+	}
+	used := map[string]int{}
+	var order []string
+	for _, e := range envs {
+		for _, id := range e.Clients {
+			if used[id]++; used[id] == 1 {
+				order = append(order, id)
+			}
+		}
+	}
+	return slices.DeleteFunc(order, func(id string) bool {
+		cl, ok := a.lib.Cfg.Client(id)
+		return !ok || cl.Role != "" || used[id] > 1
+	})
 }
 
 // planPick is the matrix's ⌘-click selection: the cases (by row head) and

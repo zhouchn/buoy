@@ -51,6 +51,9 @@ func msgEnvDefaultClient() string { return "默认" }
 func msgMakeDefault() string      { return "设为默认" }
 func msgAddEnvClient() string     { return "+ 添加客户端" }
 func msgAddEnvClientHint() string { return "只列允许这个接入点、还没加上的客户端" }
+func msgClientRoleTaken(name, role string) string {
+	return name + "（角色「" + role + "」已有）"
+}
 func msgRemoveEnvClient(name string) string {
 	return "从这个环境去掉 " + name
 }
@@ -640,11 +643,17 @@ func (a *app) envClientRows(c *ui.Context, envID string, writable bool) {
 		if len(d.clients) == 0 {
 			ui.Text(c, msgEnvNoClients()).TextColor(t.TextMuted).MinHeight(32)
 		}
+		roles := map[string]bool{} // 这个环境已有的角色
 		drop, first := -1, -1
 		for i, id := range d.clients {
 			name := clientName(cfg, id)
+			cl, _ := cfg.Client(id)
+			roles[cl.Role] = true
 			ui.Row(c).Gap(6).AlignItems(ui.Center).MinHeight(32).Children(func() {
 				ui.Text(c, name).SingleLine().Shrink(1).MinWidth(0)
+				if cl.Role != "" {
+					ui.Text(c, cl.Role).SingleLine().FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
+				}
 				if i == 0 {
 					ui.Text(c, msgEnvDefaultClient()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
 				}
@@ -676,9 +685,14 @@ func (a *app) envClientRows(c *ui.Context, envID string, writable bool) {
 				continue
 			}
 			id := cl.ID
-			items = append(items, widget.MenuItem{Key: id, Label: cl.DisplayName(), Do: func() {
+			item := widget.MenuItem{Key: id, Label: cl.DisplayName(), Do: func() {
 				d.clients = append(slices.Clone(d.clients), id)
-			}})
+			}}
+			// 加上了也存不进去（同一环境里角色不能重复），先在这里说清楚。
+			if cl.Role != "" && roles[cl.Role] {
+				item.Label, item.Disabled = msgClientRoleTaken(cl.DisplayName(), cl.Role), true
+			}
+			items = append(items, item)
 		}
 		dd := widget.Dropdown(c, a.t(), &ed.menu, "env-cl-add-"+envID, msgAddEnvClient(), items).
 			AlignSelf(ui.Start).Disabled(len(items) == 0).Tooltip(msgAddEnvClientHint())

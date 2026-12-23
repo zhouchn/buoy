@@ -748,3 +748,30 @@ func TestAdvancedGroupOpensInOneClick(t *testing.T) {
 		t.Error("再点一次没收起")
 	}
 }
+
+// 工作台改过再另存的客户端，扮演的还是原来那个角色；全新填写的没有。
+func TestWorkbenchCopyKeepsRole(t *testing.T) {
+	cfg := wbCfg()
+	cfg.Clients[1].Role = "设备"
+	a := wbApp(t, cfg)
+	s := a.conn.cur()
+	a.pickClient(s, "dev")
+	a.pickEndpoint(s, "ep-us")
+	typeUser(a, s, "bob", "pw")
+	a.saveConn()
+	a.saveConn()
+	if n := a.lib.Cfg.Clients; len(n) != 3 || n[2].Role != "设备" {
+		t.Fatalf("另存的客户端应沿用角色: %q %+v", s.formErr, n)
+	}
+
+	a = wbApp(t, wbCfg())
+	s = a.conn.cur()
+	a.pickEndpoint(s, "ep-us")
+	a.typeClient(s)
+	typeUser(a, s, "u1", "pw")
+	a.saveConn()
+	a.saveConn()
+	if n := a.lib.Cfg.Clients; len(n) != 3 || n[2].Role != "" {
+		t.Fatalf("全新的客户端不该有角色: %q %+v", s.formErr, n)
+	}
+}

@@ -213,3 +213,82 @@ func TestClientFormOpensGroupInOneClick(t *testing.T) {
 		t.Errorf("点一次没看到遗嘱的设置: %q", tt.Texts())
 	}
 }
+
+// twoRoleCfg is clientCfg with a second client 运维 in the same environment.
+func twoRoleCfg() *config.Config {
+	cfg := clientCfg()
+	cfg.Clients[0].Role = "设备"
+	cfg.Clients = append(cfg.Clients, config.Client{ID: "ops", Name: "运维号", Protocol: "5", Role: "运维", Endpoints: []string{"ep-us"}})
+	cfg.Environments[0].Clients = []string{"dev", "ops"}
+	return cfg
+}
+
+func TestClientFormSavesRole(t *testing.T) {
+	a := catalogApp(t, clientCfg())
+	a.openClient("dev")
+	a.catalog.cl.role = " 设备 "
+	if !a.catalog.cl.changed() {
+		t.Error("改了角色应算未保存的修改")
+	}
+	if !a.saveClient() {
+		t.Fatalf("保存失败: %s", a.catalog.cl.err)
+	}
+	if cl, _ := a.lib.Cfg.Client("dev"); cl.Role != "设备" {
+		t.Errorf("Role = %q, want 设备", cl.Role)
+	}
+	if e := a.catalog.cl; e.role != "设备" || e.changed() {
+		t.Errorf("存好的表单 role = %q, changed = %v", e.role, e.changed())
+	}
+	a.openClient("dev")
+	if e := a.catalog.cl; e.role != "设备" || e.changed() {
+		t.Errorf("重新打开 role = %q, changed = %v", e.role, e.changed())
+	}
+}
+
+func TestClientFormDuplicateRoleRejected(t *testing.T) {
+	a := catalogApp(t, twoRoleCfg())
+	a.openClient("ops")
+	a.catalog.cl.role = "设备"
+	if a.saveClient() {
+		t.Fatal("同一环境里角色重复不该存得上")
+	}
+	if !strings.Contains(a.catalog.cl.err, "同一环境里角色不能重复") {
+		t.Errorf("err = %q", a.catalog.cl.err)
+	}
+	if cl, _ := a.lib.Cfg.Client("ops"); cl.Role != "运维" {
+		t.Errorf("没存上，配置却变成了 %q", cl.Role)
+	}
+}
+
+func TestClientFormOffersExistingRoles(t *testing.T) {
+	a := catalogApp(t, twoRoleCfg())
+	a.catalog.tab = catClients
+	a.openClient("dev")
+	tt := catalogTester(a)
+	tt.Frame()
+	if err := tt.Click(msgPickRole()); err != nil {
+		t.Fatalf("%v; %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("设备") || !tt.HasText("运维") {
+		t.Fatalf("应列出已有的两个角色: %q", tt.Texts())
+	}
+	if err := tt.Click("运维"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.catalog.cl.role != "运维" {
+		t.Errorf("role = %q, want 运维", a.catalog.cl.role)
+	}
+}
+
+func TestClientFormWithoutRolesHasNoPicker(t *testing.T) {
+	a := catalogApp(t, clientCfg())
+	a.catalog.tab = catClients
+	a.openClient("dev")
+	tt := catalogTester(a)
+	tt.Frame()
+	if _, ok := tt.Find(msgPickRole()); ok || !tt.HasText(msgClientRole()) {
+		t.Errorf("没有角色可选时只有输入框: %q", tt.Texts())
+	}
+}

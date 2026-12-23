@@ -330,3 +330,13 @@ func TestReloadReleasesInFlightChecks(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// 角色不影响能不能连上：只改角色，巡检结论还作数。
+func TestRoleChangeKeepsHealth(t *testing.T) {
+	prev := matrixLibrary(t).Cfg
+	next := prev.Clone()
+	next.Clients[0].Role = "设备"
+	if got := connectChanged(prev, next); len(got) != 0 {
+		t.Errorf("connectChanged = %v, want none", got)
+	}
+}

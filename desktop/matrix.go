@@ -312,7 +312,7 @@ func (a *app) matrixView(c *ui.Context) {
 		// 网格和下钻一起纵向滚动：自绘网格自己不纵向滚。
 		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				a.matrixGrid(c, m)
+				a.matrixGrid(c, rep, m)
 
 				// The drill-down chain: 哪几格挂了 → 时间花在哪一步 → 这一步到底
 				// 发生了什么. Each step appears only once the one above it has been
@@ -335,8 +335,8 @@ func (a *app) matrixView(c *ui.Context) {
 // for assistive technology and the tooltip with the full conclusion, reason
 // included. Clicking a cell selects it for the swimlane drill-down below.
 // colLabel names the column — the environment, and its client when it has
-// several.
-func (a *app) matrixCell(c *ui.Context, r matrixRow, col matrixCol, colLabel string) {
+// several; peer marks a cell the selected one is compared with.
+func (a *app) matrixCell(c *ui.Context, r matrixRow, col matrixCol, colLabel string, peer bool) {
 	st := r.Cells[col]
 	color := statusColor(a.t().Status, st.Status)
 	label := msgCellLabel(r.Label, colLabel, st)
@@ -358,8 +358,15 @@ func (a *app) matrixCell(c *ui.Context, r matrixRow, col matrixCol, colLabel str
 			})
 		})
 
+	k := col.cell(r.CaseID)
+	switch {
+	case a.selectedCell != nil && *a.selectedCell == k:
+		box.Border(1, c.Theme().Accent)
+	case peer:
+		box.Border(1, c.Theme().TextMuted)
+	}
+
 	if box.Clicked() {
-		k := col.cell(r.CaseID)
 		// Toggle: clicking the same cell again closes the lane.
 		if a.selectedCell != nil && *a.selectedCell == k {
 			a.selectedCell = nil
@@ -398,6 +405,48 @@ func (a *app) summaryBar(c *ui.Context, rep reportView) {
 	if pf.Blocked > 0 {
 		ui.Text(c, msgPlanPreflightBlocked(pf.Blocked)).FontSize(a.t().Text.Meta).TextColor(c.Theme().Warning)
 	}
+	if ids := a.rolelessClients(rep.Plan); len(ids) > 0 {
+		hint := a.linkButton(c.Key("roleless-hint"), msgRolelessClients(len(ids))).AlignSelf(ui.Start)
+		if hint.Clicked() {
+			a.showClient(ids[0])
+		}
+	}
+}
+
+// peerCols is the columns of m whose cells the one at k is compared with:
+// the same role, or with no role the same client (core/report 的分组).
+//
+// 跑过的格子看当时的角色，没跑的看现在的配置：跑完再改角色，描边不能和下面
+// 的对比说两套话。存档是假数据，没有对比，也就没有同组。
+func (a *app) peerCols(rep reportView, m matrixModel, k cellKey) map[matrixCol]bool {
+	if a.lib == nil || !rep.Live {
+		return nil
+	}
+	ran := map[matrixCol]string{}
+	for _, cr := range rep.Runs {
+		if cr.CaseID == k.CaseID {
+			ran[matrixCol{cr.EnvID, cr.Client}] = cr.ClientRole
+		}
+	}
+	group := func(col matrixCol) [2]string {
+		role, ok := ran[col]
+		if !ok {
+			cl, _ := a.lib.Cfg.Client(col.Client)
+			role = cl.Role
+		}
+		if role != "" {
+			return [2]string{role, ""}
+		}
+		return [2]string{"", col.Client}
+	}
+	self := matrixCol{k.EnvID, k.Client}
+	out := map[matrixCol]bool{}
+	for _, col := range m.Cols {
+		if col != self && group(col) == group(self) {
+			out[col] = true
+		}
+	}
+	return out
 }
 
 // clientName is client id as shown, the ID itself when there is no such

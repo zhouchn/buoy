@@ -20,6 +20,10 @@ func msgClientIDLabel() string { return "ID" }
 func msgClientIDNote() string {
 	return "CI 里用 BUOY_PASSWORD_<ID> 给密码；保存后不能改"
 }
+func msgClientRole() string       { return "测试角色" }
+func msgClientRoleEmpty() string  { return "不设置，只和自己比" }
+func msgClientRoleNote() string   { return "各环境里角色相同的客户端会放在一起对比" }
+func msgPickRole() string         { return "选已有的角色" }
 func msgPassword() string         { return "密码" }
 func msgPasswordKeep() string     { return "留空则不改" }
 func msgPasswordClear() string    { return "清除密码" }
@@ -52,6 +56,8 @@ type clientEditing struct {
 	// (idEdited), fixed once saved.
 	id       string
 	idEdited bool
+	// role is its test role as typed, "" for none.
+	role string
 	// autoID is the ID made from autoFor, the name it was made from.
 	autoID, autoFor string
 	d               connDraft
@@ -112,7 +118,7 @@ func (e *clientEditing) changed() bool {
 		maps.DeleteFunc(m, func(_ string, on bool) bool { return !on })
 		return m
 	}
-	return e.name != o.name || (e.of == "" && e.idEdited) || e.d != o.d || e.pw != "" || e.clearPW ||
+	return e.name != o.name || e.role != o.role || (e.of == "" && e.idEdited) || e.d != o.d || e.pw != "" || e.clearPW ||
 		!maps.Equal(allows(e.allowed), allows(o.allowed)) ||
 		!slices.Equal(e.tags, o.tags) || !slices.Equal(e.params, o.params) || e.newEP.changed()
 }
@@ -142,7 +148,7 @@ func (a *app) openClient(id string) {
 		a.catalog.cl = clientEditing{}
 		return
 	}
-	e := clientEditing{open: true, of: cl.ID, id: cl.ID, name: cl.Name, d: draftOfClient(cl),
+	e := clientEditing{open: true, of: cl.ID, id: cl.ID, name: cl.Name, role: cl.Role, d: draftOfClient(cl),
 		allowed: map[string]bool{}, sealed: cl.Password, params: paramDrafts(cl.Params)}
 	for _, ep := range cl.Endpoints {
 		e.allowed[ep] = true
@@ -244,7 +250,7 @@ func (a *app) clientPage(c *ui.Context) {
 	})
 }
 
-// clientForm draws e's fields in three cards: 它是谁（名称、ID），怎么登录
+// clientForm draws e's fields in three cards: 它是谁（名称、ID、测试角色），怎么登录
 // （和工作台的客户端卡片一样），能连哪里、带什么参数和标签。
 func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 	t := c.Theme()
@@ -272,6 +278,11 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 		if e.of == "" {
 			formRows{a: a, c: c}.note(msgClientIDNote())
 		}
+		a.connRow(c, msgClientRole(), func() {
+			widget.TextInput(c.Key(key+"-role"), a.t(), &e.role).Grow(1).MinWidth(0).Placeholder(msgClientRoleEmpty()).Label(msgClientRole())
+			a.rolePicker(c, key+"-role-pick", &e.role)
+		})
+		formRows{a: a, c: c}.note(msgClientRoleNote())
 	})
 	a.formCard(c, func() {
 		f := a.connectForm(c, key, &e.d, &e.group, false, e.errField)
@@ -342,9 +353,24 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 	})
 }
 
+// rolePicker is the button beside the role input that lists the roles
+// clients already have; nothing while there are none. 选而不是再打一遍：差一个
+// 字就是另一个角色，悄悄不比了。
+func (a *app) rolePicker(c *ui.Context, key string, role *string) {
+	var items []widget.MenuItem
+	for _, r := range a.lib.Cfg.Roles() {
+		items = append(items, widget.MenuItem{Key: r, Label: r, Checked: r == strings.TrimSpace(*role), Do: func() { *role = r }})
+	}
+	if len(items) == 0 {
+		return
+	}
+	b := widget.IconButton(c.Key(key), a.t(), msgPickRole(), widget.ChevronIcon)
+	widget.MenuButton(c, a.t(), &a.dropdownState, key, b, widget.MenuSpec{Title: msgPickRole(), KeyPrefix: key + "-item-", Items: items})
+}
+
 // clientOf is e as a client, checked on its own; the password sealed.
 func (a *app) clientOf(e *clientEditing) (config.Client, error) {
-	cl := config.Client{ID: e.of, Name: strings.TrimSpace(e.name), Password: e.sealed}
+	cl := config.Client{ID: e.of, Name: strings.TrimSpace(e.name), Role: strings.TrimSpace(e.role), Password: e.sealed}
 	if cl.ID == "" {
 		cl.ID = strings.TrimSpace(a.clientID())
 		if cl.ID == "" {
@@ -418,7 +444,7 @@ func (a *app) saveClient() bool {
 		e.err = err.Error()
 		return false
 	}
-	e.of, e.id, e.sealed, e.pw, e.clearPW = cl.ID, cl.ID, cl.Password, "", false
+	e.of, e.id, e.role, e.sealed, e.pw, e.clearPW = cl.ID, cl.ID, cl.Role, cl.Password, "", false
 	e.keepOrig()
 	a.catalog.selClient = cl.ID
 	return true

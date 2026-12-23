@@ -43,7 +43,7 @@ func msgClientsRow() string      { return "客户端" }
 
 // ---------------------------------------------------------------------------
 // 矩阵网格（主界面改版 spec §5.2）：列头是环境卡片，按区域分组；一个环境有
-// 几个客户端就分几列，卡片横跨它们，下面一行写各列是哪个客户端；再下一行是
+// 几个客户端就分几列，卡片横跨它们，下面一行写各列是哪个角色或客户端；再下一行是
 // 巡检的连接层结论（按环境，巡检只用默认客户端）；其后每行一条用例。
 //
 // 不用 ui.Table：它的列头只能是一行字，放不下环境的状态。自己排：列宽固定，外面一层 ScrollHorizontal——宁可滚动也不压缩，压扁的列
@@ -149,9 +149,20 @@ func colLabel(cfg *config.Config, e config.Environment, col matrixCol) string {
 	return e.DisplayName() + " · " + clientName(cfg, col.Client)
 }
 
-// matrixGrid draws m: region row, environment cards, the clients row when
-// an environment has several, the 连接层 row, then the case rows.
-func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
+// colHead is what the clients row says of col, and its tooltip: the
+// client's role, else its name.
+func colHead(cfg *config.Config, col matrixCol) (text, tip string) {
+	name := clientName(cfg, col.Client)
+	if cl, ok := cfg.Client(col.Client); ok && cl.Role != "" {
+		return cl.Role, cl.Role + " · " + name
+	}
+	return name, name
+}
+
+// matrixGrid draws m, the grid of rep: region row, environment cards, the
+// clients row when an environment has several or a client has a role, the
+// 连接层 row, then the case rows.
+func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 	t := c.Theme()
 	meta := a.t().Text.Meta
 	// 没载入数据时 m 是空的：cfg 用不上，但不能先去读 a.lib。
@@ -162,9 +173,19 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 	row := func(h float32, fn func()) {
 		ui.Row(c).Height(h).Gap(matrixColumnGap).AlignItems(ui.Center).Children(fn)
 	}
-	// 只有一个客户端（或匿名）的环境就是普通的一列；有环境分了列才多画一行
-	// 客户端名，不然这一行全是空的。
-	split := slices.ContainsFunc(m.Envs, func(e config.Environment) bool { return len(e.Clients) > 1 })
+	// 只有一个客户端（或匿名）的环境就是普通的一列；有环境分了列，或者有客户端
+	// 标了角色，才多画一行，不然这一行全是空的。
+	roles := slices.ContainsFunc(m.Cols, func(col matrixCol) bool {
+		cl, _ := cfg.Client(col.Client)
+		return cl.Role != ""
+	})
+	split := roles || slices.ContainsFunc(m.Envs, func(e config.Environment) bool { return len(e.Clients) > 1 })
+	// 先记下来：下面画到一半，点击就会改掉 a.selectedCell。
+	var peers map[matrixCol]bool
+	peerCase := ""
+	if a.selectedCell != nil {
+		peers, peerCase = a.peerCols(rep, m, *a.selectedCell), a.selectedCell.CaseID
+	}
 	// 行头一列在左边不动，格子在右边横着滚：滚到第十二个环境时仍知道看的是
 	// 哪一行（原 ui.Table 的 Fixed 行头列）。没有共享滚动偏移的接口，两边靠
 	// 同样的固定行高对齐。
@@ -236,17 +257,18 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 						a.envHeaderCard(c, e, spanWidth(len(envCols(e))))
 					}
 				})
-				// 客户端：只给分了列的环境写，单列的环境留空——它就是普通的一列。
+				// 客户端：没人标角色时只给分了列的环境写，单列的环境留空——它就是
+				// 普通的一列。标了角色就每列都写，看得出谁和谁比、谁还没标。
 				if split {
 					row(matrixRegionRowHeight, func() {
 						for _, e := range m.Envs {
 							for _, col := range envCols(e) {
-								name := ""
-								if len(e.Clients) > 1 {
-									name = clientName(cfg, col.Client)
+								name, tip := "", ""
+								if roles || len(e.Clients) > 1 {
+									name, tip = colHead(cfg, col)
 								}
 								ui.Row(c).Width(matrixColumnWidth).Shrink(0).Justify(ui.Center).Children(func() {
-									ui.Text(c, name).SingleLine().Shrink(1).MinWidth(0).FontSize(meta).TextColor(t.TextMuted).Tooltip(name)
+									ui.Text(c, name).SingleLine().Shrink(1).MinWidth(0).FontSize(meta).TextColor(t.TextMuted).Tooltip(tip)
 								})
 							}
 						}
@@ -267,7 +289,8 @@ func (a *app) matrixGrid(c *ui.Context, m matrixModel) {
 					row(cellHeight, func() {
 						for _, col := range m.Cols {
 							ui.Column(c).Width(matrixColumnWidth).Shrink(0).Children(func() {
-								a.matrixCell(c, r, col, colLabel(cfg, envByID[col.EnvID], col))
+								a.matrixCell(c, r, col, colLabel(cfg, envByID[col.EnvID], col),
+									peers[col] && r.CaseID == peerCase)
 							})
 						}
 					})

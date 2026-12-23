@@ -425,3 +425,36 @@ func TestHeaderOpensEnvDrawerAndUnlock(t *testing.T) {
 		t.Error("不受保护的环境不该有解锁开关")
 	}
 }
+
+func TestEnvClientRowShowsRole(t *testing.T) {
+	a, tt := envClientsApp(t)
+	a.lib.Cfg.Clients[slices.IndexFunc(a.lib.Cfg.Clients, func(c config.Client) bool { return c.ID == "cl-a" })].Role = "设备"
+	a.envEdit.draft.clients = []string{"cl-a"}
+	tt.Frame()
+	if !tt.HasText("设备") {
+		t.Errorf("客户端旁应写角色: %q", tt.Texts())
+	}
+}
+
+func TestAddClientWithTakenRoleDisabled(t *testing.T) {
+	a, tt := envClientsApp(t)
+	for i := range a.lib.Cfg.Clients {
+		if id := a.lib.Cfg.Clients[i].ID; id == "cl-a" || id == "cl-b" {
+			a.lib.Cfg.Clients[i].Role = "设备"
+		}
+	}
+	a.envEdit.draft.clients = []string{"cl-a"}
+	tt.Frame()
+	if err := tt.Click(msgAddEnvClient()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	const item = "设备 B（角色「设备」已有）"
+	if err := tt.Click(item); err != nil {
+		t.Fatalf("%v; %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if got := a.envEdit.draft.clients; !slices.Equal(got, []string{"cl-a"}) {
+		t.Errorf("角色已有的客户端不该加得上: %v", got)
+	}
+}
