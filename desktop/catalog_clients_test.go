@@ -56,27 +56,44 @@ func TestNewClientWithoutEndpointsOpensEndpointForm(t *testing.T) {
 	}
 }
 
-func TestClientFormIDReadonlyAfterSave(t *testing.T) {
+// ID 不显示，由名称生成；重名的错开，存过之后改名也不变。
+func TestClientIDHiddenAndStable(t *testing.T) {
 	a := catalogApp(t, clientCfg())
-	a.newClient()
-	a.catalog.cl.name = "FW Test"
-	a.catalog.cl.allowed = map[string]bool{"ep-us": true}
-	if got := a.clientID(); got != "fw-test" {
-		t.Errorf("预填 ID = %q", got)
+	a.catalog.tab = catClients
+	tt := catalogTester(a)
+	add := func(name string) string {
+		t.Helper()
+		a.newClient()
+		tt.Frame()
+		if slices.Contains(tt.Texts(), "ID") { // 要整段相等：Client ID 是 MQTT 的字段，照旧显示
+			t.Errorf("新建时不该有 ID 一栏: %q", tt.Texts())
+		}
+		a.catalog.cl.name = name
+		a.catalog.cl.allowed = map[string]bool{"ep-us": true}
+		if !a.saveClient() {
+			t.Fatalf("保存失败: %s", a.catalog.cl.err)
+		}
+		return a.catalog.cl.of
 	}
-	if !a.saveClient() {
-		t.Fatalf("保存失败: %s", a.catalog.cl.err)
+	if id := add("FW Test"); id != "fw-test" {
+		t.Errorf("ID = %q", id)
 	}
-	a.catalog.cl.id, a.catalog.cl.idEdited = "changed", true
-	a.catalog.cl.name = "FW Test 2"
+	tt.Frame()
+	if slices.Contains(tt.Texts(), "ID") || tt.HasText("fw-test") {
+		t.Errorf("存好后不该显示 ID: %q", tt.Texts())
+	}
+	a.catalog.cl.name = "改了名"
 	if !a.saveClient() {
 		t.Fatalf("再存失败: %s", a.catalog.cl.err)
 	}
-	if _, ok := a.lib.Cfg.Client("fw-test"); !ok {
-		t.Errorf("保存过的客户端 ID 不能改: %+v", a.lib.Cfg.Clients)
+	if cl, ok := a.lib.Cfg.Client("fw-test"); !ok || cl.Name != "改了名" {
+		t.Errorf("改名后 ID 变了: %+v", a.lib.Cfg.Clients)
 	}
-	if _, ok := a.lib.Cfg.Client("changed"); ok {
-		t.Error("ID 被改了")
+	if id := add("FW Test"); id != "fw-test-2" {
+		t.Errorf("ID 被占时 = %q", id)
+	}
+	if id := add("生产设备"); !strings.HasPrefix(id, "cl-") {
+		t.Errorf("中文名的 ID = %q", id)
 	}
 }
 
@@ -133,24 +150,6 @@ func TestClientDeleteBlockedWhenUsed(t *testing.T) {
 	}
 	if !tt.HasText("被 1 个环境、0 个工作台连接使用") {
 		t.Errorf("表单顶部应写使用情况: %q", tt.Texts())
-	}
-}
-
-// 中文名得到的随机 ID：表单里显示的就是保存下来的，一帧一帧不变（review I1）。
-func TestNewClientIDStableForChineseName(t *testing.T) {
-	a := catalogApp(t, clientCfg())
-	a.newClient()
-	a.catalog.cl.name = "生产设备"
-	a.catalog.cl.allowed = map[string]bool{"ep-us": true}
-	shown := a.clientID()
-	if shown == "" || a.clientID() != shown {
-		t.Fatalf("ID 每次不一样: %q %q", shown, a.clientID())
-	}
-	if !a.saveClient() {
-		t.Fatal(a.catalog.cl.err)
-	}
-	if _, ok := a.lib.Cfg.Client(shown); !ok {
-		t.Errorf("存下的 ID 不是显示的 %q: %+v", shown, a.lib.Cfg.Clients)
 	}
 }
 

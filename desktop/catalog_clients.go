@@ -13,13 +13,9 @@ import (
 	"github.com/morn/buoy/desktop/widget"
 )
 
-func msgNewClient() string     { return "新建客户端" }
-func msgNewClientName() string { return "新客户端" }
-func msgClientName() string    { return "名称" }
-func msgClientIDLabel() string { return "ID" }
-func msgClientIDNote() string {
-	return "CI 里用 BUOY_PASSWORD_<ID> 给密码；保存后不能改"
-}
+func msgNewClient() string        { return "新建客户端" }
+func msgNewClientName() string    { return "新客户端" }
+func msgClientName() string       { return "名称" }
 func msgClientRole() string       { return "测试角色" }
 func msgClientRoleEmpty() string  { return "不设置，只和自己比" }
 func msgClientRoleNote() string   { return "各环境里角色相同的客户端会放在一起对比" }
@@ -39,8 +35,6 @@ func msgClientUsage(envs, wb int) string {
 	return fmt.Sprintf("被 %d 个环境、%d 个工作台连接使用", envs, wb)
 }
 func msgDeleteClientAsk(name string) string { return "删除客户端 " + name + "？" }
-func msgClientIDRequired() string           { return "ID 必填" }
-func msgClientIDTaken(id string) string     { return "ID " + id + " 已被别的客户端用了" }
 func msgClientParams() string               { return "参数" }
 func msgClientParamsHint() string {
 	return "这台设备自己的数据（SN、账号……）给用例用，盖过环境的同名参数"
@@ -52,16 +46,10 @@ type clientEditing struct {
 	open bool
 	of   string
 	name string
-	// id is the new client's ID: made from the name until typed in
-	// (idEdited), fixed once saved.
-	id       string
-	idEdited bool
 	// role is its test role as typed, "" for none.
-	role string
-	// autoID is the ID made from autoFor, the name it was made from.
-	autoID, autoFor string
-	d               connDraft
-	group           connGroup
+	role  string
+	d     connDraft
+	group connGroup
 	// pw is a new password typed in; "" keeps the one there. clearPW
 	// takes the one there away.
 	pw      string
@@ -124,7 +112,7 @@ func (e *clientEditing) edited() bool {
 		maps.DeleteFunc(m, func(_ string, on bool) bool { return !on })
 		return m
 	}
-	return e.name != o.name || e.role != o.role || (e.of == "" && e.idEdited) || e.d != o.d || e.pw != "" || e.clearPW ||
+	return e.name != o.name || e.role != o.role || e.d != o.d || e.pw != "" || e.clearPW ||
 		!maps.Equal(allows(e.allowed), allows(o.allowed)) ||
 		!slices.Equal(e.tags, o.tags) || !slices.Equal(e.params, o.params)
 }
@@ -154,7 +142,7 @@ func (a *app) openClient(id string) {
 		a.catalog.cl = clientEditing{}
 		return
 	}
-	e := clientEditing{open: true, of: cl.ID, id: cl.ID, name: cl.Name, role: cl.Role, d: draftOfClient(cl),
+	e := clientEditing{open: true, of: cl.ID, name: cl.Name, role: cl.Role, d: draftOfClient(cl),
 		allowed: map[string]bool{}, sealed: cl.Password, params: paramDrafts(cl.Params)}
 	for _, ep := range cl.Endpoints {
 		e.allowed[ep] = true
@@ -197,21 +185,6 @@ func (a *app) clientNewEndpoint() {
 		a.catalog.cl.newEP = endpointEditing{}
 	}
 	a.catalog.cl.newEP = e
-}
-
-// clientID is the ID the form's client has or will have.
-func (a *app) clientID() string {
-	e := &a.catalog.cl
-	if e.of != "" || e.idEdited {
-		return e.id
-	}
-	// 名字没变就用上次算的：中文名得到的是随机 ID，每帧重算就每帧一个样，
-	// 存下的也不是显示的那个（review I1）。
-	if e.autoID == "" || e.autoFor != e.name {
-		e.autoID = config.NewClientID(e.name, func(id string) bool { _, ok := a.lib.Cfg.Client(id); return ok })
-		e.autoFor = e.name
-	}
-	return e.autoID
 }
 
 // clientPage is the client form, its buttons, who uses it.
@@ -260,7 +233,7 @@ func (a *app) clientPage(c *ui.Context) {
 	})
 }
 
-// clientForm draws e's fields in three cards: 它是谁（名称、ID、测试角色），怎么登录
+// clientForm draws e's fields in three cards: 它是谁（名称、测试角色），怎么登录
 // （和工作台的客户端卡片一样），能连哪里、带什么参数和标签。
 func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 	t := c.Theme()
@@ -268,26 +241,6 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 		a.connRow(c, msgClientName(), func() {
 			widget.TextInput(c.Key(key+"-name"), a.t(), &e.name).Grow(1).MinWidth(0).Label(msgClientName())
 		})
-		a.connRow(c, msgClientIDLabel(), func() {
-			if e.of != "" {
-				ui.Text(c, e.of).Font("monospace")
-				return
-			}
-			if !e.idEdited {
-				e.id = a.clientID()
-			}
-			before := e.id
-			in := widget.TextInput(c.Key(key+"-id"), a.t(), &e.id).Grow(1).MinWidth(0).Font("monospace").Label(msgClientIDLabel())
-			if errOn(e.errField, "id") {
-				in.Border(1, t.Danger)
-			}
-			if e.id != before {
-				e.idEdited = true
-			}
-		})
-		if e.of == "" {
-			formRows{a: a, c: c}.note(msgClientIDNote())
-		}
 		a.connRow(c, msgClientRole(), func() {
 			widget.TextInput(c.Key(key+"-role"), a.t(), &e.role).Grow(1).MinWidth(0).Placeholder(msgClientRoleEmpty()).Label(msgClientRole())
 			a.rolePicker(c, key+"-role-pick", &e.role)
@@ -382,13 +335,8 @@ func (a *app) rolePicker(c *ui.Context, key string, role *string) {
 func (a *app) clientOf(e *clientEditing) (config.Client, error) {
 	cl := config.Client{ID: e.of, Name: strings.TrimSpace(e.name), Role: strings.TrimSpace(e.role), Password: e.sealed}
 	if cl.ID == "" {
-		cl.ID = strings.TrimSpace(a.clientID())
-		if cl.ID == "" {
-			return cl, fieldError{"id", msgClientIDRequired()}
-		}
-		if _, ok := a.lib.Cfg.Client(cl.ID); ok {
-			return cl, fieldError{"id", msgClientIDTaken(cl.ID)}
-		}
+		// ID 不给使用者看，也不用填：存的时候按名称生成，之后改名也不变。
+		cl.ID = config.NewClientID(cl.Name, func(id string) bool { _, ok := a.lib.Cfg.Client(id); return ok })
 	}
 	for _, ep := range a.lib.Cfg.Endpoints {
 		if e.allowed[ep.ID] {
@@ -454,7 +402,7 @@ func (a *app) saveClient() bool {
 		e.err = err.Error()
 		return false
 	}
-	e.of, e.id, e.role, e.sealed, e.pw, e.clearPW = cl.ID, cl.ID, cl.Role, cl.Password, "", false
+	e.of, e.role, e.sealed, e.pw, e.clearPW = cl.ID, cl.Role, cl.Password, "", false
 	e.keepOrig()
 	e.saved = true
 	a.catalog.selClient = cl.ID
