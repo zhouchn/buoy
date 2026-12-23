@@ -295,8 +295,12 @@ func (a *app) endpointPage(c *ui.Context) {
 		ui.Column(c).Gap(12).MaxWidth(connFormW).Children(func() {
 			a.formCard(c, func() { a.endpointForm(c, "ep", e) })
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if a.saveButton(c, "ep-save", msgSaveEndpoint(), e.of == "", e.changed(), &e.saved) {
+				save, discard := a.saveButtons(c, "ep", msgSaveEndpoint(), e.of == "", e.changed(), e.changed(), &e.saved)
+				switch {
+				case save:
 					a.saveEndpoint()
+				case discard:
+					a.openEndpoint(e.of)
 				}
 				if e.of != "" {
 					label := msgProbeEndpoint()

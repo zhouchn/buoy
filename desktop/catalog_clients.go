@@ -231,8 +231,12 @@ func (a *app) clientPage(c *ui.Context) {
 			}
 			a.clientForm(c, "cl", e)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if a.saveButton(c, "cl-save", msgSaveClient(), e.of == "", e.edited(), &e.saved) {
+				save, discard := a.saveButtons(c, "cl", msgSaveClient(), e.of == "", e.edited(), e.changed(), &e.saved)
+				switch {
+				case save:
 					a.saveClient()
+				case discard:
+					a.openClient(e.of)
 				}
 				if e.of != "" {
 					ui.Spacer(c) // 删除离保存远一点

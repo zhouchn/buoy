@@ -106,3 +106,61 @@ func TestClientSavedWithInlineEndpointOpen(t *testing.T) {
 		t.Errorf("saved=%v dirty=%v", tt.HasText(msgSaved()), a.catalogDirty())
 	}
 }
+
+// 放弃修改：回到存着的样子，不用再问，也不写配置；没改动时点不了，新条目没有
+// 这个按钮。
+func TestCatalogDiscard(t *testing.T) {
+	a := catalogApp(t, clientCfg())
+	cfg := a.lib.Cfg
+	tt := catalogTester(a)
+	discard := func() {
+		t.Helper()
+		tt.Frame()
+		if err := tt.Click(msgDiscard()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a.openEndpoint("ep-us")
+	a.catalog.probe = "连得上"
+	discard()
+	if a.catalog.probe == "" {
+		t.Error("没改动时也能点放弃修改")
+	}
+	a.catalog.ep.name, a.catalog.ep.d.host = "改了", ""
+	if a.saveEndpoint() {
+		t.Fatal("没有地址却存下了")
+	}
+	discard()
+	if e := a.catalog.ep; e.of != "ep-us" || e.name != "美国" || e.d.host != "us" || e.err != "" || e.changed() {
+		t.Errorf("接入点没回到原样: %+v", e)
+	}
+
+	a.catalog.tab = catClients
+	a.openClient("dev")
+	a.catalog.cl.name, a.catalog.cl.pw = "改了", "secret"
+	a.catalog.cl.allowed["ep-eu"] = false
+	discard()
+	if e := a.catalog.cl; e.of != "dev" || e.name != "开发" || e.pw != "" || !e.allowed["ep-eu"] || e.changed() {
+		t.Errorf("客户端没回到原样: %+v", e)
+	}
+	// 只在里面新建接入点填了一半，也能放弃。
+	a.clientNewEndpoint()
+	a.catalog.cl.newEP.name = "填了一半"
+	discard()
+	if a.catalog.cl.newEP.open || a.catalogDirty() {
+		t.Error("填了一半的新接入点还在")
+	}
+	if a.delAsk.open || a.lib.Cfg != cfg {
+		t.Errorf("放弃修改不该再问或写配置: ask=%v", a.delAsk.open)
+	}
+
+	a.catalog.cl.name = "看画面"
+	tt.Frame()
+	shoot(t, tt, "catalog-discard")
+	a.newClient()
+	tt.Frame()
+	if tt.HasText(msgDiscard()) {
+		t.Error("新客户端没有存着的样子可回")
+	}
+}

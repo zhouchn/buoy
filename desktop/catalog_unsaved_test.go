@@ -29,7 +29,13 @@ func TestSwitchingEndpointAsksAboutEdits(t *testing.T) {
 		t.Fatalf("取消后内容没了: %q %q", a.catalog.ep.of, a.catalog.ep.name)
 	}
 	click("美国二")
+	// 页面上也有一个「放弃修改」，按文字找到的是它：隔着确认框点不到。
 	click(msgDiscard())
+	if !a.delAsk.open || a.catalog.ep.name != "改了没存" {
+		t.Fatalf("隔着确认框点到了页面: ask=%v name=%q", a.delAsk.open, a.catalog.ep.name)
+	}
+	a.delAsk.yes()
+	tt.Frame()
 	if a.catalog.sel != "ep-2" || a.catalog.ep.of != "ep-2" {
 		t.Errorf("放弃后没换过去: sel=%q of=%q", a.catalog.sel, a.catalog.ep.of)
 	}
