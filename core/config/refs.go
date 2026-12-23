@@ -94,6 +94,17 @@ func (c *Config) TagKeys() []string {
 	return sortedKeys(seen)
 }
 
+// Roles are every role the clients have, sorted.
+func (c *Config) Roles() []string {
+	seen := map[string]bool{}
+	for _, cl := range c.Clients {
+		if cl.Role != "" {
+			seen[cl.Role] = true
+		}
+	}
+	return sortedKeys(seen)
+}
+
 // ValidateRefs checks what refers into c from outside it: the workbench
 // connections' client and endpoint.
 func (c *Config) ValidateRefs(wb []WorkbenchConn) error {

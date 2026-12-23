@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	goyaml "github.com/goccy/go-yaml"
@@ -43,6 +44,10 @@ func msgClientNotAllowed(client, endpoint, where string) string {
 
 func msgEnvDupClient(env, client string) string {
 	return fmt.Sprintf("环境 %s 把客户端 %s 列了两次", env, client)
+}
+
+func msgEnvDupRole(env, a, b, role string) string {
+	return fmt.Sprintf("环境 %s 里客户端 %s 和 %s 的角色都是「%s」，同一环境里角色不能重复", env, a, b, role)
 }
 
 func msgWhereEnv(env string) string { return "环境 " + env }
@@ -229,6 +234,10 @@ func Load(path string) (*Config, error) {
 	if err := goyaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", msgParseFailed(path), err)
 	}
+	// 手写的角色带了空格也还是那个角色：差一个空格就悄悄不比了。
+	for i := range cfg.Clients {
+		cfg.Clients[i].Role = strings.TrimSpace(cfg.Clients[i].Role)
+	}
 	if err := validate(&cfg); err != nil {
 		return nil, err
 	}
@@ -299,6 +308,7 @@ func validate(cfg *Config) error {
 		if !ok {
 			return errors.New(msgEnvUnknownEndpoint(t.DisplayName(), t.Endpoint))
 		}
+		roles := make(map[string]Client, len(t.Clients))
 		for i, id := range t.Clients {
 			if slices.Contains(t.Clients[:i], id) {
 				return errors.New(msgEnvDupClient(t.DisplayName(), id))
@@ -310,6 +320,14 @@ func validate(cfg *Config) error {
 			if !cl.Allows(ep.ID) {
 				return errors.New(msgClientNotAllowed(cl.DisplayName(), ep.DisplayName(), msgWhereEnv(t.DisplayName())))
 			}
+			if cl.Role == "" {
+				continue
+			}
+			// 同一环境里两个「设备」，别的环境的「设备」就不知道该和哪个比。
+			if other, dup := roles[cl.Role]; dup {
+				return errors.New(msgEnvDupRole(t.DisplayName(), other.DisplayName(), cl.DisplayName(), cl.Role))
+			}
+			roles[cl.Role] = cl
 		}
 	}
 	return nil

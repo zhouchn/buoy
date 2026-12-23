@@ -69,6 +69,10 @@ type Client struct {
 	// cases it runs: they go over the environment's params of the same name.
 	Params map[string]string `yaml:"params,omitempty"`
 	Tags   Tags              `yaml:"tags,omitempty"`
+	// Role is what the client stands for in the tests（设备、运维……）: clients
+	// of one role are compared with each other across environments. "" is
+	// compared only with itself (spec 2026-12-23-client-role-compare §4).
+	Role string `yaml:"role,omitempty"`
 }
 
 // DisplayName is the client's name, or its ID when it has none.
