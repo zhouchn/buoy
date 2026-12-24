@@ -134,7 +134,7 @@ func (f connectForm) file(key, label string, v *string, hint, problem, field str
 		*v = homeRelative(path)
 	}
 	a.connRow(c, label, func() {
-		box := ui.Row(f.k(key)).Grow(1).MinWidth(0).MinHeight(32).Gap(8).AlignItems(ui.Center).
+		box := ui.Row(f.k(key)).Grow(1).MinWidth(0).MaxWidth(connFieldW).MinHeight(32).Gap(8).AlignItems(ui.Center).
 			PaddingX(4).Radius(a.t().Radius.Field).Border(1, t.Border).Disabled(f.disabled)
 		if files := box.DroppedFiles(); len(files) > 0 && !f.disabled {
 			*v = homeRelative(files[0])

@@ -21,6 +21,15 @@ func msgBadNumber(label string) string {
 	return fmt.Sprintf("%s 要是不小于 0 的整数，或者留空", label)
 }
 
+func msgZeroNotAllowed(label, def string) string {
+	return fmt.Sprintf("%s 不能是 0，留空就是默认的 %s", label, def)
+}
+func msgBadUserProp(line string) string {
+	return fmt.Sprintf("User Properties 的「%s」要写成 key=value", line)
+}
+func msgWillPayload() string { return "遗嘱内容" }
+func msgUserProps() string   { return "用户属性" }
+
 // msgDefault is the faint text in an input left empty: what it then is.
 // 一律写在框里、一律「默认 …」：框里的淡字本来就是「不填会怎样」，不用再说
 // 「留空」。是数就空一格（默认 30），是一种效果就连着写（默认不过期）。单位
@@ -49,6 +58,9 @@ var connTransports = []string{config.TransportMQTT, config.TransportMQTTS, confi
 
 // connDefaultPorts are the usual ports of connTransports, by index.
 var connDefaultPorts = []string{"1883", "8883", "8083", "8084"}
+
+// maxReceiveMax is what an MQTT 5 client that names no Receive Maximum has.
+const maxReceiveMax = 65535
 
 // connDraft is config.ConnectParams as the form holds it: numbers as typed,
 // so a half-typed one is kept until saving says what is wrong with it;
@@ -225,6 +237,15 @@ func (d connDraft) apply() (config.ConnectParams, int, error) {
 		}
 		return n
 	}
+	// 0 存下来就是「没填」，会悄悄变成默认值：不如当场说。
+	positive := func(field, label, s string, def int) int {
+		n := num(field, label, s)
+		if n == 0 && strings.TrimSpace(s) != "" && bad == nil {
+			bad = &fieldError{field, msgZeroNotAllowed(label, strconv.Itoa(def))}
+		}
+		return n
+	}
+	v5 := envProtocols[d.protocol] == "5"
 	p := config.ConnectParams{
 		Host: strings.TrimSpace(d.host), Port: port,
 		Protocol: envProtocols[d.protocol],
@@ -243,12 +264,15 @@ func (d connDraft) apply() (config.ConnectParams, int, error) {
 	}
 
 	s := config.SessionParams{
-		KeepAliveSec:        num("session.keepAliveSec", "Keep Alive", d.keepAlive),
+		KeepAliveSec:        positive("session.keepAliveSec", "Keep Alive", d.keepAlive, config.DefaultKeepAliveSec),
 		ExpirySec:           num("session.expirySec", "Session Expiry", d.expiry),
 		ReceiveMax:          num("session.receiveMax", "Receive Max", d.receiveMax),
 		MaxPacketSize:       num("session.maxPacketSize", "Max Packet", d.maxPacket),
 		TopicAliasMax:       num("session.topicAliasMax", "Topic Alias Max", d.topicAliasMax),
 		RequestResponseInfo: d.reqResponse,
+	}
+	if v5 { // 3.1.1 下不显示，不拿它报错
+		positive("session.receiveMax", "Receive Max", d.receiveMax, maxReceiveMax)
 	}
 	if !d.clean {
 		f := false
@@ -269,9 +293,9 @@ func (d connDraft) apply() (config.ConnectParams, int, error) {
 		ContentType: strings.TrimSpace(d.willContentType), ResponseTopic: strings.TrimSpace(d.willResponse),
 		CorrelationData: d.willCorrel, PayloadUTF8: d.willUTF8,
 	}
-	// 「留空 = 不设遗嘱」：主题和内容都空就是没有遗嘱，QoS、retain 这些选择器
-	// 上的值不算。写了内容却没写主题，留给校验报错，不悄悄丢掉内容。
-	if w.Topic != "" || w.Payload != "" {
+	// 「留空 = 不设遗嘱」：QoS、retain 这些选择器上的值不算。填了别的却没写主题，
+	// 留给校验报错，不悄悄丢掉。
+	if d.hasWill() {
 		p.Will = &w
 	}
 	if bad != nil {
@@ -283,7 +307,10 @@ func (d connDraft) apply() (config.ConnectParams, int, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		k, v, _ := strings.Cut(line, "=")
+		k, v, ok := strings.Cut(line, "=")
+		if v5 && (!ok || strings.TrimSpace(k) == "") {
+			return config.ConnectParams{}, 0, fieldError{"v5.userProperties", msgBadUserProp(strings.TrimSpace(line))}
+		}
 		props = append(props, config.KV{Key: strings.TrimSpace(k), Value: strings.TrimSpace(v)})
 	}
 	if len(props) > 0 {
@@ -303,6 +330,16 @@ func (d connDraft) apply() (config.ConnectParams, int, error) {
 		return config.ConnectParams{}, 0, fieldError{"", err.Error()}
 	}
 	return p, cleared, nil
+}
+
+// hasWill reports whether any input of the will is filled in, the MQTT 5
+// ones only while they show.
+func (d connDraft) hasWill() bool {
+	if strings.TrimSpace(d.willTopic) != "" || d.willPayload != "" {
+		return true
+	}
+	return envProtocols[d.protocol] == "5" &&
+		strings.TrimSpace(d.willDelay+d.willExpiry+d.willContentType+d.willResponse+d.willCorrel) != ""
 }
 
 // errOn reports whether the error about errField is about the input keyed
@@ -350,7 +387,7 @@ func (g connGroup) set(d connDraft) bool {
 		return d.keepAlive+d.expiry+d.receiveMax+d.maxPacket+d.topicAliasMax != "" ||
 			!d.clean || d.reqResponse || !d.reqProblem
 	case groupWill:
-		return strings.TrimSpace(d.willTopic+d.willPayload) != ""
+		return d.hasWill()
 	case groupProps:
 		return strings.TrimSpace(d.userProps) != ""
 	}
@@ -506,7 +543,7 @@ func (f connectForm) advanced() {
 // group draws the rows of group g: certificate pair (mutual TLS, used on
 // mqtts and wss endpoints), session, will, or MQTT 5 properties.
 func (f connectForm) group(g connGroup) {
-	a, c, d, k, disabled, key := f.a, f.c, f.d, f.k, f.disabled, f.key
+	a, c, d, k, outline, disabled, key := f.a, f.c, f.d, f.k, f.outline, f.disabled, f.key
 	rows := f.rows()
 	v5 := envProtocols[d.protocol] == "5"
 	switch g {
@@ -526,9 +563,9 @@ func (f connectForm) group(g connGroup) {
 		})
 		if v5 {
 			rows.number(k("sexp"), "Session Expiry", &d.expiry, "秒", "断开即结束", "session.expirySec")
-			rows.number(k("rmax"), "Receive Max", &d.receiveMax, "", "", "session.receiveMax")
+			rows.number(k("rmax"), "Receive Max", &d.receiveMax, "", strconv.Itoa(maxReceiveMax), "session.receiveMax")
 			rows.number(k("pmax"), "Max Packet", &d.maxPacket, "字节", "不限", "session.maxPacketSize")
-			rows.number(k("alias"), "Topic Alias Max", &d.topicAliasMax, "", "", "session.topicAliasMax")
+			rows.number(k("alias"), "Topic Alias Max", &d.topicAliasMax, "", "不使用", "session.topicAliasMax")
 			a.connRow(c, "", func() {
 				ui.Checkbox(k("reqresp"), &d.reqResponse, "请求响应信息").Disabled(disabled)
 				ui.Checkbox(k("reqprob"), &d.reqProblem, "请求问题信息").Disabled(disabled)
@@ -537,27 +574,27 @@ func (f connectForm) group(g connGroup) {
 	case groupWill:
 		rows.text(k("will-topic"), "主题", &d.willTopic, msgDefault("不设遗嘱"), "will.topic")
 		a.connRow(c, "内容", func() {
-			widget.TextArea(k("will-body"), a.t(), &d.willPayload).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
-				Font("monospace").Disabled(disabled)
+			outline(widget.TextArea(k("will-body"), a.t(), &d.willPayload).Label(msgWillPayload()).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).MaxWidth(connFieldW).
+				Font("monospace").Disabled(disabled), "will.payload")
 		})
 		a.connRow(c, "QoS", func() {
 			a.qosPicker(c, key+"-will-qos", &d.willQoS)
 			ui.Checkbox(k("will-retain"), &d.willRetain, "retain").Disabled(disabled)
 		})
 		if v5 {
-			rows.number(k("will-delay"), "Will Delay", &d.willDelay, "秒", "", "will.delaySec")
+			rows.number(k("will-delay"), "Will Delay", &d.willDelay, "秒", "立即发布", "will.delaySec")
 			rows.number(k("will-exp"), "消息过期", &d.willExpiry, "秒", "不过期", "will.expirySec")
-			rows.text(k("will-ct"), "Content-Type", &d.willContentType, "application/json", "will.contentType")
-			rows.text(k("will-rt"), "Response Topic", &d.willResponse, "", "will.responseTopic")
-			rows.text(k("will-cd"), "Correlation", &d.willCorrel, "", "will.correlationData")
+			rows.text(k("will-ct"), "Content-Type", &d.willContentType, msgDefault("不带")+"，如 application/json", "will.contentType")
+			rows.text(k("will-rt"), "Response Topic", &d.willResponse, msgDefault("不带"), "will.responseTopic")
+			rows.text(k("will-cd"), "Correlation", &d.willCorrel, msgDefault("不带"), "will.correlationData")
 			a.connRow(c, "", func() {
 				ui.Checkbox(k("will-utf8"), &d.willUTF8, "内容是 UTF-8 文本").Disabled(disabled)
 			})
 		}
 	case groupProps:
 		a.connRow(c, "User Properties", func() {
-			widget.TextArea(k("uprops"), a.t(), &d.userProps).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).
-				Font("monospace").Placeholder("每行一个 key=value").Disabled(disabled)
+			outline(widget.TextArea(k("uprops"), a.t(), &d.userProps).Label(msgUserProps()).MinHeight(0).Lines(2, 6).Grow(1).MinWidth(0).MaxWidth(connFieldW).
+				Font("monospace").Placeholder("每行一个 key=value").Disabled(disabled), "v5.userProperties")
 		})
 	}
 }

@@ -221,7 +221,7 @@ func (a *app) endpointPicker(c *ui.Context, key string, cl *clientEditing, all [
 	if n == 0 {
 		label = msgPickEndpoints()
 	}
-	widget.MultiSelect(c, a.t(), &a.dropdownState, id, label, spec)
+	widget.MultiSelect(c, a.t(), &a.dropdownState, id, label, spec).MaxWidth(connFieldW)
 }
 
 // endpointInfo is where ep is and its tags, in one line.

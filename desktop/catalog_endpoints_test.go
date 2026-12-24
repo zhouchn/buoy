@@ -351,3 +351,17 @@ func TestLongEndpointNameKeepsEdit(t *testing.T) {
 	}
 	shoot(t, tt, "catalog-long-name")
 }
+
+// 接入点的下拉和同一页的输入框一样宽，不独自铺满卡片。
+func TestEndpointPickerAlignsWithFields(t *testing.T) {
+	a := catalogApp(t, listCfg())
+	a.openClient("us")
+	tt := catalogTester(a)
+	tt.Frame()
+	if pick, ok := tt.Find(msgPickEndpoints()); !ok || pick.W != connFieldW {
+		t.Errorf("下拉宽 %v，输入框宽 %v", pick.W, connFieldW)
+	}
+	shoot(t, tt, "catalog-picker-width")
+	clicker(t, tt)(msgPickEndpoints())
+	shoot(t, tt, "catalog-picker-open")
+}

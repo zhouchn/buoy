@@ -112,13 +112,14 @@ func TestConnectFormShowsTLSOnlyWhenSecure(t *testing.T) {
 	}
 }
 
-// 「留空 = 不设遗嘱」：主题和内容都空，QoS、retain、v5 遗嘱属性一概不算（review #8）。
+// 「留空 = 不设遗嘱」：什么都没填，QoS、retain 这些选择器上的值不算（review #8；
+// v5 的附加项填了就算，见 TestWillWithoutTopicIsAnError）。
 func TestEmptyWillTopicMeansNoWill(t *testing.T) {
 	d := draftOfConnect(config.ConnectParams{Host: "h", Port: 1, Protocol: "5"})
-	d.willQoS, d.willRetain, d.willDelay = 1, true, "5"
+	d.willQoS, d.willRetain, d.willUTF8 = 1, true, true
 	p, _, err := d.apply()
 	if err != nil || p.Will != nil {
-		t.Errorf("主题内容都空应没有遗嘱: will %+v err %v", p.Will, err)
+		t.Errorf("什么都没填应没有遗嘱: will %+v err %v", p.Will, err)
 	}
 	d.protocol = 0
 	if p, _, err := d.apply(); err != nil || p.Will != nil {
