@@ -25,6 +25,15 @@ type clientV5 struct {
 	once   sync.Once
 }
 
+// packetConn keeps packets written at the same time apart. paho 把一个报文拆成
+// 几次 Write，只在连接是 sync.Locker 时才整包上锁；连上后它立刻另起 goroutine
+// 发心跳，不锁就会插进订阅报文中间。裸 TCP 不用套：几段由一次 writev 写完，
+// 本来就是整包，套上反而拆成几个小包。
+type packetConn struct {
+	net.Conn
+	sync.Mutex
+}
+
 func dialV5(ctx context.Context, o Options) (Client, error) {
 	// 拨号和 MQTT 握手都在这个期限内完成；没有它，一个端口通但不回 CONNACK
 	// 的 broker 会把调用方挂到操作系统的 TCP 超时（约两分钟），而同一批里的
@@ -39,6 +48,9 @@ func dialV5(ctx context.Context, o Options) (Client, error) {
 
 	if w := o.Will; w != nil && needsWillFix(*w) {
 		conn = newWillFixConn(conn, willPacketProperties(*w))
+	}
+	if _, tcp := conn.(*net.TCPConn); !tcp {
+		conn = &packetConn{Conn: conn}
 	}
 
 	inc := newIncoming()
