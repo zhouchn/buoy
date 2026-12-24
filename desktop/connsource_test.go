@@ -64,3 +64,31 @@ func TestSourceDropdownWidth(t *testing.T) {
 	}
 	shoot(t, tt, "source-typed")
 }
+
+// 单行输入框有上限，不撑满卡片；窗口窄了照样收缩，不顶出去。
+func TestFieldWidth(t *testing.T) {
+	a := wbApp(t, wbCfg())
+	a.typeEndpoint(a.conn.cur())
+	tt := wbTester(a)
+	tt.Frame()
+	// 「端口」紧跟在地址框后面，它的位置就是地址框的右缘。
+	host := func() float32 {
+		t.Helper()
+		label, ok := tt.Find(msgEnvHost())
+		port, ok2 := tt.Find(msgEnvPort())
+		if !ok || !ok2 {
+			t.Fatalf("没有地址那一行: %q", tt.Texts())
+		}
+		return port.X - 8 - (label.X + connLabelW + 8)
+	}
+	if w := host(); w != connFieldW {
+		t.Errorf("地址框宽 %v，want %v", w, connFieldW)
+	}
+	shoot(t, tt, "field-width")
+	tt.SetSize(420, 800)
+	tt.Frame()
+	if w := host(); w <= 0 || w >= connFieldW {
+		t.Errorf("窄窗口里地址框宽 %v，该收缩", w)
+	}
+	shoot(t, tt, "field-width-narrow")
+}

@@ -317,7 +317,7 @@ func (a *app) passwordRow(c *ui.Context, m *connSession, src config.Client, busy
 			value = passMask
 		}
 		before := value
-		in := widget.TextInput(c.Key("wb-pw-"+m.id), a.t(), &value).Password().Grow(1).MinWidth(0).
+		in := widget.TextInput(c.Key("wb-pw-"+m.id), a.t(), &value).Password().Grow(1).MinWidth(0).MaxWidth(connFieldW).
 			Placeholder(a.passwordHint(m.form)).Label(msgPassword()).Disabled(busy)
 		m.pwFocus = in.Focused()
 		if value != before {
@@ -342,13 +342,13 @@ func (a *app) partNameRows(c *ui.Context, key string, cn connParams, names *part
 	ep, cl := a.newParts(cn)
 	if ep {
 		a.connRow(c, msgWbNewEndpointName(), func() {
-			widget.TextInput(c.Key(key+"-epname"), a.t(), &names.ep).Grow(1).MinWidth(0).
+			widget.TextInput(c.Key(key+"-epname"), a.t(), &names.ep).Grow(1).MinWidth(0).MaxWidth(connFieldW).
 				Placeholder(a.newEndpointName(cn)).Label(msgWbNewEndpointName())
 		})
 	}
 	if cl {
 		a.connRow(c, msgWbNewClientName(), func() {
-			widget.TextInput(c.Key(key+"-clname"), a.t(), &names.cl).Grow(1).MinWidth(0).
+			widget.TextInput(c.Key(key+"-clname"), a.t(), &names.cl).Grow(1).MinWidth(0).MaxWidth(connFieldW).
 				Placeholder(a.newClientName(cn)).Label(msgWbNewClientName())
 		})
 	}
@@ -436,6 +436,11 @@ func (a *app) formCard(c *ui.Context, build func()) {
 
 // connLabelW is the labels' column.
 const connLabelW = 112
+
+// connFieldW is how wide a one-line text input gets: 装得下一个 UUID 和多数
+// broker 域名，更长的在框里滚。不设上限会一直撑到卡片边，空框也占满一行。窗口窄时
+// 照样收缩。文件框、多行框不受此限，里面的东西要那么宽。
+const connFieldW = 320
 
 // connRow is one labelled row of the connection form. 它不用 fieldRow：
 // 那边 72 的标签宽装不下 Session Expiry、Topic Alias Max 这些协议原名，而

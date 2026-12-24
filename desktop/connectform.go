@@ -438,7 +438,7 @@ func (f connectForm) address() {
 		})
 	}
 	a.connRow(c, msgEnvHost(), func() {
-		outline(widget.TextInput(k("host"), a.t(), &d.host).Grow(1).MinWidth(0).
+		outline(widget.TextInput(k("host"), a.t(), &d.host).Grow(1).MinWidth(0).MaxWidth(connFieldW).
 			Placeholder(msgRequired()+"，如 mqtt.example.com").Label(msgEnvHost()).Disabled(disabled), "host")
 		ui.Text(c, msgEnvPort()).TextColor(t.TextMuted)
 		outline(widget.DigitsInput(k("port"), a.t(), &d.port).Width(72).Placeholder(msgRequired()).
@@ -446,7 +446,7 @@ func (f connectForm) address() {
 	})
 	if ws {
 		a.connRow(c, "路径", func() {
-			outline(widget.TextInput(k("path"), a.t(), &d.path).Grow(1).MinWidth(0).Placeholder(config.DefaultWSPath).Label("路径").Disabled(disabled), "path")
+			outline(widget.TextInput(k("path"), a.t(), &d.path).Grow(1).MinWidth(0).MaxWidth(connFieldW).Placeholder(config.DefaultWSPath).Label("路径").Disabled(disabled), "path")
 		})
 	}
 	if secure {
@@ -466,10 +466,10 @@ func (f connectForm) identity() {
 		widget.Segmented(k("proto"), a.t(), &d.protocol, "MQTT 3.1.1", "MQTT 5").MinWidth(sourceMinW).Label(msgEnvProtocol()).Disabled(disabled)
 	})
 	a.connRow(c, msgEnvClientID(), func() {
-		outline(widget.TextInput(k("cid"), a.t(), &d.clientID).Grow(1).MinWidth(0).Placeholder(msgDefault("自动生成")).Label(msgEnvClientID()).Disabled(disabled), "clientId")
+		outline(widget.TextInput(k("cid"), a.t(), &d.clientID).Grow(1).MinWidth(0).MaxWidth(connFieldW).Placeholder(msgDefault("自动生成")).Label(msgEnvClientID()).Disabled(disabled), "clientId")
 	})
 	a.connRow(c, msgEnvUsername(), func() {
-		outline(widget.TextInput(k("user"), a.t(), &d.username).Grow(1).MinWidth(0).Placeholder(msgDefault("匿名")).Label(msgEnvUsername()).Disabled(disabled), "username")
+		outline(widget.TextInput(k("user"), a.t(), &d.username).Grow(1).MinWidth(0).MaxWidth(connFieldW).Placeholder(msgDefault("匿名")).Label(msgEnvUsername()).Disabled(disabled), "username")
 	})
 }
 
@@ -575,7 +575,7 @@ type formRows struct {
 // empty one means, field names it for outline.
 func (r formRows) text(kc *ui.Context, label string, v *string, placeholder, field string) {
 	r.a.connRow(r.c, label, func() {
-		r.outline(widget.TextInput(kc, r.a.t(), v).Grow(1).MinWidth(0).Placeholder(placeholder).Label(label).Disabled(r.disabled), field)
+		r.outline(widget.TextInput(kc, r.a.t(), v).Grow(1).MinWidth(0).MaxWidth(connFieldW).Placeholder(placeholder).Label(label).Disabled(r.disabled), field)
 	})
 }
 

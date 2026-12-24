@@ -318,7 +318,7 @@ func (a *app) endpointEditor(c *ui.Context) {
 func (a *app) endpointForm(c *ui.Context, key string, e *endpointEditing) {
 	t := c.Theme()
 	a.connRow(c, msgEndpointName(), func() {
-		in := widget.TextInput(c.Key(key+"-name"), a.t(), &e.name).Grow(1).MinWidth(0).Label(msgEndpointName())
+		in := widget.TextInput(c.Key(key+"-name"), a.t(), &e.name).Grow(1).MinWidth(0).MaxWidth(connFieldW).Label(msgEndpointName())
 		if errOn(e.errField, "name") {
 			in.Border(1, t.Danger)
 		}

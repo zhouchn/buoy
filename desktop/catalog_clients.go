@@ -227,10 +227,12 @@ func (a *app) clientSaveButtons(c *ui.Context, e *clientEditing) {
 func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 	a.formCard(c, func() {
 		a.connRow(c, msgClientName(), func() {
-			widget.TextInput(c.Key(key+"-name"), a.t(), &e.name).Grow(1).MinWidth(0).Label(msgClientName())
+			widget.TextInput(c.Key(key+"-name"), a.t(), &e.name).Grow(1).MinWidth(0).MaxWidth(connFieldW).Label(msgClientName())
 		})
 		a.connRow(c, msgClientRole(), func() {
-			a.roleInput(c, key+"-role", &e.role)
+			ui.Row(c).Grow(1).MinWidth(0).MaxWidth(connFieldW).Children(func() {
+				a.roleInput(c, key+"-role", &e.role)
+			})
 		})
 		formRows{a: a, c: c}.note(msgClientRoleNote())
 	})
@@ -251,7 +253,7 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 					ph += "，" + msgPasswordKeep()
 				}
 			}
-			widget.TextInput(c.Key(key+"-pw"), a.t(), &e.pw).Password().Grow(1).MinWidth(0).Placeholder(ph).Label(msgPassword()).Disabled(e.clearPW)
+			widget.TextInput(c.Key(key+"-pw"), a.t(), &e.pw).Password().Grow(1).MinWidth(0).MaxWidth(connFieldW).Placeholder(ph).Label(msgPassword()).Disabled(e.clearPW)
 			if e.sealed != "" {
 				ui.Checkbox(c.Key(key+"-pwclear"), &e.clearPW, msgPasswordClear())
 			}
