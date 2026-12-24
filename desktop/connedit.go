@@ -41,8 +41,8 @@ type epEdit struct {
 	protected bool
 }
 
-// clEdit is the same for the client. With no source client, on is what
-// tells 临时填写 from 匿名.
+// clEdit is the same for the client. With no source client the zero value
+// is a blank form: anonymous, the built-in default.
 type clEdit struct {
 	on bool
 	d  connDraft
@@ -91,10 +91,13 @@ func (a *app) setEpDraft(cn *connParams, d connDraft) {
 	}
 }
 
+// clBase is the client form as cn's source fills it: without one, what
+// connecting with no client uses.
 func (a *app) clBase(cn connParams) connDraft {
 	cl, ok := a.wbCfg().Client(cn.Client)
 	if !ok {
-		cl = config.Client{Protocol: "5"}
+		// 从 Compose 取，不另写一份默认协议：表单显示的必须就是连接用的。
+		cl = config.Client{Protocol: engine.Compose(config.Endpoint{}, nil).Protocol}
 	}
 	return draftOfClient(cl)
 }
@@ -107,10 +110,11 @@ func (a *app) clDraft(cn connParams) connDraft {
 	return a.clBase(cn)
 }
 
-// setClDraft makes d what cn's client form shows, the password aside.
+// setClDraft makes d what cn's client form shows, the password aside; d
+// equal to the source, or to a blank form without one, is no edit.
 func (a *app) setClDraft(cn *connParams, d connDraft) {
 	cn.cl.on, cn.cl.d = false, connDraft{}
-	if cn.Client == "" || d != a.clBase(*cn) {
+	if d != a.clBase(*cn) {
 		cn.cl.on, cn.cl.d = true, d
 	}
 }
@@ -478,14 +482,15 @@ func (a *app) detachSources(epID, clID string) func() {
 			}
 			if clID != "" && n.Client == clID {
 				src, _ := a.wbCfg().Client(clID)
-				e := clEdit{on: true, d: a.clDraft(*f), pwTyped: true, pw: f.cl.pw}
+				d, pw := a.clDraft(*f), f.cl.pw
 				if !f.cl.pwTyped {
-					e.pw, _ = a.lib.Passwords.Get(src) // 读不出来的本来也用不了
+					pw, _ = a.lib.Passwords.Get(src) // 读不出来的本来也用不了
 				}
-				if strings.TrimSpace(e.d.username) == "" {
-					e.pw = ""
+				if strings.TrimSpace(d.username) == "" {
+					pw = ""
 				}
-				n.Client, n.cl = "", e
+				n.Client, n.cl = "", clEdit{pwTyped: pw != "", pw: pw}
+				a.setClDraft(&n, d)
 			}
 			if n != *f {
 				apply = append(apply, func() { *f = n })
@@ -507,12 +512,12 @@ func (s *connSession) stash() {
 	if s.form.Endpoint == "" {
 		s.typedEp = s.form.ep
 	}
-	if s.form.Client == "" && s.form.cl.on {
+	if s.form.Client == "" {
 		s.typedCl = s.form.cl
 	}
 }
 
-// pickClient picks client id ("" for anonymous), its form as it is saved:
+// pickClient picks client id, its form as it is saved:
 // a saved endpoint it may not connect to is dropped.
 func (a *app) pickClient(s *connSession, id string) {
 	s.stash()
@@ -535,9 +540,6 @@ func (a *app) pickClient(s *connSession, id string) {
 func (a *app) typeClient(s *connSession) {
 	s.stash()
 	s.form.Client, s.form.cl = "", s.typedCl
-	if !s.form.cl.on {
-		a.setClDraft(&s.form, a.clBase(s.form))
-	}
 }
 
 // restoreClient takes back the changes to the saved client.

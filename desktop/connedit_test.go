@@ -618,7 +618,7 @@ func TestSavingLiveKeepsFormEdits(t *testing.T) {
 	if s.namingErr != "" || a.clDraft(s.form).username != "later" || s.form.cl.pw != "pw" || a.conn.saved[0].Client != "" {
 		t.Errorf("err=%q form=%+v", s.namingErr, s.form)
 	}
-	a.pickClient(s, "")
+	s.form.cl = clEdit{} // 手填的都删掉
 	if s.form != s.liveForm {
 		t.Errorf("没改动却对不上:\n%+v\n%+v", s.form, s.liveForm)
 	}
@@ -773,5 +773,100 @@ func TestWorkbenchCopyKeepsRole(t *testing.T) {
 	a.saveConn()
 	if n := a.lib.Cfg.Clients; len(n) != 3 || n[2].Role != "" {
 		t.Fatalf("全新的客户端不该有角色: %q %+v", s.formErr, n)
+	}
+}
+
+// 客户端下拉只有「临时填写」一个不靠已保存条目的选项，排在最前，新连接默认
+// 就是它，字段直接摆出来。
+func TestClientPickerStartsTyped(t *testing.T) {
+	a := wbApp(t, wbCfg())
+	tt := wbTester(a)
+	tt.Frame()
+	if tt.HasText(msgAnonymous()) || !tt.HasText(msgEnvUsername()) {
+		t.Fatalf("新连接应直接显示身份字段: %q", tt.Texts())
+	}
+	shoot(t, tt, "wb-client-typed")
+	a.pickClient(a.conn.cur(), "dev")
+	tt.Frame()
+	if err := tt.Click("设备"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	shoot(t, tt, "wb-client-menu")
+	if tt.HasText(msgAnonymous()) {
+		t.Error("下拉里不该再有「匿名」")
+	}
+	typed, first := 0, -1
+	texts := tt.Texts()
+	for i, x := range texts {
+		if x == msgWbTyped() {
+			typed = i
+		}
+		if x == "只连美国" {
+			first = i
+		}
+	}
+	if first < 0 || typed > first {
+		t.Errorf("「临时填写」应在已保存的客户端之前: %q", texts)
+	}
+}
+
+// 什么都没填的临时填写就是内置的匿名身份：按 3.1.1 连，保存时不建客户端。
+func TestBlankTypedClientIsAnonymous(t *testing.T) {
+	a := wbApp(t, wbCfg())
+	s := a.conn.cur()
+	a.pickEndpoint(s, "ep-us")
+	a.typeClient(s)
+	if s.form.clientEdited() {
+		t.Error("什么都没填却算改动")
+	}
+	if p := mustOptions(t, a, s).ConnectParams; p.Protocol != "3.1.1" || p.Username != "" {
+		t.Errorf("连接参数 = %+v", p)
+	}
+	clients := len(a.lib.Cfg.Clients)
+	a.saveConn()
+	if s.formErr != "" || !a.conn.isSaved(s.id) || len(a.lib.Cfg.Clients) != clients || s.form.Client != "" {
+		t.Errorf("err=%q 客户端 %d→%d form=%+v", s.formErr, clients, len(a.lib.Cfg.Clients), s.form)
+	}
+}
+
+// 表单上看到的协议就是连接用的协议。
+func TestBlankTypedClientShowsItsProtocol(t *testing.T) {
+	a := wbApp(t, wbCfg())
+	s := a.conn.cur()
+	a.pickEndpoint(s, "ep-us")
+	if got, want := envProtocols[a.clDraft(s.form).protocol], mustOptions(t, a, s).ConnectParams.Protocol; got != want {
+		t.Errorf("表单显示 %s，实际按 %s 连", got, want)
+	}
+}
+
+// 只切到 MQTT 5 也是改动：存成客户端；切回来就不算。
+func TestProtocolAloneIsAnEdit(t *testing.T) {
+	a := wbApp(t, wbCfg())
+	s := a.conn.cur()
+	a.pickEndpoint(s, "ep-us")
+	blank := a.clDraft(s.form)
+	d := blank
+	d.protocol = slices.Index(envProtocols, "5")
+	a.setClDraft(&s.form, d)
+	if !s.form.clientEdited() || mustOptions(t, a, s).ConnectParams.Protocol != "5" {
+		t.Errorf("切到 MQTT 5 没生效: %+v", s.form)
+	}
+	a.setClDraft(&s.form, blank)
+	if s.form.clientEdited() {
+		t.Error("改回原样还算改动")
+	}
+}
+
+// 删掉一个等于空白的客户端：表单回到空白，不留下要存的客户端。
+func TestDeletedBlankClientLeavesBlank(t *testing.T) {
+	cfg := wbCfg()
+	cfg.Clients = append(cfg.Clients, config.Client{ID: "bare", Name: "空", Protocol: "3.1.1", Endpoints: []string{"ep-us"}})
+	a := wbApp(t, cfg)
+	s := a.conn.cur()
+	a.pickClient(s, "bare")
+	a.deleteClient("bare")
+	if s.form.Client != "" || s.form.clientEdited() {
+		t.Errorf("form = %+v", s.form)
 	}
 }

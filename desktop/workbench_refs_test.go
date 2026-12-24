@@ -233,7 +233,6 @@ func TestWorkbenchNotOverwrittenWhenReloadFailed(t *testing.T) {
 func TestSaveAnonymousAsEnvListsNoClient(t *testing.T) {
 	a := wbApp(t, wbCfg())
 	s := a.conn.cur()
-	a.pickClient(s, "")
 	a.pickEndpoint(s, "ep-eu")
 	connectedTo(a, s)
 	a.startSaveAsEnv(s)

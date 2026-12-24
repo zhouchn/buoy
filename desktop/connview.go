@@ -240,20 +240,15 @@ func (a *app) sameAddressRow(c *ui.Context, m *connSession, busy bool) {
 func (a *app) clientPart(c *ui.Context, m *connSession, busy bool) {
 	cfg := a.wbCfg()
 	cl, saved := cfg.Client(m.form.Client)
-	typed := m.form.Client == "" && m.form.cl.on
-	label := msgAnonymous()
-	switch {
-	case saved:
+	label := msgWbTyped()
+	if saved {
 		label = cl.DisplayName()
-	case m.form.Client != "":
+	} else if m.form.Client != "" {
 		label = m.form.Client
-	case typed:
-		label = msgWbTyped()
 	}
-	items := []widget.MenuItem{
-		{Key: "anon", Label: msgAnonymous(), Checked: m.form.Client == "" && !typed, Do: func() { a.pickClient(m, "") }},
-		{Key: "typed", Label: msgWbTyped(), Checked: typed, Do: func() { a.typeClient(m) }},
-	}
+	// 「临时填写」排最前，和接入点一样：它是新连接的起点，条目多了也不挪位置。
+	// 不另设「匿名」：什么都不填就是。
+	items := []widget.MenuItem{{Key: "typed", Label: msgWbTyped(), Checked: m.form.Client == "", Do: func() { a.typeClient(m) }}}
 	for i, x := range cfg.Clients {
 		id := x.ID
 		items = append(items, widget.MenuItem{Key: id, Label: x.DisplayName(), SepAbove: i == 0,
@@ -261,8 +256,8 @@ func (a *app) clientPart(c *ui.Context, m *connSession, busy bool) {
 	}
 	a.partRow(c, "mk-client", "客户端", label, items, busy, saved, m.form.clientEdited(), msgWbEditClient(),
 		func() { a.restoreClient(m) }, func() { a.showClient(cl.ID) })
-	if !saved && !typed {
-		return
+	if !saved && m.form.Client != "" {
+		return // 引用的客户端不在了：没有内容可显示
 	}
 
 	d := a.clDraft(m.form)
