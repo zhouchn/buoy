@@ -468,9 +468,21 @@ func (a *app) showEndpoint(id string) {
 	})
 }
 
-// showEnv goes to environment id: the matrix, its drawer open.
+// showEnv goes to environment id: the current matrix, its drawer open. 抽屉里
+// 有别的没保存的修改就先问，答应了才离开这一页。
 func (a *app) showEnv(id string) {
-	a.section, a.drawerEnv = "reports", id
+	if id == a.drawerEnv {
+		a.section = "reports" // 正开着的就是它：回去接着改
+		return
+	}
+	a.switchDrawer(func() {
+		a.section = "reports"
+		if a.archive != nil {
+			a.leaveRun()
+		}
+		a.envEdit = envEditing{}
+		a.drawerEnv = id
+	})
 }
 
 // showWorkbench goes to workbench connection id on the 工作台.
