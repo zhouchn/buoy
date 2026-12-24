@@ -18,9 +18,6 @@ import (
 func msgStartRun() string  { return "跑一轮" }
 func msgCancelRun() string { return "取消" }
 func msgRunning() string   { return "正在运行…" }
-func msgNothingToRun() string {
-	return "没有可跑的：这个计划里没有用例或环境"
-}
 
 // ---------------------------------------------------------------------------
 // The hand-off between the engine's goroutines and the window
@@ -98,16 +95,12 @@ func (a *app) startRun() {
 	if a.lib == nil || a.api == nil || a.running {
 		return
 	}
+	if !a.canRun() {
+		return
+	}
 	p := a.currentPlan()
 	cases := a.lib.PlanCases(p)
 	targets := a.lib.PlanEnvs(p)
-	// 计划列了环境却一个也没对上（全拼错了）：不能退回「空 = 全部」去跑所有
-	// 环境，那正是这个计划想避开的。
-	noTargets := len(p.Envs) > 0 && len(targets) == 0
-	if len(cases) == 0 || noTargets {
-		a.warnings = []string{msgNothingToRun()}
-		return
-	}
 
 	opts := engine.RunOptions{Unlock: a.unlockedEnvs(targets)}
 	// 解锁只管这一轮（spec §7.9「当轮显式解锁」）：交出去就清掉，下次跑一轮
@@ -122,10 +115,6 @@ func (a *app) startRun() {
 	if a.testLaunchHook != nil {
 		a.testLaunchHook(cases, opts)
 	}
-
-	// 按下「跑一轮」的人要看的是这一轮。停在一份存档上看着它一动不动，
-	// 是最容易让人以为「点了没反应」的一种。
-	a.showCurrentReport()
 
 	inbox := a.beginRun()
 	// services is copied out now: the sink closure runs on the engine's
@@ -162,10 +151,16 @@ func (a *app) startRun() {
 func (a *app) beginRun() *runInbox {
 	in := &runInbox{}
 	a.inbox = in
-	// 这一轮属于按下按钮那一刻的计划。之后换了工具栏上的计划，这一轮的
-	// 矩阵也不跟着换形状。
+	// 这一轮属于按下按钮那一刻的计划，跑完之前矩阵不换形状。
 	p := a.currentPlan()
 	a.runPlan = &p
+	if a.lib != nil {
+		a.runScope = a.lib.runHeader(p)
+	}
+	// 正看着一份存档也回到本次运行：停在存档上看着它一动不动，会以为没点上。
+	if a.archive != nil {
+		a.leaveRun()
+	}
 	a.cells = nil
 	a.runs = nil
 	a.summary = engine.Summary{}
@@ -213,6 +208,7 @@ func (a *app) drainRun() {
 			a.cells[k] = cellState{Status: cr.Status, Note: cr.Note}
 		}
 		a.summary = rep.Summary
+		a.saveRun(*rep)
 	}
 	if finished {
 		a.running, a.runDone = false, true
@@ -233,6 +229,24 @@ func (a *app) cancelRun() {
 	// 报告写进的是已经没人读的 inbox。
 	a.running = false
 	a.inbox = nil
+}
+
+// canRun reports whether 跑一轮 would run anything: the plan selected has a
+// case and an environment. 一个只列了拼错的环境的计划不算有：不能退回「空 = 全部」
+// 去跑所有环境，那正是这个计划想避开的。
+func (a *app) canRun() bool {
+	if a.lib == nil {
+		return false
+	}
+	// 看着一份存档，它的计划已经删了：没有「再跑一次眼前这个」可言，不能悄悄
+	// 换成别的计划去跑。
+	if a.archive != nil {
+		if _, ok := a.lib.FindPlan(a.archive.PlanID); !ok {
+			return false
+		}
+	}
+	p := a.currentPlan()
+	return len(a.lib.PlanCases(p)) > 0 && len(a.lib.PlanEnvs(p)) > 0
 }
 
 // unlockedEnvs is the protected environments among envs that the user has
@@ -267,7 +281,7 @@ func (a *app) runBar(c *ui.Context) {
 			ui.Text(c, msgRunning()).SingleLine().TextColor(c.Theme().TextMuted)
 			return
 		}
-		if widget.PrimaryButton(c.Key("run-start"), a.t(), msgStartRun()).Clicked() {
+		if widget.PrimaryButton(c.Key("run-start"), a.t(), msgStartRun()).Disabled(!a.canRun()).Clicked() {
 			a.startRun()
 		}
 	})

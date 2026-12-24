@@ -486,14 +486,15 @@ func (a *app) sessionView(c *ui.Context) {
 			rec, ok := m.selected()
 			switch {
 			case !ok:
-			case m.saving:
-				a.saveCasePanel(c)
+			case m.wire != nil:
+				a.saveCasePanel(c, m)
 			default:
 				a.messageDetail(c, rec, up)
 			}
 		})
 	})
-	if up {
+	// 存用例的面板要列回包的字段，把发布框的地方让给它：这时候不发消息。
+	if up && m.wire == nil {
 		a.publishBox(c)
 	}
 }
@@ -853,13 +854,15 @@ func (a *app) messageDetail(c *ui.Context, msg session.Record, up bool) {
 			ui.Spacer(c)
 			a.viewAsChip(c, m, msg.Topic)
 			if msg.Dir == session.Sent {
-				_, ok := m.stream.ReplyTo(msg.Seq)
-				b := widget.Button(c.Key("mk-save-case"), a.t(), "存成用例").Disabled(!ok)
+				seq, ok := m.stream.ReplyTo(msg.Seq)
+				b := widget.Button(c.Key("save-case"), a.t(), msgSaveAsCase()).Disabled(!ok || !a.casesWritable())
 				if !ok {
 					b.Tooltip("这条之后还没收到消息：用例的一步是「发布 → 等回包」，缺回包")
 				}
 				if b.Clicked() {
-					m.saving = true
+					if got, ok := m.stream.Get(seq); ok {
+						m.wire = a.startWireCase(msg, got)
+					}
 				}
 			}
 			// 复制的是框里显示的那份（按「显示为」格式化过的），和看到的一致。
@@ -1034,45 +1037,6 @@ func (a *app) flagChip(c *ui.Context, key string, on *bool, label string) ui.Ele
 	return b
 }
 
-// saveCasePanel turns the sent message selected and the reply after it
-// into one step of a case: 发布这一条 → 等那一条 → 断言它的内容.
-func (a *app) saveCasePanel(c *ui.Context) {
-	t := c.Theme()
-	m := a.conn.cur()
-	sent, ok := m.selected()
-	if !ok {
-		return
-	}
-	seq, ok := m.stream.ReplyTo(sent.Seq)
-	if !ok {
-		return
-	}
-	got, ok := m.stream.Get(seq)
-	if !ok {
-		return
-	}
-	a.card(c, ui.Column(c).Gap(8).Padding(10)).Children(func() {
-		ui.Text(c, "存成用例").FontSize(a.t().Text.Title).Bold()
-		ui.Textf(c, "发布 %s → 等待 %s → 断言回包内容", sent.Topic, got.Topic).
-			FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-		a.fieldRow(c, "用例名", func() {
-			widget.TextInput(c.Key("mk-save-name"), a.t(), &m.caseName).Grow(1)
-		})
-		a.fieldRow(c, "存到", func() {
-			widget.TextInput(c.Key("mk-save-file"), a.t(), &m.saveFile).Grow(1)
-		})
-		ui.Row(c).Gap(8).Children(func() {
-			if widget.PrimaryButton(c.Key("mk-save-do"), a.t(), "保存并打开").Clicked() {
-				m.saving = false
-				a.section = "cases"
-			}
-			if widget.Button(c.Key("mk-save-cancel"), a.t(), "取消").Clicked() {
-				m.saving = false
-			}
-		})
-	})
-}
-
 // connList is the 连接 页's half of the sidebar: every connection,
 // saved or not, each with where it stands, under a title whose + makes a
 // new one.
@@ -1080,7 +1044,6 @@ func (a *app) saveCasePanel(c *ui.Context) {
 // 没保存的连接也在这里：原来侧栏只列保存的，一条连着的未保存连接一旦切走
 // 就再也点不回来。「⋯」和右键给连接或断开、复制、重命名、删除（见 connMenu）。
 func (a *app) connList(c *ui.Context) {
-	a.mock.ensure()
 	m := &a.conn
 	m.cur() // 选中的连接要是没了，先换成一条在的
 	// 和画之前比，不和画完的 m.sel 比：菜单里的「复制」会自己换选中的连接，

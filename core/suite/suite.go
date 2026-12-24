@@ -65,55 +65,61 @@ func msgLoadValidate(path, caseID string, err error) string {
 
 // Input describes a user-supplied parameter for a test case.
 type Input struct {
-	Name        string `yaml:"name"`
-	Label       string `yaml:"label"`
-	Description string `yaml:"description"`
-	Default     string `yaml:"default"`
-	Required    bool   `yaml:"required"`
+	Name        string `yaml:"name,omitempty"`
+	Label       string `yaml:"label,omitempty"`
+	Description string `yaml:"description,omitempty"`
+	Default     string `yaml:"default,omitempty"`
+	Required    bool   `yaml:"required,omitempty"`
 }
 
 // Publish describes the message to send in a step.
 type Publish struct {
-	Topic   string `yaml:"topic"`
-	Payload string `yaml:"payload"`
-	QoS     byte   `yaml:"qos"`
-	Retain  bool   `yaml:"retain"`
-	Codec   string `yaml:"codec"` // "" 原样发送；json 只校验；见 message.Encode
+	Topic   string `yaml:"topic,omitempty"`
+	Payload string `yaml:"payload,omitempty"`
+	QoS     byte   `yaml:"qos,omitempty"`
+	Retain  bool   `yaml:"retain,omitempty"`
+	Codec   string `yaml:"codec,omitempty"` // "" 原样发送；json 只校验；见 message.Encode
 }
 
 // Wait describes what to wait for after publishing.
 type Wait struct {
-	Verifier   string             `yaml:"verifier"` // "" 视为 "mqtt"
-	Mode       string             `yaml:"mode"`     // "subscribe" | "correlation"
-	Topic      string             `yaml:"topic"`    // subscribe 模式的订阅 topic
-	Match      []assert.Assertion `yaml:"match"`    // subscribe 模式下用于认领消息的内容特征
-	Codec      string             `yaml:"codec"`    // 响应解码方式，"" 视为 "json"
-	TimeoutMS  *int               `yaml:"timeoutMs"`
-	ExpectNone bool               `yaml:"expectNone"`
+	Verifier   string             `yaml:"verifier,omitempty"` // "" 视为 "mqtt"
+	Mode       string             `yaml:"mode"`               // "subscribe" | "correlation"
+	Topic      string             `yaml:"topic,omitempty"`    // subscribe 模式的订阅 topic
+	Match      []assert.Assertion `yaml:"match,omitempty"`    // subscribe 模式下用于认领消息的内容特征
+	Codec      string             `yaml:"codec,omitempty"`    // 响应解码方式，"" 视为 "json"
+	TimeoutMS  *int               `yaml:"timeoutMs,omitempty"`
+	ExpectNone bool               `yaml:"expectNone,omitempty"`
 }
 
 // Step is one publish-wait-assert cycle.
 type Step struct {
-	Name       string             `yaml:"name"`
-	Publish    Publish            `yaml:"publish"`
-	Wait       Wait               `yaml:"wait"`
-	Assertions []assert.Assertion `yaml:"assertions"`
+	Name       string             `yaml:"name,omitempty"`
+	Publish    Publish            `yaml:"publish,omitempty"`
+	Wait       Wait               `yaml:"wait,omitempty"`
+	Assertions []assert.Assertion `yaml:"assertions,omitempty"`
 }
 
 // Case is a single test case with ordered steps.
 type Case struct {
 	ID          string   `yaml:"id"`
-	Name        string   `yaml:"name"`
-	Description string   `yaml:"description"`
-	Tags        []string `yaml:"tags"`
-	Inputs      []Input  `yaml:"inputs"`
+	Name        string   `yaml:"name,omitempty"`
+	Description string   `yaml:"description,omitempty"`
+	Tags        []string `yaml:"tags,omitempty"`
+	Inputs      []Input  `yaml:"inputs,omitempty"`
 	Steps       []Step   `yaml:"steps"`
 }
 
 // Suite is the top-level container loaded from a YAML file.
 type Suite struct {
-	Name  string `yaml:"name"`
-	Cases []Case `yaml:"cases"`
+	Name  string `yaml:"name,omitempty"`
+	Cases []Case `yaml:"cases,omitempty"`
+
+	// Path is the file it was loaded from, Source that file's bytes as they
+	// were: what an edit is spliced into, and what the file must still hold
+	// when the edit is saved.
+	Path   string `yaml:"-"`
+	Source []byte `yaml:"-"`
 }
 
 // Validate checks that a case is well-formed.

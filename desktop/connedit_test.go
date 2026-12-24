@@ -719,7 +719,6 @@ func TestRevealOpensTheGroup(t *testing.T) {
 // 点一次就看得到输入框，点别的组换过去，再点一次收起；切到 3.1.1 时没有属性组。
 func TestAdvancedGroupOpensInOneClick(t *testing.T) {
 	a := wbPwApp(t)
-	a.mock = newMockState()
 	s := a.conn.cur()
 	a.pickClient(s, "dev")
 	tt := ui.NewTester(a.view, 1000, 1200)

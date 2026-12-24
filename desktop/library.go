@@ -9,6 +9,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/creds"
+	"github.com/morn/buoy/core/history"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/core/suite"
 )
@@ -59,6 +60,8 @@ type Library struct {
 	// Passwords opens and seals clients' passwords with this installation's
 	// master key.
 	Passwords creds.ClientPasswords
+	// Runs is the runs kept on disk, newest first.
+	Runs []history.Header
 	// KeyProtected is false when the master key sits in the data directory
 	// rather than the system keychain.
 	KeyProtected bool
@@ -161,7 +164,10 @@ func LoadLibrary(dir string) (*Library, []string, error) {
 		warnings = append(warnings, msgKeyNotProtected())
 	}
 
-	lib := &Library{Dir: dir, Cfg: cfg, Suites: suites,
+	runs, runWarnings := history.List(dir)
+	warnings = append(warnings, runWarnings...)
+
+	lib := &Library{Dir: dir, Runs: runs, Cfg: cfg, Suites: suites,
 		Plans: plans, PlansErr: plansErr, Workbench: wb, WorkbenchErr: wbErr,
 		Passwords: creds.ClientPasswords{Key: key}, KeyProtected: protected}
 	warnings = append(warnings, lib.checkPlans(plans)...)

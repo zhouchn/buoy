@@ -194,7 +194,7 @@ func (a *app) detailView(c *ui.Context, rep reportView, k cellKey, stepIndex int
 	})
 }
 
-// findRun locates the CaseRun for one cell among the current run's results.
+// findRun locates the CaseRun for one cell among the results shown.
 func (rep reportView) findRun(k cellKey) *engine.CaseRun {
 	for i := range rep.Runs {
 		r := &rep.Runs[i]
@@ -235,13 +235,8 @@ func (a *app) detailHeader(c *ui.Context, rep reportView, k cellKey, stepIndex i
 
 	ui.Row(c).Gap(a.t().Space(2.5)).Children(func() {
 		ui.Text(c, msgDetailHeader(name, st)).SingleLine().FontSize(a.t().Text.Body).Bold()
-		// 复制按钮只在本次运行上出现：FailureReport 读的是本次那份报告，在
-		// 存档上按下去交出的是另一轮的文字——粘进缺陷单就是一条错的结论。
-		// 存档接上真实存储、带上完整报告之后，这个条件去掉。
-		if rep.Live {
-			if widget.Button(c.Key("detail-copy"), a.t(), msgCopyMarkdown()).Clicked() {
-				a.copyFailureMarkdown(c, k, stepIndex)
-			}
+		if widget.Button(c.Key("detail-copy"), a.t(), msgCopyMarkdown()).Clicked() {
+			a.copyFailureMarkdown(c, k, stepIndex)
 		}
 		if a.detailCopyNote != "" {
 			ui.Text(c, a.detailCopyNote).SingleLine().
@@ -257,10 +252,10 @@ func (a *app) detailHeader(c *ui.Context, rep reportView, k cellKey, stepIndex i
 // Client 必须是这一格的客户端：同一个 (环境, 用例) 在一份报告里每个客户端
 // 出现一次，传错了会一条都匹配不上，而不是「宽松一点」。
 func (a *app) copyFailureMarkdown(c *ui.Context, k cellKey, stepIndex int) {
-	if a.api == nil {
+	if a.api == nil && a.archive == nil {
 		return
 	}
-	md, err := a.api.FailureReport(k.EnvID, k.CaseID, k.Client, stepIndex)
+	md, err := a.failureMarkdown(k, stepIndex)
 	if err != nil {
 		// 失败时不写剪贴板：交出一句错误文案，比让用户把它粘进缺陷单更好。
 		a.detailCopyNote = err.Error()

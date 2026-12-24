@@ -16,9 +16,8 @@ import (
 // User-facing message templates (centralized for future i18n)
 // ---------------------------------------------------------------------------
 
-func msgMenuFile() string  { return "文件" }
-func msgReload() string    { return "重新载入" }
-func msgPlanLabel() string { return "计划" }
+func msgMenuFile() string { return "文件" }
+func msgReload() string   { return "重新载入" }
 
 // view builds one frame of the window: the sidebar, the toolbar and the
 // section chosen.
@@ -50,7 +49,6 @@ func (a *app) view(c *ui.Context) {
 	a.shownSection = a.section
 	// 连接页的保存的连接跟着数据目录走：打开了数据目录就从它的
 	// workbench.yaml 读，侧栏和内容区读到的是同一份。
-	a.mock.ensure()
 	a.conn.ensure()
 	a.attachConnStore()
 
@@ -196,9 +194,10 @@ func (a *app) reload() {
 		api:      a.api,
 		// services 是窗口级的，和 api 一样跨载入存活。
 		services: a.services,
-		// mock 是窗口级的草稿（连接台的输入框等），不属于载入的数据。
-		mock: a.mock,
-		conn: a.conn,
+		// 用例页停在哪一条、分栏多宽是窗口的样子；没存的修改不带
+		// （requestReload 问过了）。
+		cases: caseEditing{sel: a.cases.sel, split: a.cases.split},
+		conn:  a.conn,
 		// 客户端页停在哪个客户端、怎么分组，是窗口的样子；表单
 		// 本身不带，由 catalogShow 从新载入的数据重填。
 		catalog: catalogState{selClient: a.catalog.selClient,
@@ -219,10 +218,10 @@ func (a *app) reload() {
 
 func msgReloadDiscards() string { return "重新载入会丢掉还没保存的修改" }
 
-// requestReload is ⌘R: reload, after a yes when the drawer or the 客户端
-// page holds edits not saved — reload rebuilds them from the files.
+// requestReload is ⌘R: reload, after a yes when the drawer, the 客户端
+// or the 用例 page holds edits not saved — reload rebuilds them from the files.
 func (a *app) requestReload() {
-	if a.drawerDirty() || a.catalogDirty() {
+	if a.drawerDirty() || a.catalogDirty() || a.casesDirty() {
 		a.askConfirm(msgReloadDiscards(), "", msgDiscard(), a.reload)
 		return
 	}
@@ -240,9 +239,9 @@ func (a *app) requestReload() {
 // 同一个高度开始。原先这一行按按钮的内边距自己长高，标题却画在各页的滚动区
 // 里，一滚就走了，顶上只剩一条什么都不写的拖动带。
 //
-// 运行控件——计划、跑一轮——只在报告页〔2026-11-24 使用者决定〕：
-// 选范围、跑、看矩阵是同一件事，矩阵也按这里选的计划画行列。别的页是来改
-// 配置的，顶上再挂一个「计划 全部」会和侧栏里选中的那个打架。它们靠右，
+// 运行控件——巡检、跑一轮——只在报告页〔2026-11-24 使用者决定〕：
+// 别的页是来改配置的。范围在侧栏的计划列表里选，这里只有动作，标题写着
+// 选中的是哪个计划〔2026-12-24 使用者决定〕。它们靠右，
 // 左边留给标题：标题是每页都有的，按钮只有这一页有。
 //
 // 没有自己的底色、不加分隔线：Claude、邮件这类窗口顶上都是内容区的延续，
@@ -256,19 +255,16 @@ func (a *app) toolbar(c *ui.Context) {
 			if a.sidebarHidden {
 				ui.Row(c).Width(togglePlace(c).clear - 16).Shrink(0)
 			}
-			// 矩阵页（载入了数据时）不画标题：§5.1 的工具栏从「计划 ▾」开始，
-			// 原来标题写的「本次运行 · 冒烟」由「看哪一份」和「计划」两个按钮各说
-			// 一半，留着标题就是同一句话说两遍，还挤掉运行控件的位置。
-			if a.section != "reports" || a.lib == nil {
-				a.pageHeading(c)
-			}
+			a.pageHeading(c)
 			// 还没载入数据时无从谈起——留着只会是个点了没反应的死按钮。
 			if a.section != "reports" || a.lib == nil {
 				return
 			}
-			a.planPicker(c)
 			ui.Spacer(c)
-			a.reportPicker(c)
+			if a.archive != nil { // 巡检说的是现在，和眼前这份旧结果无关
+				a.runBar(c)
+				return
+			}
 			// 巡检只连不发，和「跑一轮」分开：它回答的是连接层（spec §5.1）。
 			label := msgHealthCheck()
 			if a.anyChecking() {
@@ -290,15 +286,24 @@ func (a *app) pageTitle() string {
 		a.conn.ensure()
 		return a.conn.title(a.conn.cur().id)
 	case "cases":
-		a.mock.ensure()
-		if mc, ok := mockFindCase(a.mock.caseSel); ok {
-			return mc.Name
-		}
-		return sectionLabel("cases")
+		return a.caseTitle()
 	case "catalog":
 		return a.catalogTitle()
+	case "reports":
+		if a.lib != nil {
+			return sectionLabel(a.section) + " · " + a.reportTitle()
+		}
 	}
 	return sectionLabel(a.section)
+}
+
+// reportTitle is the plan shown, and when it ran for a past run.
+func (a *app) reportTitle() string {
+	s := a.currentReport().Plan.Label()
+	if a.archive != nil {
+		s += " · " + runTime(a.archive.StartedAt, time.Now())
+	}
+	return s
 }
 
 // pageHeading draws pageTitle in the toolbar. 它会被挤：窗口窄、报告页右边
@@ -328,38 +333,14 @@ func sectionLabel(id string) string {
 	return ""
 }
 
-// planPicker is the single-select plan dropdown. 全部 is always there, so the
-// picker never opens empty and a library without plans.yaml still runs.
-//
-// 运行中不许换计划：矩阵按选中的计划画行列，换了它，正在点亮的格子就会
-// 落在另一张表的形状里——有的消失，有的变成待跑。
-func (a *app) planPicker(c *ui.Context) {
-	t := c.Theme()
-	current, _ := a.lib.FindPlan(a.selectedPlan)
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, msgPlanLabel()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted)
-		if a.running {
-			ui.Text(c, current.Label()).SingleLine()
-			return
-		}
-		var entries []widget.MenuItem
-		for _, p := range a.lib.PlanList() {
-			entries = append(entries, widget.MenuItem{Key: p.ID, Label: p.Label(),
-				Checked: p.ID == current.ID, Do: func() { a.selectPlan(p.ID) }})
-		}
-		entries = append(entries, widget.MenuItem{Key: "save-pick", Label: msgSavePickAsPlan(), SepAbove: true,
-			Disabled: !a.canSavePick(), Do: a.savePickAsPlan})
-		widget.Dropdown(c, a.t(), &a.dropdownState, "plan-picker", current.Label(), entries)
-	})
-}
-
 // selectPlan makes id the plan the next run covers and the matrix shows.
 //
-// 换了计划就清掉 ⌘ 多选：选中的行列可能不在新的范围里，留着它们会被存进
-// 一个看不见它们的计划。
+// 换了计划就清掉多选和下钻：选中的行列、格子可能不在新的范围里，留着它们会
+// 被存进一个看不见它们的计划，或者在矩阵下面讲一格看不见的结果。
 func (a *app) selectPlan(id string) {
 	if a.selectedPlan != id {
 		a.pick = planPick{}
+		a.selectedCell, a.selectedSeg = nil, nil
 	}
 	a.selectedPlan = id
 }
@@ -395,7 +376,7 @@ func (a *app) main(c *ui.Context) {
 	case "reports":
 		a.reportSection(c)
 	case "cases":
-		a.mockCasesView(c)
+		a.casesPage(c)
 	case "catalog":
 		a.catalogPage(c)
 	default:
@@ -403,15 +384,9 @@ func (a *app) main(c *ui.Context) {
 	}
 }
 
-// reportSection is the 报告 section: one report at a time, as the matrix of
-// cases against environments × their clients. It is the main screen of this tool — the
-// first question a tester has is 「哪几格挂了」.
-//
-// 它原本是两项：「巡检结果」画内存里这一轮，「历史报告」画磁盘上的旧报告。
-// 那是把存储实现摆进了导航。用户的问题从来是「这一轮怎么样」和「上周那轮
-// 怎么样」，同一个问题换个时间点；两项意味着同一张矩阵永远有两条代码路径，
-// 而旧的「历史报告」页里写着的正是「接真实存档后复用巡检结果那一屏」。
-// 合成一项之后「看哪一份」是侧栏下半部分的列表，见 reportList。
+// reportSection is the 矩阵 section: cases against environments × their
+// clients. It is the main screen of this tool — the first question a tester
+// has is 「哪几格挂了」.
 func (a *app) reportSection(c *ui.Context) {
 	ui.Column(c).Fill().MinWidth(0).Gap(8).Children(func() {
 		a.matrixView(c)

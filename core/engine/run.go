@@ -30,12 +30,12 @@ type RunOptions struct {
 
 // Summary aggregates outcome counts for a run.
 type Summary struct {
-	Total    int
-	Passed   int
-	Failed   int
-	TimedOut int
-	Errored  int
-	Blocked  int
+	Total    int `json:"total"`
+	Passed   int `json:"passed"`
+	Failed   int `json:"failed"`
+	TimedOut int `json:"timed_out"`
+	Errored  int `json:"errored"`
+	Blocked  int `json:"blocked"`
 }
 
 // RunReport is the complete result of running a suite across targets.

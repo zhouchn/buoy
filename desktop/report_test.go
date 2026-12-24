@@ -1,152 +1,143 @@
 package main
 
 import (
-	"github.com/morn/buoy/core/suite"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/suite"
 )
 
-// 「巡检结果」和「历史报告」是同一张矩阵的两份：前者在内存里，后者在磁盘上。
-// 那是存储实现泄漏进了导航——用户的问题从来是「这一轮怎么样」和「上周那轮
-// 怎么样」，同一个问题换个时间点。合成一项之后侧栏里不该再剩下那两个名字。
-func TestSidebarHasOneReportsSection(t *testing.T) {
-	a := &app{lib: matrixLibrary(t), section: "reports"}
-	a.mock = newMockState()
-	a.conn = testConnState(t)
-	tt := ui.NewTester(a.view, 1100, 700)
-
-	if _, ok := tt.Find("矩阵"); !ok {
-		t.Fatalf("侧栏缺少「矩阵」，texts %q", tt.Texts())
+func passed(cases ...cellKey) []engine.CaseRun {
+	var out []engine.CaseRun
+	for _, k := range cases {
+		out = append(out, engine.CaseRun{CaseID: k.CaseID, EnvID: k.EnvID, Client: k.Client, Status: engine.Pass})
 	}
-	for _, gone := range []string{"巡检结果", "历史报告"} {
-		if _, ok := tt.Find(gone); ok {
-			t.Errorf("侧栏仍有 %q，它应当已并进「报告」", gone)
-		}
-	}
+	return out
 }
 
-// 报告页就是原来的巡检结果页：矩阵是首屏。
+// finishRun puts a finished run of the plan selected on a, with runs as its
+// results.
+func finishRun(a *app, runs []engine.CaseRun) {
+	in := a.beginRun()
+	in.finish(engine.RunReport{Cases: runs, Summary: engine.Summarize(runs)})
+	for _, cr := range runs {
+		in.accept(engine.Event{Kind: engine.CaseFinished, EnvID: cr.EnvID, CaseID: cr.CaseID, Client: cr.Client, Case: &cr})
+	}
+	a.drainRun()
+}
+
+// 矩阵页就是首屏：打开就有用例行。
 func TestReportsSectionShowsTheMatrix(t *testing.T) {
 	a := &app{lib: matrixLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 700)
-
-	if !tt.HasText(msgRowHeader()) {
-		t.Errorf("报告页没有矩阵，texts %q", tt.Texts())
-	}
-	if !tt.HasText("上报一次") {
-		t.Errorf("报告页没有用例行，texts %q", tt.Texts())
-	}
+	wantTexts(t, tt, msgRowHeader(), "上报一次")
 }
 
-// 「看哪一份」是侧栏下半部分的列表：本次运行在最前，存档按时间倒序跟在后面。
-// 点一份存档，报告页就换成那一份。
-func TestReportListIsInTheSidebar(t *testing.T) {
-	a := &app{lib: matrixLibrary(t), section: "reports"}
-	a.mock = newMockState()
-	a.conn = testConnState(t)
-	tt := ui.NewTester(a.view, 1100, 700)
-
-	cur, ok := tt.Find(a.currentReport().Label)
-	if !ok || cur.X > defaultSidebarWidth {
-		t.Fatalf("侧栏里没有本次运行，texts %q", tt.Texts())
-	}
-	if !tt.HasText(msgRunStateIdle()) {
-		t.Errorf("没跑过的本次运行没有「%s」徽标，texts %q", msgRunStateIdle(), tt.Texts())
-	}
-	archive := a.archivedReports()
-	if len(archive) != len(mockReports) {
-		t.Fatalf("存档 %d 份，want %d", len(archive), len(mockReports))
-	}
-	for _, r := range archive {
-		it, ok := tt.Find(r.Label)
-		if !ok || it.X > defaultSidebarWidth {
-			t.Errorf("侧栏里没有存档 %q，texts %q", r.Label, tt.Texts())
+// 没跑过就没有历史：曾经一有用例就冒出三条编的。
+// 计划也只在侧栏选，工具栏不再摆一个同样的。
+func TestNoHistoryBeforeTheFirstRunAndOnePlanList(t *testing.T) {
+	a, tt := planApp(t)
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, "最近运行") || strings.Contains(s, "11-17") {
+			t.Errorf("还有历史入口 %q", s)
 		}
 	}
-
-	if err := tt.Click(archive[0].Label); err != nil {
-		t.Fatal(err)
+	smoke := 0
+	for _, s := range tt.Texts() {
+		if s == "冒烟" {
+			smoke++
+		}
 	}
-	if a.shownReport().ID != archive[0].ID {
-		t.Errorf("点了存档，报告页仍是 %q", a.shownReport().ID)
+	if smoke != 1 {
+		t.Errorf("没选中的计划「冒烟」出现 %d 次，want 1（侧栏）: %q", smoke, tt.Texts())
+	}
+	findInSidebar(t, tt, a, "冒烟")
+}
+
+// 跑完「全部」再选冒烟：矩阵马上换成冒烟的行列，跑过的那格结论还在，计数只数
+// 看得见的格子。
+func TestSwitchingPlanAfterARunRedrawsTheMatrix(t *testing.T) {
+	a, _ := planApp(t)
+	all := matrixFromCells(a.lib, a.currentPlan(), nil)
+	var ks []cellKey
+	for _, r := range all.Rows {
+		for _, col := range all.Cols {
+			ks = append(ks, col.cell(r.CaseID))
+		}
+	}
+	finishRun(a, passed(ks...))
+	if got := a.currentReport().Summary.Passed; got != len(ks) {
+		t.Fatalf("前提：全部通过 %d 格，得到 %d", len(ks), got)
+	}
+	a.selectPlan("smoke")
+	rep := a.currentReport()
+	m := matrixFromCells(a.lib, rep.Plan, rep.Cells)
+	if rep.Plan.ID != "smoke" || len(m.Rows) != 1 || len(m.Envs) != 1 {
+		t.Fatalf("矩阵没跟着换到冒烟: 计划 %q，%d 行 %d 环境", rep.Plan.ID, len(m.Rows), len(m.Envs))
+	}
+	if n := len(m.Rows) * len(m.Cols); rep.Summary.Passed != n || len(rep.Runs) != n {
+		t.Errorf("计数应只含这 %d 格: %+v，%d 个结果", n, rep.Summary, len(rep.Runs))
 	}
 }
 
-// 换一份报告，矩阵和摘要都要跟着换。这条守的是「一个视图服务两种来源」真的
-// 成立——而不是选择器换了标题、底下还是同一张表。
-func TestSelectingAnArchivedReportRedrawsTheMatrix(t *testing.T) {
-	lib := matrixLibrary(t)
-	a := &app{lib: lib, section: "reports"}
-	a.mock = newMockState()
-	a.conn = testConnState(t)
-
-	// 还没跑过：本次运行是一张全待定的矩阵。
-	if got := a.shownReport().Summary; got.Passed != 0 {
-		t.Fatalf("没跑过却有通过数: %+v", got)
+// 从小计划换到大计划：没跑过的格子还是待定，并说清再跑会跑多少。
+func TestWiderPlanAfterARunShowsPreflight(t *testing.T) {
+	a, tt := planApp(t)
+	a.selectPlan("smoke")
+	finishRun(a, passed(cellKey{CaseID: "c1", EnvID: "alpha", Client: "cl-a"}))
+	tt.Frame()
+	line := func() bool {
+		for _, s := range tt.Texts() {
+			if strings.HasPrefix(s, "跑一轮是") {
+				return true
+			}
+		}
+		return false
 	}
-
-	archive := a.archivedReports()
-	if len(archive) == 0 {
-		t.Fatal("没有存档报告可选")
+	if line() {
+		t.Errorf("刚跑过这个计划，不用再预告: %q", tt.Texts())
 	}
-	a.selectReport(archive[0].ID)
-
-	rep := a.shownReport()
-	if rep.ID != archive[0].ID {
-		t.Fatalf("选中的是 %q，期望 %q", rep.ID, archive[0].ID)
+	a.selectPlan("")
+	tt.Frame()
+	if !line() {
+		t.Errorf("换了没跑过的计划，应预告要跑多少: %q", tt.Texts())
 	}
-	if rep.Summary.Total == 0 {
-		t.Error("存档报告的摘要是空的，矩阵会是一张全待定的表")
-	}
-	if len(rep.Cells) == 0 {
-		t.Error("存档报告没有格子")
-	}
-
-	tt := ui.NewTester(a.view, 1100, 700)
-	if !tt.HasText(msgSummaryCounts(rep.Summary)) {
-		t.Errorf("摘要条没有跟着换成这份报告的计数，texts %q", tt.Texts())
-	}
+	wantTexts(t, tt, statusText(""))
 }
 
-// 下钻选中的那一格属于某一份报告。换报告不清掉它，泳道和详情就会拿上一份
-// 报告的结论冒充这一份的。
-func TestSwitchingReportClearsTheDrillDown(t *testing.T) {
-	lib := matrixLibrary(t)
-	a := &app{lib: lib, section: "reports"}
-	a.mock = newMockState()
-	a.conn = testConnState(t)
-
+// 下钻的那一格可能不在新计划里：换计划就收起。
+func TestSwitchingPlanClearsTheDrillDown(t *testing.T) {
+	a, _ := planApp(t)
 	k := cellKey{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}
 	a.selectedCell = &k
 	a.selectedSeg = &selectedSegment{Cell: k, StepIndex: 0}
-
-	a.selectReport(a.archivedReports()[0].ID)
-
+	a.selectPlan("smoke")
 	if a.selectedCell != nil || a.selectedSeg != nil {
-		t.Error("换报告之后下钻的选择还留着")
+		t.Error("换计划之后下钻的选择还留着")
 	}
 }
 
-// 按下「跑一轮」时用户正在看哪一份不重要：他要看的是刚按下去的这一轮。停在
-// 一份存档上看着它一动不动，是最容易让人以为「点了没反应」的一种。
-func TestStartingARunSnapsBackToTheCurrentRun(t *testing.T) {
-	lib := matrixLibrary(t)
-	a := &app{
-		lib:            lib,
-		section:        "reports",
-		api:            &API{},
-		testLaunchHook: func([]suite.Case, engine.RunOptions) {},
+// 没有用例：请人建第一条；不摆一排 0；「跑一轮」点不动。
+func TestNoCasesIsHonest(t *testing.T) {
+	a, tt := matrixApp(t)
+	launched := false
+	a.api = &API{}
+	a.testLaunchHook = func([]suite.Case, engine.RunOptions) { launched = true }
+	a.lib.Suites = nil
+	tt.Frame()
+	wantTexts(t, tt, msgNoCasesYet(), msgNewCase(), msgOrSaveFromWorkbench())
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, "通过 0") || strings.Contains(s, "0 条用例") {
+			t.Errorf("没有用例时不该说 %q", s)
+		}
 	}
-	a.selectReport(a.archivedReports()[0].ID)
-
-	a.startRun()
-
-	if a.shownReport().ID != currentReportID {
-		t.Errorf("跑一轮之后仍停在 %q", a.shownReport().ID)
+	_ = tt.Click(msgStartRun())
+	tt.Frame()
+	if launched || a.running || len(a.warnings) != 0 {
+		t.Errorf("没有用例「跑一轮」应点不动: launched %v running %v warnings %q", launched, a.running, a.warnings)
 	}
 }

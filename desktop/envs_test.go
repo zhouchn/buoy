@@ -25,7 +25,6 @@ func envApp(t *testing.T) *app {
 	// 环境在矩阵的抽屉里看和改（第 2 期删掉了「环境」页）。测试用
 	// requestDrawer 打开要测的那个。
 	a := &app{lib: lib, section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	return a
 }

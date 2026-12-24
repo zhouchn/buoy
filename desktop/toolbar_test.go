@@ -7,6 +7,7 @@ import (
 
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/suite"
+	"github.com/morn/buoy/desktop/widget"
 )
 
 // 运行控件只在报告页：选范围、跑、看矩阵是同一件事。别的页是来改配置的，
@@ -17,7 +18,6 @@ func TestRunControlIsOnlyOnReports(t *testing.T) {
 	for _, it := range sidebarItems {
 		t.Run(it.id, func(t *testing.T) {
 			a := &app{lib: lib, section: it.id}
-			a.mock = newMockState()
 			a.conn = testConnState(t)
 			tt := ui.NewTester(a.view, 1200, 700)
 			// 按钮按点得到算，不按 HasText：计划页的预检那句话里也有「跑一轮」三个字。
@@ -36,7 +36,6 @@ func TestRunControlIsOnlyOnReports(t *testing.T) {
 func TestNoRunControlWithoutALibrary(t *testing.T) {
 	for _, it := range sidebarItems {
 		a := &app{section: it.id}
-		a.mock = newMockState()
 		a.conn = testConnState(t)
 		tt := ui.NewTester(a.view, 1200, 700)
 		if tt.HasText(msgStartRun()) {
@@ -93,7 +92,6 @@ func TestRunUsesAllCasesAndAllTargets(t *testing.T) {
 // 先在全屏下看一眼。
 func TestToolbarStaysThin(t *testing.T) {
 	a := &app{section: "reports", lib: testLibrary(t)}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 960, 640)
 
@@ -107,146 +105,47 @@ func TestToolbarStaysThin(t *testing.T) {
 	}
 }
 
-// 「看哪一份」在工具栏右半边，按钮写的是正在看的那份；菜单里本次运行在前、
-// 存档随后；选一份存档就换过去，下钻跟着清掉；按跑一轮跳回本次运行。
-// 侧栏藏起来：「最近运行」列表里有同名的项，Find 会先取到它们。
-func TestToolbarReportPicker(t *testing.T) {
-	launched := false
-	a := &app{lib: matrixLibrary(t), section: "reports", api: &API{}, sidebarHidden: true,
-		testLaunchHook: func([]suite.Case, engine.RunOptions) { launched = true }}
-	a.mock = newMockState()
-	a.conn = testConnState(t)
-	tt := ui.NewTester(a.view, 1200, 700)
-	r, ok := tt.Find(msgReportPicker())
-	if !ok || r.X < 600 || r.Y > 40 {
-		t.Fatalf("工具栏右半边没有「看哪一份」: %v %v; texts %q", ok, r, tt.Texts())
-	}
-	arch := a.archivedReports()
-	if len(arch) == 0 {
-		t.Fatal("没有存档可选")
-	}
-	a.selectedCell = &cellKey{CaseID: "c1"}
-	if err := tt.Click(msgReportPicker()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	// 菜单里的顺序：本次运行，然后存档。
-	var order []string
-	want := map[string]bool{a.currentReport().Label: true}
-	for _, rv := range arch {
-		want[rv.Label] = true
-	}
-	for _, s := range tt.Texts() {
-		if want[s] && (len(order) == 0 || order[len(order)-1] != s) {
-			order = append(order, s)
+// 下拉框：点开是画在窗口里的菜单；不能用的项点了没反应、菜单也不关；选一项就
+// 换过去、菜单收起。键盘 ↑ 跳过不能选的项，Enter 选中。
+func TestDropdown(t *testing.T) {
+	var st widget.MenuState
+	th := (&app{}).t()
+	got := ""
+	tt := ui.NewTester(func(c *ui.Context) {
+		widget.Dropdown(c, th, &st, "dd", "现在的", []widget.MenuItem{
+			{Key: "a", Label: "甲", Do: func() { got = "a" }},
+			{Key: "b", Label: "乙", Do: func() { got = "b" }},
+			{Key: "off", Label: "不能用", Disabled: true, Do: func() { got = "off" }},
+		})
+	}, 400, 400)
+	click := func(s string) {
+		t.Helper()
+		if err := tt.Click(s); err != nil {
+			t.Fatal(err)
 		}
+		tt.Frame()
 	}
-	// 第一个是按钮上的字（本次运行），之后是菜单：本次运行、存档……
-	if len(order) < 2 || order[len(order)-len(arch)-1] != a.currentReport().Label {
-		t.Errorf("菜单顺序 %q", order)
+	click("现在的")
+	if tt.Menu() != nil || !st.Shows("dd") {
+		t.Fatalf("菜单应画在窗口里: %q", tt.Texts())
 	}
-	if err := tt.Click(arch[0].Label); err != nil {
-		t.Fatal(err)
+	click("不能用")
+	if !st.Shows("dd") || got != "" {
+		t.Errorf("点了不能用的项: 菜单开着 %v，选了 %q", st.Shows("dd"), got)
 	}
-	tt.Frame()
-	if a.shownReport().ID != arch[0].ID || a.selectedCell != nil {
-		t.Fatalf("选存档后 shown %q selectedCell %v", a.shownReport().ID, a.selectedCell)
+	click("甲")
+	if got != "a" || st.Owner() != "" {
+		t.Errorf("选了 %q，菜单属主 %q", got, st.Owner())
 	}
-	a.startRun()
-	if !launched || a.shownReport().ID != currentReportID {
-		t.Errorf("跑一轮后应回到本次运行: launched %v shown %q", launched, a.shownReport().ID)
-	}
-}
-
-// 矩阵页工具栏不画页标题：「看哪一份」按钮已经写着本次运行 · 计划，状态徽标跟着它。
-func TestMatrixToolbarHasNoPageTitle(t *testing.T) {
-	lib, _ := planLibrary(t)
-	a := &app{lib: lib, section: "reports", selectedPlan: "smoke", sidebarHidden: true}
-	a.mock = newMockState()
-	a.conn = testConnState(t)
-	tt := ui.NewTester(a.view, 1200, 700)
-	n := 0
-	for _, s := range tt.Texts() {
-		if s == msgCurrentRun()+" · 冒烟" {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("「本次运行 · 冒烟」出现 %d 次，want 1（只在「看哪一份」按钮上）; texts %q", n, tt.Texts())
-	}
-	b, _ := tt.Find(msgReportPicker())
-	st, ok := tt.Find(msgRunStateIdle())
-	if !ok || st.X < b.X {
-		t.Errorf("「未跑」应跟在「看哪一份」按钮右边: %v %v", b, st)
-	}
-	// 没有库时标题是页名「矩阵」，不是「最近运行」。
-	a2 := &app{section: "reports", sidebarHidden: true}
-	a2.mock = newMockState()
-	a2.conn = testConnState(t)
-	tt2 := ui.NewTester(a2.view, 1200, 700)
-	if !tt2.HasText("矩阵") || tt2.HasText(msgReportListTitle()) {
-		t.Errorf("没有库时的标题; texts %q", tt2.Texts())
-	}
-}
-
-// 工具栏的计划下拉框：点开是画在窗口里的菜单，选中的那项带勾；「存成计划」
-// 不能用时点了没反应、菜单也不关；选一项就换计划、菜单收起。
-func TestPlanDropdown(t *testing.T) {
-	lib, _ := planLibrary(t)
-	a := &app{lib: lib, section: "reports", selectedPlan: "smoke", sidebarHidden: true}
-	a.mock = newMockState()
-	a.conn = testConnState(t)
-	tt := ui.NewTester(a.view, 1200, 700)
-	if err := tt.Click("冒烟"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if tt.Menu() != nil {
-		t.Fatalf("弹出的是系统菜单 %v，应画在窗口里", tt.Menu())
-	}
-	if !a.dropdownState.Shows("plan-picker") || !tt.HasText(msgSavePickAsPlan()) {
-		t.Fatalf("点了计划按钮菜单没开; texts %q", tt.Texts())
-	}
-	if err := tt.Click(msgSavePickAsPlan()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !a.dropdownState.Shows("plan-picker") {
-		t.Error("点了不能用的「存成计划」，菜单却关了")
-	}
-	if err := tt.Click("拼错"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.selectedPlan != "typo" {
-		t.Errorf("从下拉框选了「拼错」，计划是 %q", a.selectedPlan)
-	}
-	if a.dropdownState.Owner() != "" {
-		t.Error("选完一项菜单没收起")
-	}
-}
-
-// 键盘：按钮有焦点时 ↓ 打开，↑↓ 跳过不能选的项，Enter 选中。
-func TestPlanDropdownKeys(t *testing.T) {
-	lib, _ := planLibrary(t)
-	a := &app{lib: lib, section: "reports", selectedPlan: "smoke", sidebarHidden: true}
-	a.mock = newMockState()
-	a.conn = testConnState(t)
-	tt := ui.NewTester(a.view, 1200, 700)
-	if err := tt.Click("冒烟"); err != nil { // 开
-		t.Fatal(err)
-	}
-	tt.Frame()
-	// ↑ 从无高亮开始到最后一项能选的：「存成计划」此时不能用，落在它上面那项。
+	click("现在的")
 	tt.Key(0, ui.KeyUp)
 	tt.Frame()
-	plans := a.lib.PlanList()
-	if a.dropdownState.Highlighted() != len(plans)-1 {
-		t.Fatalf("↑ 高亮在第 %d 项，want %d（跳过不能用的「存成计划」）", a.dropdownState.Highlighted(), len(plans)-1)
+	if st.Highlighted() != 1 {
+		t.Fatalf("↑ 高亮在第 %d 项，want 1（跳过不能用的）", st.Highlighted())
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if want := plans[len(plans)-1].ID; a.selectedPlan != want {
-		t.Errorf("Enter 选的是 %q，want %q", a.selectedPlan, want)
+	if got != "b" {
+		t.Errorf("Enter 选的是 %q，want b", got)
 	}
 }

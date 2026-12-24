@@ -34,12 +34,13 @@ func msgEnvHeaderLabel(name string, unlocked bool) string {
 	}
 	return "环境 " + name + "，点开看详情"
 }
-func msgUnlockedThisRun() string { return "本轮已解锁" }
-func msgOpenInWorkbench() string { return "在工作台打开" }
-func msgCheckColumn() string     { return "巡检这一列" }
-func msgCopyEnv() string         { return "复制环境" }
-func msgHeadMenuTitle() string   { return "环境操作" }
-func msgClientsRow() string      { return "客户端" }
+func msgUnlockedThisRun() string   { return "本轮已解锁" }
+func msgOpenInWorkbench() string   { return "在工作台打开" }
+func msgCheckColumn() string       { return "巡检这一列" }
+func msgCopyEnv() string           { return "复制环境" }
+func msgHeadMenuTitle() string     { return "环境操作" }
+func msgRowTip(name string) string { return name + "（⌘ 点击选中，可存成计划）" }
+func msgClientsRow() string        { return "客户端" }
 
 // msgRoleNow says a role was changed after the run shown.
 func msgRoleNow(role string) string {
@@ -60,7 +61,7 @@ func msgRoleNow(role string) string {
 
 const (
 	matrixRowHeaderWidth float32 = 168
-	matrixColumnWidth    float32 = 112
+	matrixColumnWidth    float32 = 128
 	matrixColumnGap      float32 = 4
 	matrixRowGap         float32 = 4
 	matrixBarRoom        float32 = 12 // 横向滚动条占的地方
@@ -128,15 +129,6 @@ func flattenGroups(gs []envGroup) []config.Environment {
 	return out
 }
 
-// matrixColumnLabel is what a matrix column head reads: the stage, or the
-// name when the endpoint has none. 分组的值已经写在上面一行了。
-func matrixColumnLabel(cfg *config.Config, e config.Environment) string {
-	if s := stageOf(cfg, e); s != "" {
-		return s
-	}
-	return e.DisplayName()
-}
-
 // firstLine is s up to its first newline.
 func firstLine(s string) string {
 	l, _, _ := strings.Cut(s, "\n")
@@ -161,13 +153,13 @@ func colLabel(cfg *config.Config, e config.Environment, col matrixCol) string {
 // colHead is what the clients row of rep says of col, and its tooltip: the
 // role it stands for there (roleOf), else the client's name.
 func (a *app) colHead(rep reportView, col matrixCol) (text, tip string) {
-	name := clientName(a.lib.Cfg, col.Client)
+	name := clientName(rep.Lib.Cfg, col.Client)
 	text, tip = name, name
 	role := a.roleOf(rep, col)
 	if role != "" {
 		text, tip = role, role+" · "+name
 	}
-	if cl, ok := a.lib.Cfg.Client(col.Client); ok && cl.Role != role {
+	if cl, ok := rep.Lib.Cfg.Client(col.Client); ok && cl.Role != role {
 		tip += msgRoleNow(cl.Role)
 	}
 	return text, tip
@@ -181,8 +173,8 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 	meta := a.t().Text.Meta
 	// 没载入数据时 m 是空的：cfg 用不上，但不能先去读 a.lib。
 	var cfg *config.Config
-	if a.lib != nil {
-		cfg = a.lib.Cfg
+	if rep.Lib != nil {
+		cfg = rep.Lib.Cfg
 	}
 	row := func(h float32, fn func()) {
 		ui.Row(c).Height(h).Gap(matrixColumnGap).AlignItems(ui.Center).Children(fn)
@@ -211,13 +203,19 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 					ui.Text(c, msgClientsRow()).SingleLine().FontSize(meta).TextColor(t.TextMuted)
 				})
 			}
-			row(cellHeight, func() {
-				ui.Text(c, msgConnLayer()).SingleLine().TextColor(t.TextMuted)
-			})
+			if !rep.Archived { // 巡检说的是现在，存档里没有
+				row(cellHeight, func() {
+					ui.Text(c, msgConnLayer()).SingleLine().TextColor(t.TextMuted)
+				})
+			}
 			for _, r := range m.Rows {
 				// ButtonBase 而不是 Box：Tab 够得着、空格回车按得动、读屏读作按钮。
+				tip := msgRowTip(r.Label)
+				if rep.Archived {
+					tip = r.Label
+				}
 				head := ui.ButtonBase(c.Key("row-head-" + r.CaseID)).FillWidth().Height(cellHeight).
-					Radius(t.Radius).Label(r.Label).Tooltip(r.Label).AlignItems(ui.Center).Justify(ui.Start)
+					Radius(t.Radius).Label(r.Label).Tooltip(tip).AlignItems(ui.Center).Justify(ui.Start)
 				head.Children(func() {
 					ui.Text(c, r.Label).SingleLine()
 				})
@@ -226,12 +224,13 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 				}
 				switch {
 				case !head.Clicked():
+				case rep.Archived:
+					a.showCase(r.CaseID) // 已经删了的用例没有地方可去
 				case head.ClickModifiers()&ui.Cmd != 0:
 					// ⌘ 点是多选（存成计划用），不跳页。
 					a.togglePickCase(r.CaseID)
 				default:
-					a.section = "cases"
-					a.mock.caseSel = r.CaseID
+					a.showCase(r.CaseID)
 				}
 			}
 		})
@@ -259,6 +258,9 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 							// + 紧跟在区域名后面，不放到组的末尾：组宽到要横滚时，末尾那个
 							// 按钮就在屏幕外了。
 							ui.Text(c, name).Shrink(1).MinWidth(0).SingleLine().FontSize(meta).TextColor(t.TextMuted)
+							if rep.Archived {
+								return
+							}
 							// 安静的小按钮：它挨着一行小字的区域名，一个带边框的整号按钮
 							// 会比列头卡片还抢眼。
 							plus := widget.IconButton(c.Key("new-env-in-"+group.Value), a.t(), msgNewEnvIn(name), widget.PlusIcon)
@@ -271,7 +273,7 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 				// 环境卡片，横跨它的各列
 				row(matrixCardRowHeight, func() {
 					for _, e := range m.Envs {
-						a.envHeaderCard(c, e, spanWidth(len(envCols(e))))
+						a.envHeaderCard(c, rep, e, spanWidth(len(envCols(e))))
 					}
 				})
 				// 客户端：没人标角色时只给分了列的环境写，单列的环境留空——它就是
@@ -292,11 +294,13 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 					})
 				}
 				// 连接层
-				row(cellHeight, func() {
-					for _, e := range m.Envs {
-						a.connLayerCell(c, e, spanWidth(len(envCols(e))))
-					}
-				})
+				if !rep.Archived {
+					row(cellHeight, func() {
+						for _, e := range m.Envs {
+							a.connLayerCell(c, e, spanWidth(len(envCols(e))))
+						}
+					})
+				}
 				// 用例 × 各列
 				envByID := make(map[string]config.Environment, len(m.Envs))
 				for _, e := range m.Envs {
@@ -317,14 +321,14 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 	})
 }
 
-// envHeaderCard is one column head: the stage or name, a lock when
-// protected, and what the last check said; w wide, across the environment's
-// columns. Clicking it opens the drawer.
-func (a *app) envHeaderCard(c *ui.Context, e config.Environment, w float32) {
+// envHeaderCard is one column head: the environment's name, a lock when
+// protected, its stage, and the host it connects to; w wide, across the environment's
+// columns. Clicking it opens the drawer, but in a past run.
+func (a *app) envHeaderCard(c *ui.Context, rep reportView, e config.Environment, w float32) {
 	t := c.Theme()
 	meta := a.t().Text.Meta
-	cfg := a.lib.Cfg
-	title := matrixColumnLabel(cfg, e)
+	cfg := rep.Lib.Cfg
+	title, stage := e.DisplayName(), stageOf(cfg, e)
 	protected := cfg.Protected(e)
 	unlocked := protected && a.unlocked[e.ID]
 	switch {
@@ -333,9 +337,14 @@ func (a *app) envHeaderCard(c *ui.Context, e config.Environment, w float32) {
 	case protected:
 		title = "🔒 " + title
 	}
-	tip := envAddress(cfg.EnvEndpoint(e))
-	status, color := a.healthLine(e.ID)
+	// 地址写在列头上：两个环境连的是同一个 broker，一眼要看得出来。能不能连上
+	// 是连接层那一行说的，这里不重复。
+	ep := cfg.EnvEndpoint(e)
+	tip := e.DisplayName() + " · " + envAddress(ep)
 	selected := a.drawerEnv == e.ID
+	if rep.Archived {
+		tip = e.DisplayName() + " · " + ep.Host
+	}
 	box := ui.ButtonBase(c.Key("env-head-"+e.ID)).Width(w).Height(matrixCardRowHeight).Shrink(0).
 		Justify(ui.Start).AlignItems(ui.Center).
 		PaddingX(a.t().Control.Quiet.X).PaddingY(a.t().Control.Quiet.Y).Radius(a.t().Radius.Inner).Border(1, t.Border).
@@ -344,10 +353,16 @@ func (a *app) envHeaderCard(c *ui.Context, e config.Environment, w float32) {
 		ui.Column(c).Gap(2).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).SingleLine().Shrink(1).MinWidth(0)
+				if stage != "" && stage != e.DisplayName() {
+					ui.Text(c, stage).SingleLine().Shrink(0).FontSize(meta).TextColor(t.TextMuted)
+				}
 			})
-			ui.Text(c, status).SingleLine().FontSize(meta).TextColor(color)
+			ui.Text(c, ep.Host).SingleLine().FontSize(meta).TextColor(t.TextMuted)
 		})
 	})
+	if rep.Archived { // 当时的环境，只看：现在的可能已经改了、删了
+		return
+	}
 	if selected || a.pick.envs[e.ID] {
 		box.Border(1, t.Accent)
 	}
@@ -376,7 +391,7 @@ func envAddress(ep config.Endpoint) string {
 	return s
 }
 
-// healthLine is the status line of a column head, and its color.
+// healthLine is the drawer's line on what the last check said, and its color.
 func (a *app) healthLine(id string) (string, ui.Color) {
 	t := a.t()
 	h, ok := a.health[id]
@@ -399,12 +414,14 @@ func (a *app) connLayerCell(c *ui.Context, e config.Environment, w float32) {
 	t := c.Theme()
 	h, ok := a.health[e.ID]
 	word, st, detail := msgNoCheck(), engine.Status(""), ""
+	latency := ""
 	switch {
 	case !ok:
 	case h.Checking:
 		word = msgChecking()
 	case h.Result.Connected:
 		word, st, detail = msgConnUp(), engine.Pass, msgLatency(h.Result.Elapsed.Milliseconds())
+		latency = fmt.Sprintf(" · %dms", h.Result.Elapsed.Milliseconds())
 	default:
 		word, st, detail = msgConnDown(), engine.Error, firstLine(h.Result.Error)
 	}
@@ -419,7 +436,7 @@ func (a *app) connLayerCell(c *ui.Context, e config.Environment, w float32) {
 	}
 	b.Children(func() {
 		ui.Row(c).Fill().Center().Children(func() {
-			ui.Text(c, word).SingleLine()
+			ui.Text(c, word+latency).SingleLine()
 		})
 	})
 	if b.Clicked() {

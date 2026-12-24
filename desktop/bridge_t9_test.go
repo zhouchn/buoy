@@ -16,7 +16,7 @@ func TestReproduceCarriesQoSRetain(t *testing.T) {
 	}, engine.Fail)
 	cs := &a.lib.Suites[0].Cases[0]
 	cs.Steps[1].Publish.QoS, cs.Steps[1].Publish.Retain = 2, true
-	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
+	if blocked := a.reproduce(a.currentReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
 	if s := a.conn.cur(); s.pubQoS != 2 || !s.pubRetain {
@@ -31,7 +31,7 @@ func TestReproduceCorrelationNotes(t *testing.T) {
 		{Name: "取配置", Status: engine.Timeout, Sent: &message.Message{Topic: "d/x", Raw: []byte("{}")}},
 	}, engine.Timeout)
 	a.lib.Suites[0].Cases[0].Steps[1].Wait = suiteWait("correlation")
-	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
+	if blocked := a.reproduce(a.currentReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()

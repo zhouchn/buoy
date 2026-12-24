@@ -27,9 +27,7 @@ func msgNoEnvsHero() string { return "先告诉 Buoy 有哪些 broker" }
 func msgOrConnectFirst() string {
 	return "或者在工作台连一个，再存成环境"
 }
-func msgCasesComeFromWorkbench() string {
-	return "用例来自工作台的「存成用例」，也可以在用例页新建"
-}
+func msgPlanNoCases() string { return "这个计划里没有用例" }
 func msgEnvCount(n int) string {
 	return fmt.Sprintf("%d 个环境", n)
 }
@@ -268,16 +266,18 @@ const (
 )
 
 func (a *app) matrixView(c *ui.Context) {
-	// 这一屏画的是一份报告，不是「当前状态」。本次运行只是其中一份，
-	// 存档是另外几份；矩阵、泳道、详情都只认识 rep。
-	rep := a.shownReport()
-	m := matrixFromCells(a.lib, rep.Plan, rep.Cells)
+	rep := a.currentReport()
+	scope := rep.Plan
+	if rep.Archived {
+		scope = plan.All() // 它的 Lib 里只有当时跑的那些
+	}
+	m := matrixFromCells(rep.Lib, scope, rep.Cells)
 	// 换了计划、那一列不在了：它的连接层下钻跟着收起。
 	if a.selectedConn != "" && !slices.ContainsFunc(m.Envs, func(e config.Environment) bool { return e.ID == a.selectedConn }) {
 		a.selectedConn = ""
 	}
 
-	noEnvs := a.lib != nil && a.lib.Cfg != nil && len(a.lib.Cfg.Environments) == 0
+	noEnvs := !rep.Archived && a.lib != nil && a.lib.Cfg != nil && len(a.lib.Cfg.Environments) == 0
 	// 环境和用例都没有：只剩那句邀请。已经写了用例的，行照样列出来：人要
 	// 看得到用例载入了（原有规则）。
 	blank := noEnvs && len(m.Rows) == 0
@@ -285,12 +285,11 @@ func (a *app) matrixView(c *ui.Context) {
 	ui.Column(c).Fill().Gap(8).Children(func() {
 		// 不跟着滚的这一截自己留右边；下面的滚动区铺到窗口边。
 		ui.Column(c).Gap(8).Padding(0, pagePad, 0, 0).Children(func() {
-			a.summaryBar(c, rep)
-			a.pickBar(c)
-			if !rep.Live {
-				a.mockBanner(c)
+			if rep.Archived {
+				a.archiveBar(c)
 			}
-
+			a.summaryBar(c, rep, len(m.Envs))
+			a.pickBar(c)
 			// 一个环境都没有：这一屏的问题「各环境怎么样」无从谈起，先把人领去
 			// 建第一个（spec §5.8）。
 			if noEnvs {
@@ -312,8 +311,12 @@ func (a *app) matrixView(c *ui.Context) {
 				ui.Text(c, msgNoEnvs()).TextColor(c.Theme().TextMuted)
 			}
 			// 有环境没用例：列头和连接层照画（巡检照跑），用例区说用例从哪来。
-			if len(m.Rows) == 0 {
-				ui.Text(c, msgCasesComeFromWorkbench()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
+			if len(m.Rows) == 0 && a.lib != nil && !rep.Archived {
+				if len(a.lib.allCases()) == 0 {
+					a.noCasesHero(c)
+				} else {
+					ui.Text(c, msgPlanNoCases()).TextColor(c.Theme().TextMuted)
+				}
 			}
 		})
 		if blank {
@@ -404,20 +407,25 @@ func (a *app) matrixCell(c *ui.Context, r matrixRow, col matrixCol, colLabel str
 //
 // 数字取自 engine.Summary，不在视图里重算一遍：重算会悄悄和 engine 的口径分叉
 // （未知状态怎么计、总数是不是各桶之和），而桶的定义是 engine 的事。
-func (a *app) summaryBar(c *ui.Context, rep reportView) {
-	targets := 0
-	if a.lib != nil {
-		targets = len(a.lib.PlanEnvs(rep.Plan))
-	}
+func (a *app) summaryBar(c *ui.Context, rep reportView, targets int) {
 	ui.Row(c).Gap(12).Children(func() {
 		ui.Text(c, msgEnvCount(targets)).SingleLine()
-		ui.Text(c, msgSummaryCounts(rep.Summary)).
-			SingleLine().
-			TextColor(c.Theme().TextMuted)
+		// 没跑过就说没跑过：一排 0 像是已经有了结果。没有可跑的，下面的提示
+		// 说明原因，这里不提跑不跑。
+		text := ""
+		switch {
+		case a.running || rep.Summary.Total > 0:
+			text = msgSummaryCounts(rep.Summary)
+		case a.canRun():
+			text = msgRunStateIdle()
+		}
+		if text != "" {
+			ui.Text(c, text).SingleLine().TextColor(c.Theme().TextMuted)
+		}
 	})
-	// 还没跑：运行前预检，点下去之前就知道会跑多少格、哪些格注定阻塞（原计划
-	// 页的那一块）。跑过之后格子本身就是答案。
-	if a.lib == nil || !rep.Live || a.running || len(a.cells) > 0 {
+	// 这个范围还没跑：运行前预检，点下去之前就知道会跑多少格、哪些格注定阻塞
+	// （原计划页的那一块）。跑过之后格子本身就是答案。
+	if a.running || rep.Ran || !a.canRun() {
 		return
 	}
 	pf := a.planPreflight(rep.Plan)
@@ -437,14 +445,12 @@ func (a *app) summaryBar(c *ui.Context, rep reportView) {
 // else the one it has now. 这一屏画的是一轮的结果：跑完再改角色，表头、描边和
 // 对比都还按当时的说。
 func (a *app) roleOf(rep reportView, col matrixCol) string {
-	if rep.Live { // 存档是假数据，没记角色
-		for _, cr := range rep.Runs {
-			if cr.EnvID == col.EnvID && cr.Client == col.Client {
-				return cr.ClientRole
-			}
+	for _, cr := range rep.Runs {
+		if cr.EnvID == col.EnvID && cr.Client == col.Client {
+			return cr.ClientRole
 		}
 	}
-	cl, _ := a.lib.Cfg.Client(col.Client)
+	cl, _ := rep.Lib.Cfg.Client(col.Client)
 	return cl.Role
 }
 
@@ -452,9 +458,9 @@ func (a *app) roleOf(rep reportView, col matrixCol) string {
 // 谁和谁比由 report.Compare 说了算，描边和下面的对比不会是两套话。
 //
 // 还没跑、正在跑时，没有结果的格子也描：先按没参与算进去。跑完（或取消）以后
-// 没有结果的列是后来才加的，对比里没有它。存档是假数据，没有对比。
+// 没有结果的列是后来才加的，对比里没有它。
 func (a *app) peerCols(rep reportView, m matrixModel, k cellKey) map[matrixCol]bool {
-	if a.lib == nil || !rep.Live {
+	if a.lib == nil {
 		return nil
 	}
 	runs := rep.Runs

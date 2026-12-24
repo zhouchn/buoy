@@ -36,7 +36,6 @@ func groupsOf(a *app) map[string][]string {
 // 打开客户端页就显示列表里的第一个客户端。
 func TestCatalogOpensOnTheFirstEntry(t *testing.T) {
 	a := wbPwApp(t)
-	a.mock = newMockState()
 	a.section = "catalog"
 	tt := ui.NewTester(a.view, 1000, 900)
 	tt.Frame()

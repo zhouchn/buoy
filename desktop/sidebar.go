@@ -109,7 +109,7 @@ func (a *app) sectionList(c *ui.Context) {
 		case "connect":
 			a.connList(c)
 		case "cases":
-			a.mockCaseList(c)
+			a.caseList(c)
 		case "reports":
 			a.matrixList(c)
 		case "catalog":

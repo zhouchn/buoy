@@ -104,14 +104,14 @@ func TestUnknownPlanReferenceWarnsAndNeverWidensToAll(t *testing.T) {
 	if called {
 		t.Error("没有用例可跑的计划仍然开跑了")
 	}
-	if len(a.warnings) != 1 || a.warnings[0] != msgNothingToRun() {
-		t.Errorf("warnings = %v, want %q", a.warnings, msgNothingToRun())
+	if a.canRun() {
+		t.Error("没有用例可跑的计划，「跑一轮」应点不动")
 	}
 }
 
-// 已经开跑的这一轮属于按下按钮那一刻的计划：之后在工具栏换计划，本次运行的
-// 矩阵不跟着换形状；而还没跑过时，本次运行跟着工具栏走，预览将要跑的范围。
-func TestCurrentReportKeepsThePlanItRanWith(t *testing.T) {
+// 正在跑的这一轮属于按下按钮那一刻的计划，矩阵不换形状；没在跑时（没跑过、
+// 跑完了）矩阵就是选中的计划。
+func TestMatrixFollowsThePlanExceptWhileRunning(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports"}
 
@@ -123,7 +123,11 @@ func TestCurrentReportKeepsThePlanItRanWith(t *testing.T) {
 	a.beginRun()
 	a.selectPlan("")
 	if got := a.currentReport().Plan.ID; got != "smoke" {
-		t.Errorf("换了工具栏上的计划之后，本次运行的计划 = %q, want smoke", got)
+		t.Errorf("跑着的时候矩阵的计划 = %q, want smoke", got)
+	}
+	a.running = false
+	if got := a.currentReport().Plan.ID; got != "" {
+		t.Errorf("跑完之后矩阵的计划 = %q, want 全部", got)
 	}
 }
 
@@ -141,15 +145,14 @@ func TestUnlockedEnvsIsPerEnvironment(t *testing.T) {
 	}
 }
 
-// 报告页工具栏上的计划选择器显示选中的计划。
-func TestToolbarHasPlanPicker(t *testing.T) {
+// 工具栏的标题写着选中的计划：侧栏藏起来也看得出在看、要跑哪个。
+func TestToolbarNamesThePlan(t *testing.T) {
 	lib, _ := planLibrary(t)
 	// 侧栏藏起来：计划列表里也有「冒烟」，Find 会先取到侧栏那一个。
 	a := &app{lib: lib, section: "reports", selectedPlan: "smoke", sidebarHidden: true}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
-	r, ok := tt.Find("冒烟")
+	r, ok := tt.Find("矩阵 · 冒烟")
 	if !ok || r.Y > 40 {
 		t.Errorf("工具栏没有显示选中的计划; texts %q", tt.Texts())
 	}
@@ -160,7 +163,6 @@ func TestToolbarHasPlanPicker(t *testing.T) {
 func TestIdleMatrixShowsPreflight(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports", selectedPlan: "smoke"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	want := msgPlanPreflight(1, 1, 2, 2)
@@ -178,7 +180,6 @@ func TestIdleMatrixShowsPreflight(t *testing.T) {
 func TestClickingAPlanSelectsIt(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	r := findInSidebar(t, tt, a, "冒烟")
@@ -193,7 +194,6 @@ func TestClickingAPlanSelectsIt(t *testing.T) {
 func TestPlanListLockedWhileRunning(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports", running: true}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	r := findInSidebar(t, tt, a, "冒烟")
@@ -220,7 +220,6 @@ func TestPlanPreflightIsPerClient(t *testing.T) {
 	cfg.Environments[0].Clients = append(cfg.Environments[0].Clients, "cl-bare")
 	cases := len(lib.PlanCases(plan.All()))
 	a := &app{lib: lib, section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	// alpha × (cl-v5, cl-bare) + beta × cl-v311 = 3 列

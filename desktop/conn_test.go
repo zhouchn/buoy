@@ -20,7 +20,6 @@ import (
 func connectApp(t *testing.T, name string) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{section: "connect"}
-	a.mock = newMockState()
 	a.conn, a.lib = testConnFixture(t)
 	if name != "" {
 		a.chooseConn(name)
@@ -234,14 +233,14 @@ func TestSaveAsCasePairsASendWithItsReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !m.saving {
+	if m.wire == nil {
 		t.Fatal("点了存成用例没有打开面板")
 	}
 	if !tt.HasText("发布 devices/SN123/battery → 等待 devices/SN123/config") {
 		t.Errorf("面板没说清要存的是哪一对; texts %q", tt.Texts())
 	}
 
-	m.saving = false
+	m.wire = nil
 	m.msgSel = publishNow(t, a, tt, "nobody/listens")
 	if _, ok := m.stream.ReplyTo(m.msgSel); ok {
 		t.Fatal("前置条件不成立：这条之后不该有回包")
@@ -405,18 +404,6 @@ func TestHeaderShowsTheLiveAddress(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("参数改过了，重新连接时生效") {
 		t.Errorf("改了非地址参数没提醒; texts %q", tt.Texts())
-	}
-}
-
-// 连接页不挂「草图」横幅：表单和消息流两种样子都不挂。
-func TestConnectHasNoMockBanner(t *testing.T) {
-	a, tt := connectApp(t, "预发 欧洲")
-	if tt.HasText(msgMockNotice()) {
-		t.Error("表单页还挂着草图横幅")
-	}
-	connectNow(t, a, tt)
-	if tt.HasText(msgMockNotice()) {
-		t.Error("消息流页还挂着草图横幅")
 	}
 }
 
@@ -1232,7 +1219,6 @@ func TestMoreMenuKeys(t *testing.T) {
 // 进连接页选中第一条保存的连接，侧栏里没有一条谁也没建的「新连接」。
 func TestConnectOpensOnTheFirstSavedConnection(t *testing.T) {
 	a := &app{section: "connect"}
-	a.mock = newMockState()
 	a.conn, a.lib = testConnFixture(t)
 	tt := ui.NewTester(a.view, 1100, 700)
 	m := &a.conn

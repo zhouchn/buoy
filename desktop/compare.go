@@ -55,7 +55,7 @@ func stepName(run *engine.CaseRun, i int) string {
 // 判断；这里只管排版。结论要一轮跑完才算数：跑着的、取消了的只摆已有的状态。
 func (a *app) comparePanel(c *ui.Context, rep reportView, m matrixModel, k cellKey) {
 	run := rep.findRun(k)
-	if !rep.Live || run == nil { // 存档是假数据，不拿它下结论
+	if run == nil {
 		return
 	}
 	step, what := report.WholeCase, k.CaseID
@@ -81,7 +81,7 @@ func (a *app) comparePanel(c *ui.Context, rep reportView, m matrixModel, k cellK
 	for _, e := range cmp.Excluded {
 		if e.Status != "" {
 			cards = append(cards, e)
-		} else if a.runDone { // 没跑完时还说不准：那一格可能只是没轮到
+		} else if rep.Done { // 没跑完时还说不准：那一格可能只是没轮到
 			absent = append(absent, e)
 		}
 	}
@@ -101,7 +101,7 @@ func (a *app) comparePanel(c *ui.Context, rep reportView, m matrixModel, k cellK
 		switch {
 		case a.running:
 			ui.Text(c, msgCompareWait()).FontSize(meta).TextColor(t.TextMuted)
-		case a.runDone:
+		case rep.Done:
 			ui.Text(c, cmp.Line).Wrap()
 		default:
 			ui.Text(c, msgCompareCancelled()).FontSize(meta).TextColor(t.TextMuted)
@@ -116,7 +116,7 @@ func (a *app) comparePanel(c *ui.Context, rep reportView, m matrixModel, k cellK
 		for _, e := range absent {
 			ui.Text(c, msgCompareAbsent(e)).FontSize(meta).TextColor(t.TextMuted).Wrap()
 		}
-		if a.runDone && cmp.Caution != "" {
+		if rep.Done && cmp.Caution != "" {
 			ui.Text(c, cmp.Caution).FontSize(meta).TextColor(t.TextMuted).Wrap()
 		}
 	})

@@ -145,7 +145,7 @@ func TestReproducePrefillsPublishAndSubscribe(t *testing.T) {
 		{Name: "上报", Status: engine.Pass, Sent: &message.Message{Topic: "d/up", Raw: []byte("{}")}},
 		{Name: "取配置", Status: engine.Fail, Sent: &message.Message{Topic: "d/SN7/cfg/get", Raw: []byte(`{"v":2}`)}},
 	}, engine.Fail)
-	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
+	if blocked := a.reproduce(a.currentReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
@@ -164,7 +164,7 @@ func TestReproduceOpensTheCellsClient(t *testing.T) {
 	k.Client = "cl-b"
 	a.runs[0].Client = "cl-b"
 	a.cells = map[cellKey]cellState{k: {Status: engine.Fail}}
-	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
+	if blocked := a.reproduce(a.currentReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
@@ -182,7 +182,7 @@ func TestReproduceOpensTheCellsClient(t *testing.T) {
 
 func TestReproduceWithoutSentStep(t *testing.T) {
 	a, _, k := reproApp(t, "d/{{params.sn}}/cfg", nil, engine.Error)
-	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
+	if blocked := a.reproduce(a.currentReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
@@ -196,7 +196,7 @@ func TestReproduceKeepsUnrenderableTopic(t *testing.T) {
 		{Name: "上报", Status: engine.Pass, Sent: &message.Message{Topic: "d/up", Raw: []byte("{}")}},
 		{Name: "取配置", Status: engine.Timeout, Sent: &message.Message{Topic: "d/x", Raw: []byte("{}")}},
 	}, engine.Timeout)
-	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
+	if blocked := a.reproduce(a.currentReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
@@ -272,7 +272,7 @@ func TestReproduceUsesCaseInputDefaults(t *testing.T) {
 		{Name: "取配置", Status: engine.Fail, Sent: &message.Message{Topic: "d/x", Raw: []byte("{}")}},
 	}, engine.Fail)
 	a.lib.Suites[0].Cases[0].Inputs = []suite.Input{{Name: "region", Label: "区域", Default: "cn"}}
-	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
+	if blocked := a.reproduce(a.currentReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
 	s := a.conn.cur()
@@ -287,7 +287,7 @@ func TestReproducedSessionSurvivesSwitchingAway(t *testing.T) {
 		{Name: "上报", Status: engine.Pass, Sent: &message.Message{Topic: "d/up", Raw: []byte("{}")}},
 		{Name: "取配置", Status: engine.Fail, Sent: &message.Message{Topic: "d/SN7/cfg/get", Raw: []byte(`{"v":2}`)}},
 	}, engine.Fail)
-	if blocked := a.reproduce(a.shownReport(), k); blocked != "" {
+	if blocked := a.reproduce(a.currentReport(), k); blocked != "" {
 		t.Fatal(blocked)
 	}
 	id := a.conn.cur().id

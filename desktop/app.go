@@ -7,6 +7,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/history"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/core/suite"
 	"github.com/morn/buoy/desktop/theme"
@@ -80,11 +81,6 @@ type app struct {
 	// The view displays it and never recomputes it: the bucket definitions
 	// belong to engine.summarize.
 	summary engine.Summary
-	// selectedReport is which report the 报告 页 draws, by ID. The zero
-	// value is 本次运行 — see shownReport for why the newest archived one
-	// is deliberately not the default.
-	selectedReport string
-
 	// running is true between 「跑一轮」 and the run's final report. It gates
 	// the toolbar: while it is true the only thing to press is 「取消」.
 	running bool
@@ -103,8 +99,17 @@ type app struct {
 	// ID. The zero value is the built-in 全部.
 	selectedPlan string
 	// runPlan is the plan the current run (in flight or finished) was started
-	// with. nil before the first run, when 本次运行 follows selectedPlan.
+	// with, nil before the first run: what the results on screen cover.
 	runPlan *plan.Plan
+	// runScope is the current run's cases and environments as they were when
+	// it started, for its record in the history.
+	runScope history.Header
+	// archive is the past run being shown instead of the current one, nil
+	// for none; historyAll lists every run kept, not only the latest, and
+	// historyErr is why the last save, load or delete of one failed.
+	archive    *archivedRun
+	historyAll bool
+	historyErr string
 	// unlocked is the protected environments the user has unlocked for the
 	// next run, by environment ID — set from the 本轮解锁 switch in the
 	// environment drawer. The zero value means 全未解锁.
@@ -146,14 +151,10 @@ type app struct {
 	// tests that do not run anything.
 	api *API
 
-	// mock holds the scratch state of the sections that are still interface
-	// skeletons (see mock.go). It is not loaded data — the connection
-	// scratch pad in particular belongs to the window — so reload carries it
-	// forward. It disappears with mock.go once
-	// every section is wired to real data.
-	mock mockState
-	// conn is the 连接 page: the connections and one session each. Like mock
-	// it outlives a reload: live connections do not belong to the loaded data.
+	// cases is the 用例 page: the case shown and the edits not saved.
+	cases caseEditing
+	// conn is the 连接 page: the connections and one session each. It
+	// outlives a reload: live connections do not belong to the loaded data.
 	conn connState
 
 	// selectedCell is the cell the user clicked in the matrix to drill down

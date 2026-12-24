@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/plan"
 )
 
@@ -28,19 +26,17 @@ func findInSidebar(t *testing.T, tt *ui.Tester, a *app, label string) ui.Rect {
 	return r
 }
 
-// 矩阵侧栏下半部分：计划组（「全部」在最前）在最近运行组之上。
-func TestMatrixSidebarListsPlansThenRuns(t *testing.T) {
+// 矩阵侧栏下半部分：计划，「全部」在最前。
+func TestMatrixSidebarListsPlans(t *testing.T) {
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1200, 700)
 	title := findInSidebar(t, tt, a, msgPlansTitle())
 	all := findInSidebar(t, tt, a, "全部")
 	smoke := findInSidebar(t, tt, a, "冒烟")
-	runs := findInSidebar(t, tt, a, msgReportListTitle())
-	if !(title.Y < all.Y && all.Y < smoke.Y && smoke.Y < runs.Y) {
-		t.Errorf("顺序不对: 计划 %v 全部 %v 冒烟 %v 最近运行 %v", title, all, smoke, runs)
+	if !(title.Y < all.Y && all.Y < smoke.Y) {
+		t.Errorf("顺序不对: 计划 %v 全部 %v 冒烟 %v", title, all, smoke)
 	}
 }
 
@@ -113,7 +109,6 @@ func planApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	lib, _ := planLibrary(t)
 	a := &app{lib: lib, section: "reports", api: &API{}}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	return a, ui.NewTester(a.view, 1200, 700)
 }
@@ -314,33 +309,15 @@ func TestSavePickDedupesCasesAndFillsUnpickedAxis(t *testing.T) {
 	}
 }
 
-// 工具栏计划下拉的末尾：选择为空时灰掉，有选择时存出一个计划。
-func TestSavePickFromToolbarMenu(t *testing.T) {
+// 点了行列才出现「存成计划…」，按下去存出一个计划。
+func TestSavePickFromPickBar(t *testing.T) {
 	a, tt := planApp(t)
-	a.sidebarHidden = true // 侧栏的计划列表也有「全部」
-	tt.Frame()
-	if err := tt.Click("全部"); err != nil {
-		t.Fatal(err)
+	if tt.HasText(msgSavePickShort()) {
+		t.Fatalf("什么都没选不该有 %q", msgSavePickShort())
 	}
-	tt.Frame()
-	if !tt.HasText(msgSavePickAsPlan()) {
-		t.Fatalf("下拉里没有 %q; texts %q", msgSavePickAsPlan(), tt.Texts())
-	}
-	_ = tt.Click(msgSavePickAsPlan())
-	tt.Frame()
-	if len(a.lib.Plans) != 2 {
-		t.Fatalf("没选东西也存了: %+v", a.lib.Plans)
-	}
-	// 点灰掉的项菜单不收起：Esc 关掉再重开。
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
 	a.togglePickEnv("beta")
 	tt.Frame()
-	if err := tt.Click("全部"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click(msgSavePickAsPlan()); err != nil {
+	if err := tt.Click(msgSavePickShort()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -379,41 +356,17 @@ func TestPickClearedWhenPlanChanges(t *testing.T) {
 	}
 }
 
-// 计划很多时计划列表自己滚，最近运行仍在窗口里：它是回到本次运行的捷径。
-func TestManyPlansKeepRecentRunsVisible(t *testing.T) {
-	a, tt := planApp(t)
-	for i := 0; i < 30; i++ {
-		a.lib.Plans = append(a.lib.Plans, plan.Plan{ID: fmt.Sprintf("p%d", i), Name: fmt.Sprintf("计划%d", i)})
-	}
-	tt.Frame()
-	runs := findInSidebar(t, tt, a, msgReportListTitle())
-	if runs.Y+runs.H > 700 {
-		t.Errorf("「最近运行」被挤出窗口: %v", runs)
-	}
-	cur := findInSidebar(t, tt, a, msgCurrentRun()+" · 全部")
-	if cur.Y+cur.H > 700 {
-		t.Errorf("「本次运行」被挤出窗口: %v", cur)
-	}
-}
-
-// 存成计划时没选的那一维取自矩阵正画着的计划：跑过冒烟之后侧栏换到「全部」，
-// 矩阵仍是冒烟那一轮（只有 c1），⌘ 点一列存出的计划只该有 c1。
+// 存成计划时没选的那一维取自正看着的计划：看着冒烟（只有 c1）⌘ 点一列，存出的
+// 计划只该有 c1。
 func TestSavePickFillsFromTheShownPlan(t *testing.T) {
 	a, _ := planApp(t)
 	a.selectPlan("smoke")
-	a.beginRun()
-	a.running = false
-	a.cells = map[cellKey]cellState{{CaseID: "c1", Client: "cl-a", EnvID: "alpha"}: {Status: engine.Pass}}
-	a.selectPlan("")
-	if a.shownReport().Plan.ID != "smoke" {
-		t.Fatalf("前提：矩阵仍画冒烟，得到 %q", a.shownReport().Plan.ID)
-	}
 	a.togglePickEnv("alpha")
 	a.savePickAsPlan()
 	ps := loadPlans(t, a)
 	last := ps[len(ps)-1]
 	if !reflect.DeepEqual(last.Cases, []string{"c1"}) {
-		t.Errorf("存出 %+v，用例应取自矩阵画着的冒烟", last)
+		t.Errorf("存出 %+v，用例应取自冒烟", last)
 	}
 }
 

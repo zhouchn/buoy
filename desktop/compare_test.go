@@ -26,8 +26,7 @@ func compareRun(env, client, name, role string, st engine.Status) engine.CaseRun
 // compareApp shows runs as a finished run, the cell of the first selected.
 func compareApp(t *testing.T, runs ...engine.CaseRun) (*app, *ui.Tester) {
 	t.Helper()
-	a := &app{lib: matrixLibrary(t), section: "reports", selectedReport: currentReportID}
-	a.mock = newMockState()
+	a := &app{lib: matrixLibrary(t), section: "reports"}
 	a.conn = testConnState(t)
 	a.runs, a.cells, a.runDone = runs, cellsFromRuns(runs), true
 	k := runCell(runs[0])
@@ -108,7 +107,7 @@ func TestComparePanelNoAbsenceBeforeDone(t *testing.T) {
 }
 
 func TestComparePanelNoVerdictAfterCancel(t *testing.T) {
-	a := &app{lib: matrixLibrary(t), section: "reports", selectedReport: currentReportID, api: &API{}}
+	a := &app{lib: matrixLibrary(t), section: "reports", api: &API{}}
 	a.beginRun()
 	for _, cr := range devicePair() {
 		a.onRunEvent(engine.Event{Kind: engine.CaseFinished, EnvID: cr.EnvID, CaseID: cr.CaseID, Client: cr.Client, Case: &cr})
@@ -134,19 +133,6 @@ func TestRunDoneOnlyAfterFinish(t *testing.T) {
 	a.drainRun()
 	if !a.runDone {
 		t.Error("正常结束应标记跑完")
-	}
-}
-
-func TestComparePanelHiddenOnArchive(t *testing.T) {
-	a, tt := compareApp(t, devicePair()...)
-	a.selectedReport = a.archivedReports()[0].ID
-	k := runCell(a.shownReport().Runs[0])
-	a.selectedCell = &k
-	tt.Frame()
-	for _, s := range tt.Texts() {
-		if strings.Contains(s, "对比：") {
-			t.Errorf("存档是假数据，不该出现对比: %q", s)
-		}
 	}
 }
 

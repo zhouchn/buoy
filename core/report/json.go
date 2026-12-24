@@ -49,6 +49,7 @@ type jsonConnResult struct {
 	ElapsedMs  int64  `json:"elapsed_ms"`
 	Status     string `json:"status"`
 	Error      string `json:"error,omitempty"`
+	Detail     string `json:"detail,omitempty"`
 }
 
 type jsonStepRun struct {
@@ -59,6 +60,7 @@ type jsonStepRun struct {
 	ElapsedMs          int64              `json:"elapsed_ms"`
 	Status             string             `json:"status"`
 	Error              string             `json:"error,omitempty"`
+	Detail             string             `json:"detail,omitempty"`
 	SkippedUndecodable int                `json:"skipped_undecodable,omitempty"`
 }
 
@@ -74,6 +76,8 @@ type jsonMessage struct {
 }
 
 type jsonAssertResult struct {
+	Path     string `json:"path,omitempty"`
+	Kind     string `json:"kind,omitempty"`
 	Passed   bool   `json:"passed"`
 	Expected string `json:"expected,omitempty"`
 	Actual   string `json:"actual,omitempty"`
@@ -157,6 +161,7 @@ func toJSONCaseRun(c engine.CaseRun) jsonCaseRun {
 			ElapsedMs:  c.Connection.Elapsed.Milliseconds(),
 			Status:     string(c.Connection.Status),
 			Error:      c.Connection.Error,
+			Detail:     c.Connection.Detail,
 		},
 		Steps:     steps,
 		Status:    string(c.Status),
@@ -169,6 +174,8 @@ func toJSONStepRun(s engine.StepRun) jsonStepRun {
 	assertions := make([]jsonAssertResult, len(s.Assertions))
 	for i, a := range s.Assertions {
 		assertions[i] = jsonAssertResult{
+			Path:     a.Assertion.Path,
+			Kind:     string(a.Assertion.Kind),
 			Passed:   a.Passed,
 			Expected: a.Expected,
 			Actual:   a.Actual,
@@ -183,6 +190,7 @@ func toJSONStepRun(s engine.StepRun) jsonStepRun {
 		ElapsedMs:          s.Elapsed.Milliseconds(),
 		Status:             string(s.Status),
 		Error:              s.Error,
+		Detail:             s.Detail,
 		SkippedUndecodable: s.SkippedUndecodable,
 	}
 }

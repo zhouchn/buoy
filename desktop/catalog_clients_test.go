@@ -197,7 +197,6 @@ func TestClientParamsRoundTrip(t *testing.T) {
 // 客户端页用同一排设置组按钮：设过什么写在按钮上，点一次就能改。
 func TestClientFormOpensGroupInOneClick(t *testing.T) {
 	a := wbPwApp(t)
-	a.mock = newMockState()
 	tt := ui.NewTester(a.view, 1000, 1400)
 	a.showClient("dev")
 	a.catalog.cl.d.willTopic = "lwt"

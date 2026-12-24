@@ -233,9 +233,9 @@ func (a *app) drawerPanel(c *ui.Context) (closing bool) {
 							a.startHealthCheck([]string{e.ID}, time.Now())
 						}
 					})
-					// 说是哪一份的：看的可能是存档，不是本次运行。
-					if rep := a.shownReport(); envRunSummary(rep.Cells, e.ID).Total > 0 {
-						ui.Text(c, msgCountsOf(rep.Label, envRunSummary(rep.Cells, e.ID))).FontSize(meta).TextColor(t.TextMuted).Wrap()
+					// 说清是运行的结果，不是巡检的。
+					if rep := a.currentReport(); envRunSummary(rep.Cells, e.ID).Total > 0 {
+						ui.Text(c, msgCountsOf(msgCurrentRun(), envRunSummary(rep.Cells, e.ID))).FontSize(meta).TextColor(t.TextMuted).Wrap()
 					}
 					ui.Divider(c)
 					ui.Text(c, msgDrawerConnect()).FontSize(meta).TextColor(t.TextMuted)

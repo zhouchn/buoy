@@ -25,7 +25,6 @@ func msgDeletePlanAsk(name string) string {
 	return fmt.Sprintf("删除计划「%s」？", name)
 }
 func msgPlanMore(name string) string { return "更多操作 " + name }
-func msgSavePickAsPlan() string      { return "把当前选择存成计划…" }
 func msgSavePickShort() string       { return "存成计划…" }
 func msgNewPlanName() string         { return "新计划" }
 func msgClearPick() string           { return "清除选择" }
@@ -54,8 +53,7 @@ const allPlanItemID = "\x00all"
 
 // ---------------------------------------------------------------------------
 // 计划列表：矩阵侧栏下半部分的上一组（spec 2026-11-25 主界面改版 §4.1、§5.6）。
-// 选中一项就是选中工具栏上的计划；改名、删除走行菜单；新计划从矩阵里 ⌘ 多选
-// 存出来。
+// 改名、删除走行菜单；新计划从矩阵里⌘ 点行头、列头存出来。
 // ---------------------------------------------------------------------------
 
 // planEditing is the plan list's editing state.
@@ -94,23 +92,16 @@ func (a *app) savePlans(ps []plan.Plan) bool {
 	return true
 }
 
-// matrixList is the 矩阵 页's half of the sidebar: the plans, then the
-// recent runs.
+// matrixList is the 矩阵 页's half of the sidebar: the plans, and
+// the past runs under them. It is the one place either is chosen.
 //
-// 两组各是一个 ui.Sidebar：计划和报告同时各有一个「当前」，一个 Sidebar 只能
-// 选中一项。计划组按内容高，最近运行占剩下的。
+// 选中的计划既是矩阵画的范围，也是「跑一轮」要跑的：看的和要跑的分成两份，
+// 就会出现「这里看的是冒烟，跑的却是全量」。
+//
+// 运行中不许换计划：矩阵按选中的计划画行列，换了它，正在点亮的格子就会
+// 落在另一张表的形状里——有的消失，有的变成待跑。
 func (a *app) matrixList(c *ui.Context) {
 	a.listGroups = 0
-	a.planList(c)
-	a.reportList(c)
-}
-
-// planList is the plan group of the matrix's sidebar list.
-//
-// 选中这里的一项就是选中工具栏上的计划，两处是同一个状态：矩阵回答的正是
-// 「点跑一轮会跑什么」，看的和要跑的分成两份，就会出现「这里看的是冒烟，
-// 跑的却是全量」。运行中不许换，理由同工具栏（见 planPicker）。
-func (a *app) planList(c *ui.Context) {
 	if a.lib == nil {
 		return
 	}
@@ -119,6 +110,10 @@ func (a *app) planList(c *ui.Context) {
 	if sel == "" {
 		sel = allPlanItemID
 	}
+	if a.archive != nil {
+		sel = runItemPrefix + a.archive.ID
+	}
+	before := sel
 	ui.Sidebar(c, &sel, func() {
 		a.listGroup(c, msgPlansTitle(), "", func() {
 			for _, p := range a.lib.PlanList() {
@@ -135,9 +130,17 @@ func (a *app) planList(c *ui.Context) {
 				ui.Text(c, note).FontSize(a.t().Text.Meta).TextColor(color).Wrap().PaddingX(t.Space(2))
 			}
 		})
-	}).FillWidth().Shrink(1).MinHeight(minListHeight).Background(a.t().Chrome)
-	if a.running {
+		a.runList(c)
+	}).FillWidth().Grow(1).Background(a.t().Chrome)
+	if a.running || sel == before {
 		return
+	}
+	if id, ok := strings.CutPrefix(sel, runItemPrefix); ok {
+		a.showRun(id)
+		return
+	}
+	if a.archive != nil {
+		a.leaveRun()
 	}
 	if sel == allPlanItemID {
 		sel = ""
@@ -145,14 +148,9 @@ func (a *app) planList(c *ui.Context) {
 	a.selectPlan(sel)
 }
 
-// minListHeight is how short either group of the matrix's sidebar list may
-// get: a title and about three rows. 计划多了，计划组自己滚，不把最近运行挤出
-// 窗口——那是回到本次运行的捷径。
-const minListHeight float32 = 120
-
 // planEditable reports whether p may be renamed or deleted now: not the
 // built-in 全部, not while plans.yaml is unreadable, not while a run is in
-// flight (the list is read-only then, like the toolbar's plan picker).
+// flight (the list is read-only then).
 func (a *app) planEditable(p plan.Plan) bool {
 	return p.ID != "" && a.plansWritable() && !a.running
 }
@@ -373,9 +371,7 @@ func (a *app) savePickAsPlan() {
 	if !a.canSavePick() {
 		return
 	}
-	// 取矩阵正画着的计划，不是工具栏选中的那个：跑过一轮之后矩阵画的是那一轮
-	// 的计划（runPlan），存档画的是存档的计划，人是对着画出来的行列在选。
-	cur := a.shownReport().Plan
+	cur := a.currentPlan()
 	p := plan.Plan{ID: plan.NewID(a.lib.Plans), Cases: slices.Clone(cur.Cases), Envs: slices.Clone(cur.Envs)}
 	if len(a.pick.cases) > 0 {
 		p.Cases = nil
@@ -405,9 +401,7 @@ func (a *app) savePickAsPlan() {
 }
 
 // pickBar is the line under the summary while something is ⌘-picked: what
-// is picked, 存成计划…, and 清除选择. The same save is at the end of the
-// plan picker (spec §5.1); this line is where the person doing the picking
-// is looking.
+// is picked, 存成计划…, and 清除选择.
 func (a *app) pickBar(c *ui.Context) {
 	if a.pick.empty() {
 		return

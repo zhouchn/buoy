@@ -21,7 +21,6 @@ func TestNoSectionIsClippedByTheWindowEdge(t *testing.T) {
 	const w, h = 1100, 720
 	for _, sec := range []string{"connect", "reports", "cases"} {
 		a := &app{section: sec, lib: testLibrary(t)}
-		a.mock = newMockState()
 		a.conn = testConnState(t)
 		tt := ui.NewTester(a.view, w, h)
 		img := tt.Image()
@@ -51,7 +50,6 @@ func TestSidebarFitsTheDefaultWindow(t *testing.T) {
 	// main.go 开窗用的尺寸。
 	const w, h = 960, 640
 	a := &app{section: "reports", lib: testLibrary(t)}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, w, h)
 
@@ -72,7 +70,6 @@ func TestPageScrollbarHugsTheWindowEdge(t *testing.T) {
 	const w, h = 1100, 240 // 矮到每一页都得滚
 	for _, sec := range []string{"connect", "catalog", "reports"} {
 		a := &app{section: sec, lib: matrixLibrary(t)}
-		a.mock = newMockState()
 		a.conn = testConnState(t)
 		tt := ui.NewTester(a.view, w, h)
 		tt.Move(w-100, h-60) // 滚动条只在鼠标停在滚动区里时才画

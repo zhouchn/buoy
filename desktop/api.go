@@ -251,10 +251,13 @@ func (a *API) FailureReport(targetID string, caseID string, client string, stepI
 		return "", fmt.Errorf("%s", msgNoRunYet())
 	}
 
-	sel := report.Selection{
-		EnvID: targetID, CaseID: caseID, Client: client, StepIndex: stepIndex,
-	}
-	md, ok := report.Markdown(*rep, divs, sel)
+	return renderFailure(*rep, divs, cellKey{CaseID: caseID, EnvID: targetID, Client: client}, stepIndex)
+}
+
+// renderFailure is the Markdown of one cell and step of rep.
+func renderFailure(rep engine.RunReport, divs []report.Divergence, k cellKey, stepIndex int) (string, error) {
+	sel := report.Selection{EnvID: k.EnvID, CaseID: k.CaseID, Client: k.Client, StepIndex: stepIndex}
+	md, ok := report.Markdown(rep, divs, sel)
 	if !ok {
 		return "", fmt.Errorf("%s", msgSelectionNotFound())
 	}

@@ -62,7 +62,7 @@ cases:
 	}
 	api := &API{}
 	api.setLibrary(lib)
-	a := &app{lib: lib, section: "reports", selectedReport: currentReportID, api: api, mock: newMockState(), conn: testConnState(t)}
+	a := &app{lib: lib, section: "reports", api: api, conn: testConnState(t)}
 	tt := ui.NewTester(a.view, 1200, 900)
 	click := func(s string) {
 		t.Helper()

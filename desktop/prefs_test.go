@@ -15,7 +15,6 @@ import (
 // 不会把侧栏拖成一条读不出字的窄缝，也不会让它吃掉内容区。
 func TestSidebarWidthIsDraggableAndClamped(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 600)
 
@@ -44,7 +43,6 @@ func TestSidebarWidthIsDraggableAndClamped(t *testing.T) {
 // 侧栏藏起来再显示，回到藏之前的宽度；内容区也跟着从那个位置开始。
 func TestHidingTheSidebarKeepsItsWidth(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports", sidebarWidth: 280}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 600)
 

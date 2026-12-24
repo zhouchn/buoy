@@ -35,7 +35,7 @@ func groupsText(cfg *config.Config, gs []envGroup) string {
 	for _, g := range gs {
 		var ids []string
 		for _, e := range g.Envs {
-			ids = append(ids, e.ID+"/"+matrixColumnLabel(cfg, e))
+			ids = append(ids, e.ID+"/"+stageOf(cfg, e))
 		}
 		parts = append(parts, g.Value+"["+strings.Join(ids, " ")+"]")
 	}
@@ -46,7 +46,7 @@ func TestGroupEnvsByEndpointTag(t *testing.T) {
 	cfg := groupedCfg()
 	got := groupsText(cfg, groupEnvs(cfg, cfg.Environments))
 	// 按接入点的 region 分组，未打 tag 的最后；组内按 stage（读不到读旧 env）排。
-	want := "us[us-dev/dev us-prod/prod] eu[eu-dev/dev] [bare-1/bare-1]"
+	want := "us[us-dev/dev us-prod/prod] eu[eu-dev/dev] [bare-1/]"
 	if got != want {
 		t.Errorf("groupEnvs = %s\nwant %s", got, want)
 	}
@@ -56,7 +56,7 @@ func TestGroupByCustomKey(t *testing.T) {
 	cfg := groupedCfg()
 	cfg.MatrixGroupBy = "biz"
 	got := groupsText(cfg, groupEnvs(cfg, cfg.Environments))
-	want := "fw[eu-dev/dev us-prod/prod] app[us-dev/dev] [bare-1/bare-1]"
+	want := "fw[eu-dev/dev us-prod/prod] app[us-dev/dev] [bare-1/]"
 	if got != want {
 		t.Errorf("groupEnvs = %s\nwant %s", got, want)
 	}

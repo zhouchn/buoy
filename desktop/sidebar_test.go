@@ -16,7 +16,6 @@ func TestSidebarIsFlatInWorkflowOrder(t *testing.T) {
 	want := []string{"矩阵", "工作台", "用例"}
 
 	a := &app{lib: testLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 960, 700)
 
@@ -51,7 +50,6 @@ func TestSidebarIsFlatInWorkflowOrder(t *testing.T) {
 func TestSidebarKeepsClearOfTheWindowControls(t *testing.T) {
 	const barHeight float32 = 52
 	a := &app{section: "reports", lib: testLibrary(t)}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 960, 640)
 	tt.SetTitleBar(ui.TitleBar{Height: barHeight, Left: 78})
@@ -70,7 +68,6 @@ func TestSidebarKeepsClearOfTheWindowControls(t *testing.T) {
 // 不多留：多出来的就是窗口顶上一条谁也解释不了的空白。
 func TestFullScreenBandOnlyHoldsTheToggle(t *testing.T) {
 	a := &app{section: "reports", lib: testLibrary(t)}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 960, 640)
 
@@ -119,13 +116,12 @@ func TestSectionListFollowsTheSection(t *testing.T) {
 		section, title, newLabel, firstItem string
 	}{
 		{"connect", "所有连接", "新建连接", "新连接"},
-		{"cases", "battery.yaml", "新建用例", mockCases[0].Name},
-		{"reports", msgReportListTitle(), "", ""},
+		{"cases", "basic.yaml", msgNewCaseIn("basic.yaml"), "上报一次"},
+		{"reports", msgPlansTitle(), "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.section, func(t *testing.T) {
 			a := &app{lib: testLibrary(t), section: tc.section}
-			a.mock = newMockState()
 			a.conn = testConnState(t)
 			tt := ui.NewTester(a.view, 1100, 700)
 
@@ -189,26 +185,9 @@ func TestSectionListFollowsTheSection(t *testing.T) {
 	}
 }
 
-// + 是动作不是条目：点了之后原来选中的那一项仍然选中。
-func TestNewButtonDoesNotChangeSelection(t *testing.T) {
-	a := &app{lib: testLibrary(t), section: "cases"}
-	a.mock = newMockState()
-	a.conn = testConnState(t)
-	before := a.mock.caseSel
-	tt := ui.NewTester(a.view, 1100, 700)
-	if err := tt.Click("新建用例"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.mock.caseSel != before {
-		t.Errorf("点了 + 之后选中变成了 %q，want %q", a.mock.caseSel, before)
-	}
-}
-
 // 侧栏可以藏起来，藏起来以后工具栏左端的按钮能把它找回来。
 func TestSidebarCanBeHiddenAndShown(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 700)
 
@@ -249,7 +228,6 @@ func TestSidebarToggleSitsBesideTheWindowControls(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &app{lib: testLibrary(t), section: "reports", sidebarHidden: tc.hidden}
-			a.mock = newMockState()
 			a.conn = testConnState(t)
 			tt := ui.NewTester(a.view, 1100, 700)
 			tt.SetTitleBar(tc.bar)
@@ -275,9 +253,9 @@ func TestSidebarToggleSitsBesideTheWindowControls(t *testing.T) {
 			}
 
 			if tc.hidden {
-				first, ok := tt.Find(msgPlanLabel())
+				first, ok := tt.Find(msgHealthCheck())
 				if !ok {
-					t.Fatalf("工具栏没有计划; texts %q", tt.Texts())
+					t.Fatalf("工具栏没有巡检; texts %q", tt.Texts())
 				}
 				if first.X < b.X+b.W {
 					t.Errorf("工具栏第一个控件压在侧栏按钮上: X=%.1f < %.1f", first.X, b.X+b.W)
@@ -300,7 +278,6 @@ func TestReloadKeepsSidebarHidden(t *testing.T) {
 // 在侧栏里选一条保存的连接，表单就换成那条连接。
 func TestChoosingASavedConnectionFillsTheForm(t *testing.T) {
 	a := &app{section: "connect"}
-	a.mock = newMockState()
 	a.conn, a.lib = testConnFixture(t)
 	tt := ui.NewTester(a.view, 1100, 700)
 	if err := tt.Click("预发 欧洲"); err != nil {
@@ -329,7 +306,6 @@ func TestSidebarHasThreeMainItems(t *testing.T) {
 func TestSidebarHasNoLegacyGroup(t *testing.T) {
 	for _, sec := range []string{"reports", "connect", "cases"} {
 		a := &app{lib: testLibrary(t), section: sec}
-		a.mock = newMockState()
 		a.conn = testConnState(t)
 		tt := ui.NewTester(a.view, 1100, 700)
 		if tt.HasText("旧页面") {

@@ -16,17 +16,12 @@ func TestPageTitleSitsInTheTitleBarRow(t *testing.T) {
 	// tt.Find 只认第一个，量到的会是侧栏。侧栏开着时的那一行见下一条测试。
 	for _, it := range sidebarItems {
 		a := &app{section: it.id, lib: matrixLibrary(t), sidebarHidden: true}
-		a.mock = newMockState()
 		a.conn = testConnState(t)
 		tt := ui.NewTester(a.view, 1100, 360)
 		tt.SetTitleBar(bar)
 		tt.Frame()
 
 		title := a.pageTitle()
-		if it.id == "reports" {
-			// 矩阵页不画标题（第 4 期）：顶栏从「计划 ▾」开始，量它的标签。
-			title = msgPlanLabel()
-		}
 		r, ok := tt.Find(title)
 		if !ok {
 			t.Fatalf("[%s] 顶栏缺标题 %q; texts %q", it.id, title, tt.Texts())
@@ -52,7 +47,6 @@ func TestPageTitleSitsInTheTitleBarRow(t *testing.T) {
 func TestToolbarRowIsLevelWithTheWindowControls(t *testing.T) {
 	bar := ui.TitleBar{Height: 40, Left: 84}
 	a := &app{section: "reports", lib: matrixLibrary(t)}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 500)
 	tt.SetTitleBar(bar)

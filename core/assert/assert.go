@@ -28,10 +28,11 @@ const (
 
 // Assertion is a single check to run against a message.
 type Assertion struct {
-	Path     string // e.g. "body.ttl"; empty for NoMessage
-	Kind     Kind
-	Expected string   // template — rendered via vars.Render before comparison
-	Min, Max *float64 // for InRange
+	Path     string   `yaml:"path,omitempty"` // e.g. "body.ttl"; empty for NoMessage
+	Kind     Kind     `yaml:"kind"`
+	Expected string   `yaml:"expected,omitempty"` // template — rendered via vars.Render before comparison
+	Min      *float64 `yaml:"min,omitempty"`      // for InRange
+	Max      *float64 `yaml:"max,omitempty"`
 }
 
 // Result holds the outcome of evaluating an assertion.

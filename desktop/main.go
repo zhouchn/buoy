@@ -13,7 +13,7 @@ import (
 func main() {
 	api := &API{}
 
-	a := &app{section: "reports", api: api, mock: newMockState(), conn: newConnState()}
+	a := &app{section: "reports", api: api, conn: newConnState()}
 	a.reload()
 	// 侧栏宽度和窗口位置尺寸都记在数据目录的 ui.json 里：启动时读，退出时
 	// （窗口的还有关窗时）写，拖动途中每一帧都写盘没有必要。

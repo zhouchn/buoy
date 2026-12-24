@@ -8,7 +8,6 @@ import (
 
 func TestSidebarSwitchesSection(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 960, 640)
 	if err := tt.Click("用例"); err != nil {

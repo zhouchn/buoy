@@ -51,7 +51,6 @@ func TestGroupEnvs(t *testing.T) {
 func matrixApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{lib: matrixLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	return a, stillTester(a.view, 1200, 800)
 }
@@ -74,7 +73,7 @@ func TestHeaderShowsHealth(t *testing.T) {
 		"beta":  {Result: engine.ConnResult{EnvID: "beta", Status: engine.Error, Error: "拒绝连接\n细节"}, At: now},
 	}
 	tt.Frame()
-	for _, want := range []string{"● 42ms", "拒绝连接", msgConnLayer()} {
+	for _, want := range []string{msgConnUp() + " · 42ms", msgConnDown(), msgConnLayer()} {
 		if !tt.HasText(want) {
 			t.Errorf("缺 %q: %q", want, tt.Texts())
 		}
@@ -101,15 +100,33 @@ func TestClickRowHeaderGoesToCase(t *testing.T) {
 	if err := tt.Click("上报一次"); err != nil {
 		t.Fatal(err)
 	}
-	if a.section != "cases" || a.mock.caseSel != "c1" {
-		t.Errorf("section %q caseSel %q", a.section, a.mock.caseSel)
+	if a.section != "cases" || a.caseTitle() != "上报一次" {
+		t.Errorf("section %q 用例 %q", a.section, a.caseTitle())
+	}
+}
+
+// 列头写环境自己的名字、阶段和主机；连通性只在连接层一行说一次。
+func TestHeaderNamesEnvAndHost(t *testing.T) {
+	a, tt := matrixApp(t)
+	a.lib.Cfg.Endpoints = append(a.lib.Cfg.Endpoints, config.Endpoint{ID: "ep-x", Host: "x.example.com", Port: 1883, Tags: map[string]string{"stage": "prod"}})
+	a.lib.Cfg.Environments = append(a.lib.Cfg.Environments, config.Environment{ID: "线上甲", Endpoint: "ep-x"})
+	a.health = map[string]envHealth{"线上甲": {Result: engine.ConnResult{Connected: true, Elapsed: 42 * time.Millisecond}, At: time.Now()}}
+	tt.Frame()
+	wantTexts(t, tt, "线上甲", "prod", "x.example.com")
+	n := 0
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, "42ms") && !strings.HasPrefix(s, msgConnLayer()+" · ") { // 后者是读屏标签
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("时延出现 %d 次，want 1: %q", n, tt.Texts())
 	}
 }
 
 func TestManyEnvsScrollNotClip(t *testing.T) {
 	const w, h = 1100, 720
 	a := &app{lib: matrixLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	for i := 0; i < 10; i++ {
 		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments,
@@ -157,15 +174,6 @@ func TestEmptyMatrixInvitesNewEnv(t *testing.T) {
 	}
 }
 
-func TestNoCasesStillShowsHeaders(t *testing.T) {
-	a, tt := matrixApp(t)
-	a.lib.Suites = nil
-	tt.Frame()
-	if !tt.HasText(msgCasesComeFromWorkbench()) || !tt.HasText(msgConnLayer()) || !tt.HasText("alpha") {
-		t.Errorf("有环境无用例时列头与连接层照画: %q", tt.Texts())
-	}
-}
-
 // 列头、行头用键盘够得着：Tab 到列头按空格就开抽屉（review #6）。
 func TestHeaderReachableByKeyboard(t *testing.T) {
 	a, tt := matrixApp(t)
@@ -187,7 +195,6 @@ func TestHeaderReachableByKeyboard(t *testing.T) {
 func manyEnvApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{lib: matrixLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	for i := 0; i < 10; i++ {
 		a.lib.Cfg.Environments = append(a.lib.Cfg.Environments,

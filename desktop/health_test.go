@@ -91,7 +91,6 @@ func TestHealthCheckDoesNotBlockTheView(t *testing.T) {
 		}
 	}()
 	a := &app{lib: testLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	a.lib.Cfg.ConnectTimeoutMS = 2000
 	pointEnv(t, a, "alpha", "127.0.0.1", l.Addr().(*net.TCPAddr).Port)
@@ -147,7 +146,6 @@ func TestHealthStale(t *testing.T) {
 
 func TestToolbarHasHealthCheckOnMatrixOnly(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 700)
 	if !tt.HasText(msgHealthCheck()) {
@@ -164,7 +162,6 @@ func TestAutoHealthCheckOnOpen(t *testing.T) {
 	autoHealthCheckEnabled = true
 	t.Cleanup(func() { autoHealthCheckEnabled = false })
 	a := &app{lib: testLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	for _, e := range a.lib.Cfg.Environments {
 		pointEnv(t, a, e.ID, "127.0.0.1", 1)
@@ -193,7 +190,6 @@ func TestAutoHealthCheckOnlyOnEnteringMatrix(t *testing.T) {
 	autoHealthCheckEnabled = true
 	t.Cleanup(func() { autoHealthCheckEnabled = false })
 	a := &app{lib: testLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	old := time.Now().Add(-6 * time.Minute)
 	a.health = map[string]envHealth{}
@@ -222,7 +218,6 @@ func TestAutoHealthCheckOnlyOnEnteringMatrix(t *testing.T) {
 
 func TestAutoHealthCheckDisabledFlag(t *testing.T) {
 	a := &app{lib: testLibrary(t), section: "reports"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	ui.NewTester(a.view, 1100, 700)
 	if len(a.health) != 0 {

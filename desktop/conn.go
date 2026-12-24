@@ -273,9 +273,7 @@ type connSession struct {
 	// (设计文档 §5.1 执行锁)。
 	unlocked bool
 
-	saving   bool // 「存成用例」 panel open
-	caseName string
-	saveFile string
+	wire *wireCase // the 「存成用例」 panel, nil when closed
 }
 
 func newConnSession(id string, cn connParams) *connSession {
@@ -288,8 +286,6 @@ func newConnSession(id string, cn connParams) *connSession {
 		pubBody:   `{"soc": 82}`,
 		pubQoS:    1,
 		newSubQoS: 1,
-		caseName:  "battery-report",
-		saveFile:  "battery.yaml",
 		msgList:   newMsgList(),
 	}
 }
@@ -596,7 +592,7 @@ func (a *app) connectStart(s *connSession, now time.Time) {
 		s.msgList = newMsgList()
 		s.msgSel = 0
 		s.subFilter = ""
-		s.saving = false
+		s.wire = nil
 		s.unlocked = false // 解锁的是上一个地址
 	}
 	m.closeSession(s)
@@ -1306,7 +1302,7 @@ func (s *connSession) pickMsg(seq uint64) {
 	s.msgSel = seq
 	s.viewAs = ""
 	s.copied = false
-	s.saving = false
+	s.wire = nil
 }
 
 // selected is the record chosen in the stream, if it is still kept.

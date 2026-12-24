@@ -20,7 +20,6 @@ import (
 func connLibApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := &app{lib: testLibrary(t), section: "connect"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 900)
 	return a, tt
@@ -57,7 +56,6 @@ func TestSavedConnectionPersists(t *testing.T) {
 	}
 
 	b := &app{lib: a.lib, section: "connect"}
-	b.mock = newMockState()
 	b.conn = testConnState(t)
 	tb := ui.NewTester(b.view, 1100, 900)
 	if !tb.HasText("本机 ws") {
@@ -105,7 +103,6 @@ func TestSavedConnectionGetsItsOwnID(t *testing.T) {
 	}
 
 	b := &app{lib: a.lib, section: "connect", api: a.api}
-	b.mock = newMockState()
 	b.conn = testConnState(t)
 	tb := ui.NewTester(b.view, 1100, 900)
 	b.newConn()
@@ -160,7 +157,6 @@ func TestUnreadableConnectionsFileBlocksSaving(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &app{lib: lib, section: "connect"}
-	a.mock = newMockState()
 	a.conn = testConnState(t)
 	tt := ui.NewTester(a.view, 1100, 900)
 	s := a.conn.cur()
@@ -289,7 +285,6 @@ func TestSubscriptionsSaveWithConnection(t *testing.T) {
 	}
 
 	b := &app{lib: a.lib, section: "connect"}
-	b.mock = newMockState()
 	b.conn = testConnState(t)
 	ui.NewTester(b.view, 1100, 900)
 	s2 := b.conn.session(s.id)

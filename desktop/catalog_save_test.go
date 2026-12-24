@@ -177,7 +177,6 @@ func TestCatalogDiscard(t *testing.T) {
 // 没有；只改了里面的接入点也算。
 func TestUnsavedDots(t *testing.T) {
 	a := wbPwApp(t)
-	a.mock = newMockState()
 	a.section = "catalog"
 	tt := ui.NewTester(a.view, 1000, 1000)
 	tt.Frame()

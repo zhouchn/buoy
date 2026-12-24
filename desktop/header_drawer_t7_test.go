@@ -54,7 +54,7 @@ func TestUnlockedProtectedHeadIsMarked(t *testing.T) {
 	protect(cfg, cfg.Environments[0])
 	a.lib.Cfg = cfg
 	tt.Frame()
-	name := matrixColumnLabel(cfg, cfg.Environments[0])
+	name := cfg.Environments[0].DisplayName()
 	if !tt.HasText("🔒 "+name) || tt.HasText("🔓 "+name) {
 		t.Fatalf("未解锁应是 🔒: %q", tt.Texts())
 	}
@@ -182,15 +182,14 @@ func TestDrawerCountsNameTheReport(t *testing.T) {
 	a.cells = map[cellKey]cellState{{CaseID: "c1", EnvID: "alpha", Client: "cl-v5"}: {Status: engine.Pass}}
 	a.drawerEnv = "alpha"
 	tt.Frame()
-	rep := a.shownReport()
 	found := false
 	for _, s := range tt.Texts() {
-		if strings.HasPrefix(s, rep.Label) && strings.Contains(s, "通过 1") {
+		if strings.HasPrefix(s, msgCurrentRun()) && strings.Contains(s, "通过 1") {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("计数行应以报告名 %q 开头: %q", rep.Label, tt.Texts())
+		t.Errorf("计数行应以报告名 %q 开头: %q", msgCurrentRun(), tt.Texts())
 	}
 }
 
