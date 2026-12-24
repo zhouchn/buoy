@@ -17,14 +17,17 @@ import (
 // lists items, the chosen ones (Checked) marked with ✓. Choosing one runs
 // its Do. 菜单开在按钮下面、左边对齐（MenuPopover）。
 //
+// It is as wide as label unless the caller sizes it: 比字宽时字靠左、箭头靠右，
+// 比字窄时字截断，箭头总在。
+//
 // 不用库的 PopoverMenuButton：它的菜单尺寸全是 Theme.Spacing 的倍数、没有
 // 口子，窗口按 5 排，菜单就松成一大块，左边还空一整栏留给勾。按钮本身和
 // Button 一个样子。
 func Dropdown(c *ui.Context, tok *theme.Tokens, m *MenuState, key, label string, items []MenuItem) ui.Element {
 	t := tok.UI
-	b := Button(c.Key(key), tok, "").Label(label).Gap(tok.Control.ButtonGap)
+	b := Button(c.Key(key), tok, "").Label(label).Gap(tok.Control.ButtonGap).Justify(ui.SpaceBetween)
 	b.Children(func() {
-		ui.Text(c, label).SingleLine()
+		ui.Text(c, label).SingleLine().Shrink(1).MinWidth(0)
 		ui.Icon(c, ChevronIcon).Size(10, 10).TextColor(t.TextMuted).Shrink(0)
 	})
 	return MenuButton(c, tok, m, key, b, MenuSpec{Title: label, KeyPrefix: key + "-item-", Items: items})
@@ -44,7 +47,8 @@ func MultiSelect(c *ui.Context, tok *theme.Tokens, m *MenuState, key, label stri
 
 // Segmented is a segmented control: a sunken track, the chosen segment
 // raised out of it in the control face, its text full strength and the
-// others muted.
+// others muted. It is as wide as its labels; given more room, the segments
+// are of equal width.
 //
 // 不用 ui.Segmented 的样子：它的轨道是控件面色（白）、选中段是按下色（浅灰），
 // 两者在这套配色里只差几个色阶，「MQTT 3.1.1 | MQTT 5」看不出选的是哪个。
@@ -55,7 +59,10 @@ func Segmented(c *ui.Context, tok *theme.Tokens, selected *int, labels ...string
 	track := parts.Track.Padding(2).Gap(2).Radius(t.Radius).Background(tok.Fill.Well)
 	track.Children(func() {
 		for i, label := range labels {
-			seg := parts.Segment(i).PaddingX(tok.Control.Segment.X).PaddingY(tok.Control.Segment.Y).Radius(tok.Radius.Inner)
+			// 均分，但不窄过自己的字：光有 Grow，按内容宽时长的会截成「m…」。
+			w, _ := c.MeasureText(0, ui.Span{Text: label, Font: t.Font, Size: t.FontSize})
+			seg := parts.Segment(i).PaddingX(tok.Control.Segment.X).PaddingY(tok.Control.Segment.Y).Radius(tok.Radius.Inner).
+				Grow(1).MinWidth(w + 2*tok.Control.Segment.X).Center()
 			on := i == *selected
 			switch {
 			case on:
@@ -103,7 +110,7 @@ func Chip(tok *theme.Tokens, b ui.Element, on bool) ui.Element {
 // ChevronIcon is the small 「⌄」 of a dropdown; CheckIcon the ✓ of a
 // checked menu item; CloseIcon the × that removes or closes; MoreIcon the
 // 「⋯」 of a row's menu; ListIcon the lines of how a list is shown (分组); PlusIcon the + that adds; CopyIcon the two sheets
-// of 复制; BellIcon / BellOffIcon a subscription on / paused.
+// of 复制; EditIcon the pencil of 编辑; BellIcon / BellOffIcon a subscription on / paused.
 var (
 	ChevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10">
 <path d="M2 3.5 L5 6.5 L8 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
@@ -133,6 +140,9 @@ var (
 <path d="M4 11.5V7.2a4 4 0 0 1 8 0v4.3l1 1H3l1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
 <path d="M6.6 14a1.5 1.5 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
 <path d="M2.5 2.5l11 11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+</svg>`))
+	EditIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<path d="M3 13l.6-2.8 7.2-7.2a1.4 1.4 0 0 1 2.2 2.2L5.8 12.4 3 13zM9.6 4.2l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`))
 	CopyIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
 <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>

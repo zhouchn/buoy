@@ -463,7 +463,7 @@ func (f connectForm) address() {
 func (f connectForm) identity() {
 	a, c, d, k, outline, disabled := f.a, f.c, f.d, f.k, f.outline, f.disabled
 	a.connRow(c, msgEnvProtocol(), func() {
-		widget.Segmented(k("proto"), a.t(), &d.protocol, "MQTT 3.1.1", "MQTT 5").Label(msgEnvProtocol()).Disabled(disabled)
+		widget.Segmented(k("proto"), a.t(), &d.protocol, "MQTT 3.1.1", "MQTT 5").MinWidth(sourceMinW).Label(msgEnvProtocol()).Disabled(disabled)
 	})
 	a.connRow(c, msgEnvClientID(), func() {
 		outline(widget.TextInput(k("cid"), a.t(), &d.clientID).Grow(1).MinWidth(0).Placeholder(msgDefault("自动生成")).Label(msgEnvClientID()).Disabled(disabled), "clientId")

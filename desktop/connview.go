@@ -160,27 +160,32 @@ func (a *app) connPicker(c *ui.Context, m *connSession, busy bool) {
 	a.formCard(c, func() { a.clientPart(c, m, busy) })
 }
 
-// partRow is a half's first line: the source ▾, whether it was changed,
-// and the way to the original.
+// sourceMinW and sourceMaxW bound a source ▾: 中间按名字的长短走。下限和「传输」
+// 那排一样宽，「协议版本」也拉到这么宽，短名字时上下对齐；上限免得长名字把后面的挤走。
+const (
+	sourceMinW = 208
+	sourceMaxW = 280
+)
+
+// partRow is a half's first line: the source ▾, the way to the original
+// beside it, and whether it was changed.
 func (a *app) partRow(c *ui.Context, key, title, label string, items []widget.MenuItem, busy, saved, edited bool, editLabel string, restore, edit func()) {
 	t := c.Theme()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(32).Children(func() {
 		ui.Text(c, title).Width(connLabelW).Shrink(0).FontSize(a.t().Text.Body).Bold()
-		// 按内容宽、左缘对齐下面的输入框：拉满一行时字落在正中，看着像一个
-		// 大按钮，和左对齐的输入框也对不上。
-		widget.Dropdown(c, a.t(), &a.dropdownState, key, label, items).MinWidth(0).Shrink(1).Disabled(busy)
+		widget.Dropdown(c, a.t(), &a.dropdownState, key, label, items).MinWidth(sourceMinW).MaxWidth(sourceMaxW).Shrink(1).Disabled(busy)
 		if !saved {
 			return
+		}
+		// 紧挨着下拉：编辑的就是框里这一个。
+		if widget.IconButton(c.Key(key+"-edit"), a.t(), editLabel, widget.EditIcon).Clicked() {
+			edit()
 		}
 		if edited {
 			ui.Text(c, msgWbEdited()).FontSize(a.t().Text.Meta).TextColor(t.Warning).Shrink(0)
 			if widget.TextButton(c.Key(key+"-restore"), a.t(), msgWbRestore()).Tooltip(msgWbEditedHint()).Disabled(busy).Clicked() {
 				restore()
 			}
-		}
-		ui.Spacer(c)
-		if widget.TextButton(c.Key(key+"-edit"), a.t(), editLabel).MarginEnd(-a.t().Control.Quiet.X).Tooltip(msgEditInCatalogHint()).Clicked() {
-			edit()
 		}
 	})
 }
