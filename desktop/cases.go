@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -342,7 +343,7 @@ func (a *app) saveCase() {
 	delete(a.cases.drafts, key)
 	if i < len(s.Cases) {
 		old, now := s.Cases[i].ID, d.next.Cases[i].ID
-		a.dropResults(old)
+		a.dropCaseResults(old)
 		a.renameInPlans(old, now)
 	}
 }
@@ -366,7 +367,7 @@ func (a *app) deleteCase(key string) {
 		return
 	}
 	a.cases.err = ""
-	a.dropResults(s.Cases[i].ID)
+	a.dropCaseResults(s.Cases[i].ID)
 	// 后面几条往前挪了一位，没存的修改跟着挪。
 	file := fileOf(s)
 	delete(a.cases.drafts, key)
@@ -387,20 +388,24 @@ func (a *app) discardCase() {
 	a.cases.err = ""
 }
 
-// dropResults forgets what the last run said of case id: 那是改之前的用例跑出
-// 来的，留在矩阵上就是拿旧结论说新用例。
-func (a *app) dropResults(id string) {
-	a.runs = slices.DeleteFunc(slices.Clone(a.runs), func(cr engine.CaseRun) bool { return cr.CaseID == id })
-	for k := range a.cells {
-		if k.CaseID == id {
-			delete(a.cells, k)
-		}
-	}
-	a.summary = engine.Summarize(a.runs)
-	if a.selectedCell != nil && a.selectedCell.CaseID == id {
+// dropCaseResults forgets what the last run said of case id.
+func (a *app) dropCaseResults(id string) {
+	a.dropResults(func(k cellKey) bool { return k.CaseID == id })
+	a.pick = planPick{}
+}
+
+// dropResults forgets what the last run said of the cells old names: 那是改之前
+// 的用例、环境跑出来的，留在矩阵上就是拿旧结论说新的。
+func (a *app) dropResults(old func(cellKey) bool) {
+	if a.selectedCell != nil && old(*a.selectedCell) {
 		a.selectedCell, a.selectedSeg = nil, nil
 	}
-	a.pick = planPick{}
+	a.runs = slices.DeleteFunc(slices.Clone(a.runs), func(cr engine.CaseRun) bool { return old(runCell(cr)) })
+	n := len(a.cells)
+	maps.DeleteFunc(a.cells, func(k cellKey, _ cellState) bool { return old(k) })
+	if len(a.cells) != n {
+		a.summary = engine.Summarize(a.runs)
+	}
 }
 
 // renameInPlans makes the plans that list case old list now: 不改的话，改个 ID

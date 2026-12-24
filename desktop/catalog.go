@@ -1,10 +1,14 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/desktop/widget"
 )
 
@@ -215,6 +219,28 @@ func (a *app) tagRows(c *ui.Context, key string, tags *[]tagRow) {
 			*tags = append(*tags, tagRow{})
 		}
 	})
+}
+
+func msgTagDup(k string) string { return fmt.Sprintf("标签 %s 写了两次", k) }
+
+// tagsOf is rows as tags, nil when there are none, or an error for a doubled
+// key. 空行当没写；键合不合法由接入点、客户端自己的 Validate 说。
+func tagsOf(rows []tagRow) (config.Tags, error) {
+	var tags config.Tags
+	for _, r := range rows {
+		k, v := strings.TrimSpace(r.key), strings.TrimSpace(r.value)
+		if k == "" && v == "" {
+			continue
+		}
+		if _, dup := tags[k]; dup {
+			return nil, errors.New(msgTagDup(k))
+		}
+		if tags == nil {
+			tags = config.Tags{}
+		}
+		tags[k] = v
+	}
+	return tags, nil
 }
 
 // catalogUser is one user of an endpoint or a client, and how to go to it.

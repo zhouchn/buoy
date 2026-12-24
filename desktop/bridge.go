@@ -81,9 +81,6 @@ func (a *app) openInWorkbench(envID, clientID string) (blocked string) {
 	m := &a.conn
 	id := m.newDraft(cn)
 	s := m.session(id)
-	// 新会话自带一条演示用的发布内容；从环境来的会话不该带着它（复现时
-	// 那会被当成失败那一步发的东西）。
-	s.pubTopic, s.pubBody = "", ""
 	s.fromEnv = envID
 	m.choose(id)
 	a.section = "connect"

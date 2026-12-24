@@ -104,6 +104,8 @@ type app struct {
 	// runScope is the current run's cases and environments as they were when
 	// it started, for its record in the history.
 	runScope history.Header
+	// runCfg is the config that run was started with (see outdated).
+	runCfg *config.Config
 	// archive is the past run being shown instead of the current one, nil
 	// for none; historyAll lists every run kept, not only the latest, and
 	// historyErr is why the last save, load or delete of one failed.

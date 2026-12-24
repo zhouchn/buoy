@@ -23,6 +23,7 @@ import (
 func msgPubCanceled() string { return "已断开" }
 func msgSubscribing() string { return "订阅中" }
 func msgSubPaused() string   { return "已暂停" }
+func msgBadPubTopic() string { return "不能往这个主题发布：主题里不能有 + 和 #" }
 func msgBadFilter() string {
 	return "不是合法的主题：+ 和 # 只能独占一层，# 只能在最后"
 }
@@ -282,8 +283,6 @@ func newConnSession(id string, cn connParams) *connSession {
 		id:        id,
 		form:      cn,
 		initForm:  cn,
-		pubTopic:  "devices/SN123/battery",
-		pubBody:   `{"soc": 82}`,
 		pubQoS:    1,
 		newSubQoS: 1,
 		msgList:   newMsgList(),
@@ -987,6 +986,7 @@ func (m *connState) rename(id, typed string) string {
 	i := m.savedIndex(id)
 	if i < 0 {
 		s.form.Name = name
+		s.liveForm.Name = name // 名字不是连接参数，改了不用重连
 		return ""
 	}
 	if m.nameTaken(name, id) {
@@ -1042,10 +1042,10 @@ func (a *app) commitSideRename() {
 	a.cancelSideRename()
 }
 
-// startNaming opens the session's 「保存连接」; left empty, the name is
-// 客户端 @ 接入点.
+// startNaming opens the session's 「保存连接」 with the name it was given, if
+// any; left empty, the name is 客户端 @ 接入点.
 func (s *connSession) startNaming() {
-	s.naming, s.namingErr, s.namingDraft = true, "", ""
+	s.naming, s.namingErr, s.namingDraft = true, "", s.form.Name
 	s.parts = partNames{}
 }
 
@@ -1257,8 +1257,8 @@ func msgSubsNotSaved(err error) string { return fmt.Sprintf("%s：%v", msgSubsNo
 // into the stream at once as 发送中, and the session's PubAck settles it.
 func (a *app) publish(now time.Time) {
 	s := a.conn.cur()
-	topic := strings.TrimSpace(s.pubTopic)
-	if topic == "" || a.liveLocked(s) {
+	name := strings.TrimSpace(s.pubTopic)
+	if !topic.ValidName(name) || a.liveLocked(s) {
 		return // 受保护的连接要先「本轮解锁」才发（执行锁）
 	}
 	if s.live == nil || s.stream == nil || s.phase != connConnected {
@@ -1270,7 +1270,7 @@ func (a *app) publish(now time.Time) {
 	if err != nil {
 		return
 	}
-	msg := mqttx.PublishMsg{Topic: topic, Payload: payload, QoS: byte(s.pubQoS), Retain: s.pubRetain}
+	msg := mqttx.PublishMsg{Topic: name, Payload: payload, QoS: byte(s.pubQoS), Retain: s.pubRetain}
 	s.live.Publish(s.stream.AddSent(msg, now), msg)
 }
 

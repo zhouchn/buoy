@@ -68,6 +68,7 @@ func TestProtectedConnectionPublishNeedsUnlock(t *testing.T) {
 	a.lib.Cfg.Endpoints[0].Protected = true // ep-local：保护是接入点的
 	connectNow(t, a, tt)
 	s := a.conn.cur()
+	s.pubTopic = "a/b" // 没填主题本来就不发
 	before := recordCount(s)
 	a.publish(time.Now())
 	if recordCount(s) != before {

@@ -299,15 +299,8 @@ func (a *app) clientOf(e *clientEditing) (config.Client, error) {
 		return cl, err
 	}
 	cl.Params = params
-	for _, r := range e.tags {
-		k, v := strings.TrimSpace(r.key), strings.TrimSpace(r.value)
-		if k == "" && v == "" {
-			continue
-		}
-		if cl.Tags == nil {
-			cl.Tags = config.Tags{}
-		}
-		cl.Tags[k] = v
+	if cl.Tags, err = tagsOf(e.tags); err != nil {
+		return cl, err
 	}
 	cl, _, err = e.d.client(cl)
 	if err != nil {

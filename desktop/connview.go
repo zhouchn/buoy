@@ -12,6 +12,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/session"
+	"github.com/morn/buoy/core/topic"
 	"github.com/morn/buoy/desktop/widget"
 )
 
@@ -937,7 +938,8 @@ func (a *app) publishBox(c *ui.Context) {
 	locked := a.liveLocked(m)
 	protected := locked || m.unlocked
 	_, encErr := a.encodePub(m)
-	canSend := strings.TrimSpace(m.pubTopic) != "" && !locked && encErr == nil
+	name := strings.TrimSpace(m.pubTopic)
+	canSend := topic.ValidName(name) && !locked && encErr == nil
 	send := func() {
 		if canSend {
 			a.publish(time.Now())
@@ -950,9 +952,9 @@ func (a *app) publishBox(c *ui.Context) {
 	box.Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).PaddingX(12).PaddingY(6).Children(func() {
 			ui.Text(c, "发布到").FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Shrink(0)
-			topic := widget.TextInput(c.Key("mk-pub"), a.t(), &m.pubTopic).Grow(1).MinWidth(0).Placeholder("主题").
+			in := widget.TextInput(c.Key("mk-pub"), a.t(), &m.pubTopic).Grow(1).MinWidth(0).Placeholder("主题，如 devices/SN123/cmd").
 				Label("主题").PaddingX(0).PaddingY(2).Border(0, ui.Color{}).Background(ui.Color{})
-			if topic.Submitted() || topic.Shortcut(ui.Cmd, ui.KeyEnter) {
+			if in.Submitted() || in.Shortcut(ui.Cmd, ui.KeyEnter) {
 				send()
 			}
 		})
@@ -964,6 +966,9 @@ func (a *app) publishBox(c *ui.Context) {
 			PaddingX(12).PaddingY(8).Border(0, ui.Color{}).Background(ui.Color{})
 		if body.Shortcut(ui.Cmd, ui.KeyEnter) {
 			send()
+		}
+		if name != "" && !topic.ValidName(name) {
+			ui.Text(c, msgBadPubTopic()).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap().PaddingX(12).PaddingY(2)
 		}
 		if encErr != nil {
 			ui.Text(c, encErr.Error()).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap().PaddingX(12).PaddingY(2)

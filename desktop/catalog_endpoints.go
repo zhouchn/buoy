@@ -333,17 +333,12 @@ func (a *app) endpointForm(c *ui.Context, key string, e *endpointEditing) {
 // endpointOf is e as an endpoint, checked on its own.
 func (a *app) endpointOf(e *endpointEditing) (config.Endpoint, error) {
 	ep := config.Endpoint{ID: e.of, Name: strings.TrimSpace(e.name), Protected: e.protected}
-	for _, r := range e.tags {
-		k, v := strings.TrimSpace(r.key), strings.TrimSpace(r.value)
-		if k == "" && v == "" {
-			continue
-		}
-		if ep.Tags == nil {
-			ep.Tags = config.Tags{}
-		}
-		ep.Tags[k] = v
+	tags, err := tagsOf(e.tags)
+	if err != nil {
+		return ep, err
 	}
-	ep, err := e.d.endpoint(ep)
+	ep.Tags = tags
+	ep, err = e.d.endpoint(ep)
 	if err != nil {
 		return ep, err
 	}

@@ -1053,6 +1053,7 @@ func TestComposerSendsOnCmdEnter(t *testing.T) {
 	connectNow(t, a, tt)
 	s := a.conn.cur()
 	n := recordCount(s)
+	s.pubTopic = "devices/SN123/battery"
 	if err := tt.Click("消息内容"); err != nil {
 		t.Fatal(err)
 	}

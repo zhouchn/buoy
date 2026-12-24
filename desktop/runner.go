@@ -1,6 +1,8 @@
 package main
 
 import (
+	"reflect"
+	"slices"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -155,6 +157,7 @@ func (a *app) beginRun() *runInbox {
 	p := a.currentPlan()
 	a.runPlan = &p
 	if a.lib != nil {
+		a.runCfg = a.lib.Cfg
 		a.runScope = a.lib.runHeader(p)
 	}
 	// 正看着一份存档也回到本次运行：停在存档上看着它一动不动，会以为没点上。
@@ -168,6 +171,30 @@ func (a *app) beginRun() *runInbox {
 	return in
 }
 
+// outdated reports whether cell k of the last run was run with a connection
+// or parameters its environment no longer has. 只改名字、标签、角色、
+// 受保护不算。
+func (a *app) outdated(k cellKey) bool {
+	if a.runCfg == nil || a.runCfg == a.lib.Cfg {
+		return false
+	}
+	return !reflect.DeepEqual(cellInputs(a.runCfg, k), cellInputs(a.lib.Cfg, k))
+}
+
+// cellInputs is what cell k runs with under cfg, its case aside; nil when
+// cfg has no such cell.
+func cellInputs(cfg *config.Config, k cellKey) any {
+	e, ok := cfg.Environment(k.EnvID)
+	if !ok || k.Client != "" && !slices.Contains(e.Clients, k.Client) || k.Client == "" && len(e.Clients) > 0 {
+		return nil
+	}
+	ep := cfg.EnvEndpoint(e)
+	ep.Name, ep.Tags, ep.Protected = "", nil, false
+	cl, _ := cfg.Client(k.Client)
+	cl.Name, cl.Role, cl.Tags, cl.Endpoints = "", "", nil, nil
+	return [...]any{ep, cl, e.Params, e.TimeoutMS}
+}
+
 // onRunEvent feeds one event to the run in flight. It reads a.inbox, so it is
 // for the UI thread only — the engine's callback holds its own inbox pointer.
 func (a *app) onRunEvent(ev engine.Event) { a.inbox.accept(ev) }
@@ -179,6 +206,8 @@ func (a *app) drainRun() {
 		return
 	}
 	runs, rep, finished := a.inbox.take()
+	// 跑到一半改了环境：之后到的结论说的是改之前的，不上矩阵。
+	runs = slices.DeleteFunc(runs, func(cr engine.CaseRun) bool { return a.outdated(runCell(cr)) })
 	if len(runs) > 0 {
 		a.runs = append(a.runs, runs...)
 		if a.cells == nil {
@@ -197,8 +226,13 @@ func (a *app) drainRun() {
 	if rep != nil {
 		// 报告是本轮的全部真相，包括从未发过事件的那些条目（比如拼错的
 		// 环境 ID）。摘要以它为准。
+		var kept []engine.CaseRun
 		for _, cr := range rep.Cases {
 			k := runCell(cr)
+			if a.outdated(k) {
+				continue
+			}
+			kept = append(kept, cr)
 			if _, seen := a.cells[k]; seen {
 				continue
 			}
@@ -208,6 +242,9 @@ func (a *app) drainRun() {
 			a.cells[k] = cellState{Status: cr.Status, Note: cr.Note}
 		}
 		a.summary = rep.Summary
+		if len(kept) < len(rep.Cases) {
+			a.summary = engine.Summarize(kept)
+		}
 		a.saveRun(*rep)
 	}
 	if finished {

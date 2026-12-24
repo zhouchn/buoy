@@ -288,6 +288,7 @@ func (a *app) saveEnvs(cfg *config.Config) error {
 	changed := connectChanged(a.lib.Cfg, cfg)
 	a.lib.Cfg = cfg
 	a.forgetHealth(changed...)
+	a.dropResults(a.outdated)
 	if autoHealthCheckEnabled && len(changed) > 0 {
 		a.startHealthCheck(changed, time.Now())
 	}
