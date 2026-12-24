@@ -138,8 +138,8 @@ type envEditing struct {
 	// was copied from, if any.
 	isNew bool
 	// naming is set while the page's title is an input for the name
-	// (editableTitle); nameDraft is what it holds. A new environment opens
-	// with it, so the name is the first thing typed.
+	// (editableTitle). nameDraft is what that input holds, or for a new
+	// environment the form's name field, "" for the name in orig.
 	naming    bool
 	nameDraft string
 	nameEdit  inPlaceEdit
@@ -310,7 +310,7 @@ func (a *app) startNewEnv(from *config.Environment) {
 	}
 	d := draftOf(src)
 	d.name = a.freeEnvName(base)
-	a.envEdit = envEditing{isNew: true, draft: d, orig: d, naming: true}
+	a.envEdit = envEditing{isNew: true, draft: d, orig: d}
 }
 
 // freeEnvName is base, or base followed by the first number from 2 that no
@@ -465,8 +465,7 @@ func (a *app) envEditFor(e config.Environment) *envEditing {
 // envTitle is the drawer's title: the environment's name, renamed where
 // it stands (editableTitle).
 //
-// 新环境的名字进草稿，跟着「保存环境」一起存；已有的环境改名当场存，和连接
-// 一样——名字就是侧栏里那一项，标题改了侧栏还是旧名，读起来像没改成。id
+// 改名当场存，和连接一样——名字就是侧栏里那一项，标题改了侧栏还是旧名，读起来像没改成。id
 // 不变，计划、报告的引用都不断。留空就是不改；和别的环境重名不行。
 func (a *app) envTitle(c *ui.Context, e config.Environment) {
 	ed := a.envEditFor(e)
@@ -481,10 +480,6 @@ func (a *app) envTitle(c *ui.Context, e config.Environment) {
 		ed.naming = false
 	case editCommit:
 		name := strings.TrimSpace(ed.nameDraft)
-		if ed.isNew {
-			ed.draft.name, ed.naming = name, false
-			return
-		}
 		cfg := a.lib.Cfg.Clone()
 		if err := cfg.CheckEnvName(name, e.ID); err != nil {
 			ed.nameEdit.err = err.Error()
@@ -520,7 +515,18 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 		return in
 	}
 	ui.Column(c).FillWidth().MaxWidth(560).Gap(8).Children(func() {
-		// 名字在顶栏的标题里改（envTitle）；id 是内部的，界面上不出现。
+		// 已有的环境在标题里改名（envTitle）；id 是内部的，界面上不出现。
+		if ed.isNew {
+			a.connRow(c, msgClientName(), func() {
+				// 不填就用框里淡字写的那个（startNewEnv 起的）。
+				in := widget.TextInput(c.Key("env-new-name"), a.t(), &ed.nameDraft).Grow(1).MinWidth(0).
+					Placeholder(ed.orig.name).Label(msgEnvName()).AutoFocus()
+				if d.name = strings.TrimSpace(ed.nameDraft); d.name == "" {
+					d.name = ed.orig.name
+				}
+				outline(in, "name")
+			})
+		}
 		a.connRow(c, msgEnvEndpoint(), func() {
 			label := msgPickEndpoint()
 			if ep, ok := cfg.Endpoint(d.endpoint); ok {
@@ -538,14 +544,10 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 					})
 				}})
 			}
+			// 这里只选用哪个，不带「编辑」：接入点是共用的，改它会影响别的
+			// 环境和客户端，去客户端页改。
 			dd := widget.Dropdown(c, a.t(), &ed.menu, "env-ep-"+e.ID, label, items).Grow(1).MinWidth(0).Disabled(!writable)
 			outline(dd, "endpoint")
-			if d.endpoint != "" {
-				id := d.endpoint
-				if widget.TextButton(c.Key("env-ep-edit-"+e.ID), a.t(), msgEditInCatalog()).Tooltip(msgEditInCatalogHint()).Clicked() {
-					a.showEndpoint(id)
-				}
-			}
 		})
 		a.envClientRows(c, e.ID, writable)
 		// 接入点的 tag 原样列出：区域、阶段这些不再是环境自己的字段。
@@ -634,7 +636,9 @@ func (a *app) envClientRows(c *ui.Context, envID string, writable bool) {
 	d := &ed.draft
 	a.labeledRow(c, msgEnvClients(), msgEnvClientsHint(), func() {
 		if len(d.clients) == 0 {
-			ui.Text(c, msgEnvNoClients()).TextColor(t.TextMuted).MinHeight(32)
+			ui.Row(c).MinHeight(32).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, msgEnvNoClients()).TextColor(t.TextMuted)
+			})
 		}
 		roles := map[string]bool{} // 这个环境已有的角色
 		drop, first := -1, -1
@@ -687,8 +691,11 @@ func (a *app) envClientRows(c *ui.Context, envID string, writable bool) {
 			}
 			items = append(items, item)
 		}
+		if len(items) == 0 { // 没有可加的，不摆一个点不动的按钮
+			return
+		}
 		dd := widget.Dropdown(c, a.t(), &ed.menu, "env-cl-add-"+envID, msgAddEnvClient(), items).
-			AlignSelf(ui.Start).Disabled(len(items) == 0).Tooltip(msgAddEnvClientHint())
+			AlignSelf(ui.Start).Tooltip(msgAddEnvClientHint())
 		if errOn(ed.errField, "clients") {
 			dd.Border(1, t.Danger)
 		}

@@ -321,10 +321,13 @@ func (a *app) matrixView(c *ui.Context) {
 		}
 
 		// 网格和下钻一起纵向滚动：自绘网格自己不纵向滚。
-		pageScroll(c).Children(func() {
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				a.matrixGrid(c, rep, m)
-
+		// 网格铺到边（它自己在横向滚动区里留白），下钻的面板才留右边。
+		pageScroll(c).PaddingEnd(0).Children(func() {
+			a.matrixGrid(c, rep, m)
+			if a.selectedConn == "" && a.selectedCell == nil && a.selectedSeg == nil {
+				return
+			}
+			ui.Column(c).Gap(8).Padding(8, a.besideDrawer(), 0, 0).Children(func() {
 				// The drill-down chain: 哪几格挂了 → 别的环境怎么样 → 时间花在哪
 				// 一步 → 这一步到底发生了什么. Each step appears only once the one above it has been
 				// answered, so the screen never opens with three panels of nothing.
@@ -379,6 +382,11 @@ func (a *app) matrixCell(c *ui.Context, r matrixRow, col matrixCol, colLabel str
 	}
 
 	if box.Clicked() {
+		// 抽屉开着时，点它那一列的格子是换个客户端看参数（lensClient），留着；
+		// 点别的列就是去看别的了，关掉。
+		if k.EnvID != a.drawerEnv {
+			a.closeDrawer()
+		}
 		// Toggle: clicking the same cell again closes the lane.
 		if a.selectedCell != nil && *a.selectedCell == k {
 			a.selectedCell = nil

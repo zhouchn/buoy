@@ -63,15 +63,20 @@ func (a *app) view(c *ui.Context) {
 			// 窗口外。
 			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
 				a.toolbar(c)
-				// 抽屉在内边距外面：贴着窗口右缘和底边，是窗口的一侧，不是内容
-				// 里的一张卡片（spec §4.2）。
+				// 抽屉浮在内容上面，不占它的宽（spec §4.2）：开关抽屉，矩阵不挪位。
 				ui.Row(c).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
 					// 右边和底边的留白不在这里，由各页自己留：整页滚动的页面要把它
 					// 放进滚动区里（pageScroll），滚动条才挨着窗口边。
-					ui.Column(c).Grow(1).MinWidth(0).Padding(pagePad, 0, 0, pagePad).Children(func() {
+					page := ui.Column(c).Grow(1).MinWidth(0).Padding(pagePad, 0, 0, pagePad)
+					page.Children(func() {
 						a.main(c)
 					})
 					if a.section == "reports" {
+						// 点空白处关掉它。点在按钮、列头上的不算在这里：那是它们
+						// 自己的事。不用 PressedOutside：拖一下滚动条也会关。
+						if a.drawerEnv != "" && page.Clicked() {
+							a.closeDrawer()
+						}
 						a.envDrawer(c)
 					}
 				})

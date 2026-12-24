@@ -63,6 +63,7 @@ const (
 	matrixColumnWidth    float32 = 112
 	matrixColumnGap      float32 = 4
 	matrixRowGap         float32 = 4
+	matrixBarRoom        float32 = 12 // 横向滚动条占的地方
 	// 行高固定：行头一列和格子区是两棵树，靠同样的行高对齐。
 	matrixRegionRowHeight float32 = 24
 	matrixCardRowHeight   float32 = 44
@@ -234,8 +235,14 @@ func (a *app) matrixGrid(c *ui.Context, rep reportView, m matrixModel) {
 				}
 			}
 		})
+		// 横向滚动区铺到窗口边，留白在里面：滚到头才看得见。留在
+		// 外面的话，没滚到头的列在离边 16 的地方就被切断，像画坏了。底下留出
+		// 滚动条的位置，不压在最后一行格子上。
+		//
+		// 抽屉盖住的列不在这里另留余地：为它留的话，本来放得下的矩阵一开抽屉
+		// 就冒出一条滚动条；要看那几列，点空白处关掉抽屉就是。
 		ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Column(c).Gap(matrixRowGap).AlignItems(ui.Start).Children(func() {
+			ui.Column(c).Gap(matrixRowGap).Padding(0, pagePad, matrixBarRoom, 0).AlignItems(ui.Start).Children(func() {
 				// 区域，各带一个新建
 				row(matrixRegionRowHeight, func() {
 					for _, g := range m.Groups {
@@ -416,6 +423,7 @@ func (a *app) connLayerCell(c *ui.Context, e config.Environment, w float32) {
 		})
 	})
 	if b.Clicked() {
+		a.closeDrawer() // 去看下面的详情了
 		a.toggleConnDetail(e.ID)
 	}
 }

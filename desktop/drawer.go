@@ -30,7 +30,6 @@ func msgFromDefaultClient() string     { return "默认" }
 func msgFromClient() string            { return "客户端给的" }
 func msgFromEnv() string               { return "环境给的" }
 func msgDeleteEnvButton() string       { return "删除环境" }
-func msgDrawerStatus() string          { return "状态" }
 func msgDrawerConnect() string         { return "连接" }
 func msgNewEnvIn(region string) string { return "在「" + region + "」新建环境" }
 func msgCheckedAgo(d time.Duration) string {
@@ -41,14 +40,28 @@ func msgCheckedAgo(d time.Duration) string {
 }
 
 // ---------------------------------------------------------------------------
-// 环境抽屉（主界面改版 spec §4.2、§5.4）：点矩阵的列头，在右侧就地看和改
-// 这个环境，不离开矩阵。同一时刻只有一个抽屉；×、Esc 关掉。
+// 环境抽屉（主界面改版 spec §4.2、§5.4）：点矩阵的列头，在右侧浮出来，
+// 就地看和改这个环境，不离开矩阵。同一时刻只有一个抽屉；×、Esc、点矩阵的空白
+// 处都关掉，点另一个列头换成那一个。
 //
 // 解锁只在这里（spec §5.4）：§7.9 要的阻力是「多走一步，到配置那一侧去」，
 // 抽屉就是配置那一侧。envForm 已经带着它。
 // ---------------------------------------------------------------------------
 
-const drawerWidth float32 = 400
+const (
+	drawerWidth float32 = 400
+	drawerTop   float32 = 4 // 工具栏的按钮下面本来就空着几个像素
+)
+
+// besideDrawer is the space the drill-down panels keep at their right: the
+// page's, and what the drawer covers while it is open — 抽屉开着也能点它那
+// 一列的格子，展开的详情不能藏在它底下。
+func (a *app) besideDrawer() float32 {
+	if a.drawerEnv == "" {
+		return pagePad
+	}
+	return pagePad + drawerWidth + pagePad
+}
 
 // newEnvDrawer is drawerEnv while the drawer holds an environment being
 // created. 不可能是真的环境 ID。
@@ -148,11 +161,25 @@ func (a *app) drawerTarget() (ok bool) {
 	return true
 }
 
-// envDrawer is the drawer, or nothing when none is open.
+// drawerSlide slides the drawer in from beyond the window's right edge and
+// back out. 系统要求减弱动态效果时，库直接让它出现、消失。
+var drawerSlide = func() ui.ElementTransition {
+	// 多出去的 pagePad 让阴影也滑到窗口外，不会在最后一下突然没了。
+	out := &ui.Motion{X: drawerWidth + 3*pagePad, Opacity: 1}
+	return ui.ElementTransition{Duration: 220 * time.Millisecond, Position: true, Enter: out, Exit: out}
+}()
+
+// envDrawer is the layer the drawer is in, empty when none is open.
+//
+// 这一层一直在，抽屉才有进出场：库只在父元素上一帧就在时播进场、父元素还在
+// 时播退场。它也得是单独一层：退场的那份画在兄弟元素下面，和矩阵做兄弟的话，
+// 矩阵的字会透到正在滑走的抽屉上。宽是 0，抽屉往左伸出去，关着时不挡矩阵。
 func (a *app) envDrawer(c *ui.Context) {
-	if a.drawerPanel(c) {
-		a.closeDrawer()
-	}
+	ui.Box(c.Key("env-drawer-layer")).Absolute().Top(drawerTop).Right(0).Bottom(pagePad).Width(0).Children(func() {
+		if a.drawerPanel(c) {
+			a.closeDrawer()
+		}
+	})
 }
 
 // drawerPanel draws the drawer and reports whether × or Esc asked to close
@@ -164,14 +191,17 @@ func (a *app) drawerPanel(c *ui.Context) (closing bool) {
 	t := c.Theme()
 	meta := a.t().Text.Meta
 	e, isEnv := a.lib.Cfg.Environment(a.drawerEnv)
-	panel := ui.Column(c.Key("env-drawer")).Width(drawerWidth).Shrink(0).FillHeight().Label(msgDrawerLabel()).
-		BorderStartWidth(1).BorderColor(t.Border).Background(a.t().Panel)
-	if panel.OverlayShortcut(0, ui.KeyEscape) {
-		return true
-	}
+	// 右缘和工具栏最右的按钮对齐；四周都露出底下的页面，加上圆角和阴影，看得
+	// 出是浮着的一块。高跟着内容走，最高到页面底边的留白，再多就在里面滚：
+	// 新建时只有几行，撑满窗口就空一大半。
+	panel := ui.Column(c.Key("env-drawer")).Absolute().Top(0).Right(pagePad).MaxHeightPercent(100).Width(drawerWidth).
+		Label(msgDrawerLabel()).Border(1, t.Border).Radius(a.t().Radius.Panel).Background(a.t().Panel).
+		Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, 0.18)).Transition(drawerSlide)
+	// 按了 Esc 这一帧也把内容画完：滑出去的是这一帧的样子。
+	closing = panel.OverlayShortcut(0, ui.KeyEscape)
 	panel.Children(func() {
-		ui.Row(c).FillWidth().Padding(12, 12, 4, 12).AlignItems(ui.Center).Children(func() {
-			// 名字就地改：新环境一打开就在起名（startNewEnv 打开了它）。
+		ui.Row(c).FillWidth().Padding(12, 6, 4, 12).AlignItems(ui.Center).Children(func() {
+			// 已有的环境名字就地改；新环境的名字是表单第一行（envForm）。
 			ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 				if isEnv && a.lib.Cfg.Protected(e) {
 					ui.Text(c, "🔒").Shrink(0)
@@ -179,7 +209,7 @@ func (a *app) drawerPanel(c *ui.Context) (closing bool) {
 				if isEnv {
 					a.envTitle(c, e)
 				} else {
-					a.envTitle(c, newEnvironment())
+					ui.Text(c, msgNewEnv()).FontSize(a.t().Text.Title).Bold().SingleLine()
 				}
 			})
 			if widget.IconButton(c.Key("drawer-close"), a.t(), msgCloseDrawer(), widget.CloseIcon).Clicked() {
@@ -189,13 +219,15 @@ func (a *app) drawerPanel(c *ui.Context) (closing bool) {
 		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Padding(4, 12, 12, 12).Gap(8).Children(func() {
 				if isEnv {
-					ui.Text(c, msgDrawerStatus()).FontSize(meta).TextColor(t.TextMuted)
-					status, color := a.healthLine(e.ID)
-					ui.Text(c, status).TextColor(color).Wrap()
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if h, ok := a.health[e.ID]; ok && !h.At.IsZero() {
-							ui.Text(c, msgCheckedAgo(time.Since(h.At))).FontSize(meta).TextColor(t.TextMuted)
-						}
+					// 状态和「巡检」并排：结论在左，再问一次在右。
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							status, color := a.healthLine(e.ID)
+							ui.Text(c, status).TextColor(color).Wrap()
+							if h, ok := a.health[e.ID]; ok && !h.At.IsZero() {
+								ui.Text(c, msgCheckedAgo(time.Since(h.At))).FontSize(meta).TextColor(t.TextMuted)
+							}
+						})
 						checking := a.health[e.ID].Checking
 						if widget.Button(c.Key("drawer-check"), a.t(), msgHealthCheck()).Disabled(checking).Clicked() {
 							a.startHealthCheck([]string{e.ID}, time.Now())

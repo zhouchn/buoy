@@ -383,3 +383,11 @@ func testEnvsAs(t *testing.T, dir string, cls ...config.Client) {
 		t.Fatal(err)
 	}
 }
+
+// stillTester is a tester with less motion asked for: 抽屉一开就到位，不用
+// 等它滑完再点。看动画本身的测试自己用 ui.NewTester。
+func stillTester(view func(*ui.Context), w, h int) *ui.Tester {
+	tt := ui.NewTester(view, w, h)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	return tt
+}

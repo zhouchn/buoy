@@ -40,17 +40,17 @@ func loadEnvs(t *testing.T, a *app) []config.Environment {
 	return cfg.Environments
 }
 
-// 侧栏的 + 打开新环境：顶栏标题就是名字的输入框，表单里没有 id。什么都
+// 分组的 + 打开新环境：第一行就是名字，打开就能输入，表单里没有 id。什么都
 // 不存，地址填了、点保存才存；id 随机生成，不出现在界面上。
 func TestNewEnvSavesOnlyWhenComplete(t *testing.T) {
 	a := envApp(t)
-	tt := ui.NewTester(a.view, 1300, 900)
+	tt := stillTester(a.view, 1300, 900)
 	if err := tt.Click(msgNewEnvIn("north")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.envEdit.isNew || !a.envEdit.naming {
-		t.Fatalf("应打开新环境表单，标题直接可输入名字; isNew=%v naming=%v", a.envEdit.isNew, a.envEdit.naming)
+	if !a.envEdit.isNew {
+		t.Fatal("应打开新环境表单")
 	}
 	tt.Type("美西预发")
 	tt.Key(0, ui.KeyEnter)
@@ -95,7 +95,7 @@ func TestNewEnvSavesOnlyWhenComplete(t *testing.T) {
 // 新环境的名字不填，就叫「新环境」；已经有了就往后编号。
 func TestNewEnvDefaultName(t *testing.T) {
 	a := envApp(t)
-	tt := ui.NewTester(a.view, 1300, 900)
+	tt := stillTester(a.view, 1300, 900)
 	for _, want := range []string{"新环境", "新环境 2"} {
 		if err := tt.Click(msgNewEnvIn("north")); err != nil {
 			t.Fatal(err)
@@ -130,7 +130,7 @@ func TestCopyEnvPrefillsAll(t *testing.T) {
 func TestRenameEnvFromTitle(t *testing.T) {
 	a := envApp(t)
 	a.requestDrawer("alpha")
-	tt := ui.NewTester(a.view, 1300, 900)
+	tt := stillTester(a.view, 1300, 900)
 	if err := tt.Click(msgRenameEnv()); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestRenameEnvFromTitle(t *testing.T) {
 func TestEditEnvSavesOnlyOnSave(t *testing.T) {
 	a := envApp(t)
 	a.requestDrawer("alpha")
-	tt := ui.NewTester(a.view, 1300, 900)
+	tt := stillTester(a.view, 1300, 900)
 	a.envEdit.draft.timeout = "x"
 	a.envEdit.draft.params = []paramDraft{{"topicPrefix", "eu"}}
 	tt.Frame()
@@ -197,7 +197,7 @@ func TestEditEnvSavesOnlyOnSave(t *testing.T) {
 func TestEditEnvRequiresEndpoint(t *testing.T) {
 	a := envApp(t)
 	a.requestDrawer("alpha")
-	tt := ui.NewTester(a.view, 1300, 900)
+	tt := stillTester(a.view, 1300, 900)
 	tt.Frame()
 	a.envEdit.draft.endpoint = ""
 	tt.Frame()
@@ -215,7 +215,7 @@ func TestDeleteEnvAfterConfirm(t *testing.T) {
 	a.lib.Plans = []plan.Plan{{ID: "p", Name: "冒烟", Envs: []string{"alpha"}}}
 	a.unlocked = map[string]bool{"alpha": true}
 	a.requestDrawer("alpha")
-	tt := ui.NewTester(a.view, 1300, 900)
+	tt := stillTester(a.view, 1300, 900)
 	if err := clickEnvMenuDelete(tt, a, "alpha"); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestDeleteEnvAfterConfirm(t *testing.T) {
 func TestNoNewEnvWithoutLoadedEnvironments(t *testing.T) {
 	a := envApp(t)
 	a.lib.Cfg = nil
-	tt := ui.NewTester(a.view, 1300, 900)
+	tt := stillTester(a.view, 1300, 900)
 	if _, ok := tt.Find(msgNewEnv()); ok {
 		t.Error("环境没载入时不该能新建环境")
 	}
@@ -253,7 +253,7 @@ func TestAddedParamStaysAtTheBottom(t *testing.T) {
 	a := envApp(t)
 	a.lib.Cfg.Environments[0].Params = map[string]string{"m": "1", "z": "2"}
 	a.requestDrawer("alpha")
-	tt := ui.NewTester(a.view, 1300, 1200)
+	tt := stillTester(a.view, 1300, 1200)
 	if err := tt.Click(msgAddParam()); err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func envClientsApp(t *testing.T) (*app, *ui.Tester) {
 		t.Fatal(err)
 	}
 	a.requestDrawer("alpha")
-	tt := ui.NewTester(a.view, 1300, 1400)
+	tt := stillTester(a.view, 1300, 1400)
 	return a, tt
 }
 
@@ -400,7 +400,7 @@ func TestEnvEndpointChangeDropsDisallowedClients(t *testing.T) {
 // 点列头在矩阵的抽屉里打开那个环境；受保护的环境才有「本轮解锁」。
 func TestHeaderOpensEnvDrawerAndUnlock(t *testing.T) {
 	a := envApp(t)
-	tt := ui.NewTester(a.view, 1200, 900)
+	tt := stillTester(a.view, 1200, 900)
 	if err := tt.Click(msgEnvHeaderLabel("gamma", false)); err != nil {
 		t.Fatal(err)
 	}

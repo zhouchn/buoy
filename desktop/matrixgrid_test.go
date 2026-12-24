@@ -53,7 +53,7 @@ func matrixApp(t *testing.T) (*app, *ui.Tester) {
 	a := &app{lib: matrixLibrary(t), section: "reports"}
 	a.mock = newMockState()
 	a.conn = testConnState(t)
-	return a, ui.NewTester(a.view, 1200, 800)
+	return a, stillTester(a.view, 1200, 800)
 }
 
 func TestUnlabeledEnvGoesToUngrouped(t *testing.T) {
@@ -116,7 +116,7 @@ func TestManyEnvsScrollNotClip(t *testing.T) {
 			// ep-alpha is tagged region 欧洲.
 			config.Environment{ID: fmt.Sprintf("extra-%02d", i), Endpoint: "ep-alpha"})
 	}
-	tt := ui.NewTester(a.view, w, h)
+	tt := stillTester(a.view, w, h)
 	// 网格比窗口宽时只能在自己里面横向滚：宽度一旦漏出去，整个内容区被撑宽，
 	// 靠右的东西——工具栏的「跑一轮」、抽屉——就被推到窗口外（b78307b 修过的
 	// 那次）。像素检查测不出来：纵向 Scroll 会把溢出裁掉，右侧内边距照样干净。
@@ -130,8 +130,8 @@ func TestManyEnvsScrollNotClip(t *testing.T) {
 			continue
 		}
 		r, ok := tt.Find(msgDrawerLabel())
-		if !ok || r.X+r.W > w+0.5 || r.X < w-drawerWidth-0.5 {
-			t.Errorf("抽屉不在窗口右缘的 %v 宽里: %+v", drawerWidth, r)
+		if !ok || r.X+r.W > w-pagePad+0.5 || r.X < w-pagePad-drawerWidth-0.5 {
+			t.Errorf("抽屉没在窗口右边留出 %v: %+v", pagePad, r)
 		}
 	}
 	if !tt.HasText("extra-09") {
@@ -194,7 +194,7 @@ func manyEnvApp(t *testing.T) (*app, *ui.Tester) {
 			// ep-alpha is tagged region 欧洲.
 			config.Environment{ID: fmt.Sprintf("extra-%02d", i), Endpoint: "ep-alpha"})
 	}
-	return a, ui.NewTester(a.view, 1100, 720)
+	return a, stillTester(a.view, 1100, 720)
 }
 
 func TestRowHeadersStayWhenScrolledSideways(t *testing.T) {

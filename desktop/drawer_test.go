@@ -14,7 +14,7 @@ func drawerApp(t *testing.T) (*app, *ui.Tester) {
 	t.Helper()
 	a := envApp(t)
 	a.section = "reports"
-	return a, ui.NewTester(a.view, 1300, 900)
+	return a, stillTester(a.view, 1300, 900)
 }
 
 func TestDrawerShowsEnvAndSaves(t *testing.T) {
@@ -150,9 +150,7 @@ func TestEscOnDirtyNewEnvAsks(t *testing.T) {
 	tt.Frame()
 	a.envEdit.draft.timeout = "123"
 	tt.Frame()
-	tt.Key(0, ui.KeyEscape) // 第一下给正在起名的输入框：收起起名
-	tt.Frame()
-	tt.Key(0, ui.KeyEscape) // 第二下才到抽屉
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if a.drawerEnv != newEnvDrawer || !a.delAsk.open {
 		t.Errorf("Esc 应先问: drawer %q ask %v", a.drawerEnv, a.delAsk.open)

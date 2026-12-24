@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/morn/buoy/core/creds"
+	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -67,19 +68,30 @@ func TestUnlockedProtectedHeadIsMarked(t *testing.T) {
 	}
 }
 
-// 抽屉贴窗口右缘，不在内容区的 16px 内边距里；矩阵不画进抽屉底下。
-func TestDrawerFlushRight(t *testing.T) {
-	const w, h = 1100, 720
+// 抽屉是浮层：右边和底边露出页面，矩阵不因为它开着就挪位。高跟着内容走，
+// 窗口矮了就停在底边的留白上。
+func TestDrawerFloats(t *testing.T) {
+	const w, h = 1100, 400
 	a, _ := matrixApp(t)
-	tt := ui.NewTester(a.view, w, h)
+	tt := stillTester(a.view, w, h)
+	head := msgEnvHeaderLabel("beta", false)
+	before, _ := tt.Find(head)
 	a.drawerEnv = "alpha"
 	tt.Frame()
 	r, ok := tt.Find(msgDrawerLabel())
 	if !ok {
 		t.Fatalf("找不到抽屉; texts %q", tt.Texts())
 	}
-	if right := r.X + r.W; right < w-0.5 || right > w+0.5 {
-		t.Errorf("抽屉右缘 %.1f，窗口宽 %d", right, w)
+	if gx, gy := w-(r.X+r.W), h-(r.Y+r.H); gx < pagePad-0.5 || gx > pagePad+0.5 || gy < pagePad-0.5 || gy > pagePad+0.5 {
+		t.Errorf("抽屉离右边 %.1f、底边 %.1f，都应是 %d", gx, gy, pagePad)
+	}
+	tt.SetSize(w, 900)
+	tt.Frame()
+	if r, _ := tt.Find(msgDrawerLabel()); r.H < 400 || r.Y+r.H > 850 {
+		t.Errorf("窗口高时抽屉应只有内容那么高: %+v", r)
+	}
+	if after, ok := tt.Find(head); !ok || after != before {
+		t.Errorf("开了抽屉，列头从 %+v 挪到 %+v", before, after)
 	}
 }
 
@@ -192,5 +204,142 @@ func TestSelectedConnClearedWhenColumnLeaves(t *testing.T) {
 	tt.Frame()
 	if a.selectedConn != "" {
 		t.Errorf("alpha 不在矩阵里了，下钻还开着: %q", a.selectedConn)
+	}
+}
+
+// 本来放得下的矩阵，开了抽屉也不会变得能横向滚：不冒出滚动条。
+func TestDrawerAddsNoScroll(t *testing.T) {
+	a, tt := drawerApp(t)
+	a.requestDrawer("alpha")
+	tt.Frame()
+	head := msgEnvHeaderLabel("alpha", false)
+	before, ok := tt.Find(head)
+	if !ok {
+		t.Fatalf("找不到列头; texts %q", tt.Texts())
+	}
+	tt.Scroll(before.X+20, before.Y+20, 5000, 0)
+	tt.Frame()
+	if after, _ := tt.Find(head); after != before {
+		t.Errorf("矩阵横向滚动了: %+v → %+v", before, after)
+	}
+}
+
+// 点矩阵的空白处关掉抽屉；点抽屉自己不关，点另一个列头换过去，没存的修改
+// 先问。
+func TestClickOutsideClosesDrawer(t *testing.T) {
+	a, tt := drawerApp(t)
+	open := func() ui.Rect {
+		a.requestDrawer("alpha")
+		tt.Frame()
+		d, ok := tt.Find(msgDrawerLabel())
+		if !ok {
+			t.Fatalf("找不到抽屉; texts %q", tt.Texts())
+		}
+		return d
+	}
+	click := func(x, y float32) { tt.ClickAt(x, y); tt.Frame() }
+
+	d := open()
+	click(d.X+d.W/2, d.Y+d.H-5)
+	if a.drawerEnv != "alpha" {
+		t.Error("点抽屉自己的空白处不该关")
+	}
+	click(d.X-60, d.Y+d.H-60)
+	if a.drawerEnv != "" {
+		t.Error("点矩阵的空白处应关掉")
+	}
+
+	open()
+	if err := tt.Click(msgEnvHeaderLabel("beta", false)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.drawerEnv != "beta" {
+		t.Errorf("点另一个列头应换过去: %q", a.drawerEnv)
+	}
+
+	open()
+	conn, ok := tt.Find(msgConnCellLabel("beta", msgNoCheck(), ""))
+	if !ok {
+		t.Fatalf("找不到连接层的格子; texts %q", tt.Texts())
+	}
+	click(conn.X+conn.W/2, conn.Y+conn.H/2)
+	if a.drawerEnv != "" || a.selectedConn != "beta" {
+		t.Errorf("点别的格子应关抽屉、开详情: drawer %q conn %q", a.drawerEnv, a.selectedConn)
+	}
+
+	open()
+	a.envEdit.draft.timeout = "123"
+	tt.Frame()
+	click(d.X-60, d.Y+d.H-60)
+	if a.drawerEnv != "alpha" || !a.delAsk.open {
+		t.Errorf("有没存的修改应先问: drawer %q ask %v", a.drawerEnv, a.delAsk.open)
+	}
+}
+
+// 抽屉从窗口右边滑进来、滑出去；滑出去的是带着内容的抽屉，不是一块空板，
+// 也不再接点击。
+func TestDrawerSlides(t *testing.T) {
+	const w = 1300
+	a, _ := drawerApp(t)
+	tt := ui.NewTester(a.view, w, 900)
+	tt.Frame()
+	left := func() float32 {
+		r, ok := tt.Find(msgDrawerLabel())
+		if !ok {
+			t.Fatalf("找不到抽屉; texts %q", tt.Texts())
+		}
+		return r.X
+	}
+	rest := float32(w - pagePad - drawerWidth)
+
+	a.requestDrawer("alpha")
+	tt.Frame()
+	if x := left(); x < w {
+		t.Errorf("刚打开应在窗口外: x=%.1f", x)
+	}
+	tt.Advance(60 * time.Millisecond)
+	if x := left(); x <= rest || x >= w {
+		t.Errorf("途中应在窗口边和落点之间: x=%.1f", x)
+	}
+	tt.Advance(time.Second)
+	if x := left(); x != rest {
+		t.Errorf("应停在 %.1f: x=%.1f", rest, x)
+	}
+
+	settled := tt.Image()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.drawerEnv != "" {
+		t.Fatal("Esc 应关抽屉")
+	}
+	tt.Advance(40 * time.Millisecond)
+	// 量标题那一块有没有深色的字：空板没有。
+	dark := func(img interface{ RGBAAt(x, y int) color.RGBA }) (n int) {
+		for x := int(rest); x < w; x++ {
+			for y := 55; y < 85; y++ {
+				if p := img.RGBAAt(x, y); p.R < 90 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if was, now := dark(settled), dark(tt.Image()); was == 0 || now == 0 {
+		t.Errorf("滑出去时应带着内容: 深色像素 %d → %d", was, now)
+	}
+	tt.Advance(time.Second)
+	if n := dark(tt.Image()); n != 0 {
+		t.Errorf("滑完应什么都不剩: 深色像素 %d", n)
+	}
+}
+
+// 系统要求减弱动态效果时不滑，直接出现。
+func TestDrawerReduceMotion(t *testing.T) {
+	a, tt := drawerApp(t) // stillTester
+	a.requestDrawer("alpha")
+	tt.Frame()
+	if r, ok := tt.Find(msgDrawerLabel()); !ok || r.X != 1300-pagePad-drawerWidth {
+		t.Errorf("应直接到位: %+v", r)
 	}
 }
