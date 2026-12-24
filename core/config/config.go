@@ -135,6 +135,11 @@ type Config struct {
 	Endpoints    []Endpoint    `yaml:"endpoints,omitempty"`
 	Clients      []Client      `yaml:"clients,omitempty"`
 	Environments []Environment `yaml:"environments"`
+
+	// Source is the bytes of the file it was loaded from or last saved to,
+	// nil when there is none: what the file must still hold when Save
+	// replaces it.
+	Source []byte `yaml:"-"`
 }
 
 // GroupBy is the tag key the matrix groups by.
@@ -241,6 +246,7 @@ func Load(path string) (*Config, error) {
 	if err := validate(&cfg); err != nil {
 		return nil, err
 	}
+	cfg.Source = data
 	return &cfg, nil
 }
 

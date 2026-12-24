@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -183,9 +184,9 @@ func (a *app) reload() {
 	}
 	// 还在拨号的巡检问的是旧文件里的环境：停掉，不让它们堵在旧通道上。
 	a.stopHealthChecks()
-	// workbench.yaml 上次读不出来：重新载入就是人修好了文件来看的，再读一次
-	// （attachConnStore 只在目录变了时读）。
-	if a.conn.loadErr != "" {
+	// 同一个目录，attachConnStore 只在这里叫它时才再读：workbench.yaml 上次读
+	// 不出来（人修好了文件来看的），或者在别处被改过。没变就不动，工作台原样。
+	if a.conn.loadErr != "" || a.lib != nil && lib.WorkbenchErr == nil && !bytes.Equal(a.lib.WorkbenchSource, lib.WorkbenchSource) {
 		a.conn.reread = true
 	}
 	*a = app{

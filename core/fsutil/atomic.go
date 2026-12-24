@@ -2,9 +2,42 @@
 package fsutil
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 )
+
+// ChangedError says the file at Path no longer holds what it was loaded from.
+type ChangedError struct{ Path string }
+
+func (e *ChangedError) Error() string {
+	return fmt.Sprintf("%s 在别处被改过，先重新载入再存，免得盖掉那边的修改", filepath.Base(e.Path))
+}
+
+// Unchanged is nil while the file at path still holds loaded, the bytes it
+// was loaded from — or is not there, when loaded is nil. A *ChangedError
+// says it does not.
+func Unchanged(path string, loaded []byte) error {
+	disk, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if there := err == nil; there != (loaded != nil) || !bytes.Equal(disk, loaded) {
+		return &ChangedError{Path: path}
+	}
+	return nil
+}
+
+// Replace is WriteAtomic over a file that is Unchanged since it was loaded:
+// 数据文件在应用外面也改得到（编辑器、git），整份写回不能盖掉那边的修改。
+func Replace(path string, loaded, data []byte, perm os.FileMode) error {
+	if err := Unchanged(path, loaded); err != nil {
+		return err
+	}
+	return WriteAtomic(path, data, perm)
+}
 
 // WriteAtomic writes data to path through a temporary file in the same
 // directory and a rename: a crash halfway leaves the old file whole. The

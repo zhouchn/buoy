@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
+	"github.com/morn/buoy/core/fsutil"
 	"github.com/morn/buoy/core/mqttx"
 	"github.com/morn/buoy/core/session"
 	"github.com/morn/buoy/core/topic"
@@ -147,7 +149,7 @@ type connState struct {
 	saveErr string
 	// loadedDir is the data directory the connections were read from;
 	// reread asks for that directory to be read again (reload after a read
-	// failed). 不靠清空 loadedDir 来要求重读：它同时是「上一份是真目录」的
+	// failed, or after the file was changed elsewhere). 不靠清空 loadedDir 来要求重读：它同时是「上一份是真目录」的
 	// 记号，清了就把草稿当成演示数据丢掉（review I1）。
 	loadedDir string
 	reread    bool
@@ -932,6 +934,9 @@ func (a *app) workbenchUnwritable() error {
 	if a.lib != nil && a.lib.WorkbenchErr != nil {
 		return errors.New(msgConnectionsLoad(a.lib.WorkbenchErr))
 	}
+	if s := a.conn.store; s != nil {
+		return fsutil.Unchanged(filepath.Join(s.dir, config.WorkbenchFile), s.lib().WorkbenchSource)
+	}
 	return nil
 }
 
@@ -1334,7 +1339,8 @@ type connStore struct {
 }
 
 // attachConnStore points the 连接 page at the open data directory: its saved
-// connections replace the seeded demo ones. Once per directory.
+// connections replace the seeded demo ones. Once per directory, and again
+// when reload asks (reread).
 func (a *app) attachConnStore() {
 	m := &a.conn
 	if a.lib == nil || a.lib.Dir == "" || (m.loadedDir == a.lib.Dir && !m.reread) {
@@ -1381,6 +1387,63 @@ func (a *app) attachConnStore() {
 	if len(m.saved) > 0 {
 		m.sel = m.saved[0].ID
 	}
+	if prev.loadedDir == a.lib.Dir {
+		m.keepSessions(&prev)
+	}
+}
+
+// keepSessions carries prev's sessions over to the connections read again
+// from the same file, for those still in it: 重新载入不断线、不清消息，也不丢
+// 表单里没保存的修改。表单没改过的跟着文件走。
+func (m *connState) keepSessions(prev *connState) {
+	for _, cn := range m.saved {
+		s, i := prev.sessions[cn.ID], prev.savedIndex(cn.ID)
+		if s == nil || i < 0 {
+			continue
+		}
+		if s.form == prev.saved[i] {
+			s.form = cn
+			s.liveForm.Name = cn.Name // 名字不是连接参数，改了不用重连
+		}
+		s.followSubs(prev.savedSubs[cn.ID], m.savedSubs[cn.ID])
+		m.sessions[cn.ID] = s
+	}
+	if m.isSaved(prev.sel) {
+		m.sel = prev.sel
+	}
+}
+
+// followSubs makes the difference between the saved subscriptions old and
+// now in s's own table, and on the broker when it is connected.
+func (s *connSession) followSubs(old, now []config.Subscription) {
+	if s.stream == nil {
+		if !slices.Equal(old, now) {
+			s.wantSubs = slices.Clone(now)
+		}
+		return
+	}
+	for _, sub := range old {
+		if slices.Contains(now, sub) {
+			continue
+		}
+		s.stream.RemoveSub(sub.Topic)
+		if s.subFilter == sub.Topic {
+			s.subFilter = ""
+		}
+		if s.live != nil {
+			s.live.Unsubscribe(sub.Topic)
+		}
+	}
+	for _, sub := range now {
+		if slices.Contains(old, sub) || !s.stream.AddSub(sub.Topic, sub.QoS) {
+			continue
+		}
+		if sub.Paused {
+			s.stream.PauseSub(sub.Topic)
+		} else if s.live != nil {
+			s.live.Subscribe(sub.Topic, sub.QoS)
+		}
+	}
 }
 
 // persist writes the saved connections to the store, if there is one, and
@@ -1395,10 +1458,11 @@ func (m *connState) persist() error {
 	if lib.WorkbenchErr != nil {
 		return errors.New(msgConnectionsLoad(lib.WorkbenchErr))
 	}
-	if err := config.SaveWorkbench(m.store.dir, lib.Cfg, ws); err != nil {
+	source, err := config.SaveWorkbench(m.store.dir, lib.Cfg, ws, lib.WorkbenchSource)
+	if err != nil {
 		return err
 	}
-	lib.Workbench = ws
+	lib.Workbench, lib.WorkbenchSource = ws, source
 	return nil
 }
 

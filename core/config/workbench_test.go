@@ -16,17 +16,17 @@ func TestWorkbenchRoundTrip(t *testing.T) {
 		{ID: "w-2", Name: "生产调试", Client: "ops", Endpoint: "ep-x"},
 	}
 	dir := t.TempDir()
-	if err := SaveWorkbench(dir, cfg, in); err != nil {
+	if _, err := SaveWorkbench(dir, cfg, in, nil); err != nil {
 		t.Fatal(err)
 	}
-	out, err := LoadWorkbench(dir, cfg)
+	out, _, err := LoadWorkbench(dir, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(in, out) {
 		t.Errorf("往返后不等:\n%+v\n%+v", in, out)
 	}
-	if got, err := LoadWorkbench(t.TempDir(), cfg); err != nil || got != nil {
+	if got, _, err := LoadWorkbench(t.TempDir(), cfg); err != nil || got != nil {
 		t.Errorf("没有文件应得 nil, nil: %v %v", got, err)
 	}
 }
@@ -42,12 +42,12 @@ func TestWorkbenchRefs(t *testing.T) {
 		"接入点不存在": {WorkbenchConn{ID: "w", Client: "ops", Endpoint: "ep-zz"}, "ep-zz"},
 		"没有 id":  {WorkbenchConn{Client: "ops", Endpoint: "ep-us"}, "id"},
 	} {
-		err := SaveWorkbench(t.TempDir(), cfg, []WorkbenchConn{c.w})
+		_, err := SaveWorkbench(t.TempDir(), cfg, []WorkbenchConn{c.w}, nil)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: 想要提到 %s，得到 %v", name, c.want, err)
 		}
 	}
-	if err := SaveWorkbench(t.TempDir(), cfg, []WorkbenchConn{{ID: "w", Client: "ops", Endpoint: "ep-us"}, {ID: "w", Client: "ops", Endpoint: "ep-us"}}); err == nil {
+	if _, err := SaveWorkbench(t.TempDir(), cfg, []WorkbenchConn{{ID: "w", Client: "ops", Endpoint: "ep-us"}, {ID: "w", Client: "ops", Endpoint: "ep-us"}}, nil); err == nil {
 		t.Error("重复 id 应报错")
 	}
 }
@@ -75,7 +75,7 @@ func TestWorkbenchSubscriptions(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, WorkbenchFile), []byte(y), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadWorkbench(dir, cfg); err == nil || !strings.Contains(err.Error(), "甲") {
+		if _, _, err := LoadWorkbench(dir, cfg); err == nil || !strings.Contains(err.Error(), "甲") {
 			t.Errorf("%s: 想要点名连接的报错，得到 %v", name, err)
 		}
 	}

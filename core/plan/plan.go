@@ -110,24 +110,25 @@ type plansFile struct {
 //
 // Load does not check that the listed cases and targets exist; it cannot see
 // them. The caller that holds the whole library does that.
-func Load(dir string) ([]Plan, []string, error) {
+//
+// source is the file's bytes, for Save.
+func Load(dir string) (plans []Plan, source []byte, warnings []string, err error) {
 	path := filepath.Join(dir, "plans.yaml")
 
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, errors.New(msgLoadRead(path, err))
+		return nil, nil, nil, errors.New(msgLoadRead(path, err))
 	}
 
 	var f plansFile
 	if err := yaml.Unmarshal(data, &f); err != nil {
-		return nil, nil, errors.New(msgLoadParse(path, err))
+		return nil, nil, nil, errors.New(msgLoadParse(path, err))
 	}
 
 	var out []Plan
-	var warnings []string
 	seen := make(map[string]bool, len(f.Plans))
 	for i, p := range f.Plans {
 		// 空 id 留给内置的「全部」：一个没写 id 的计划会和它撞在零值上，
@@ -143,25 +144,27 @@ func Load(dir string) ([]Plan, []string, error) {
 		seen[p.ID] = true
 		out = append(out, p)
 	}
-	return out, warnings, nil
+	return out, data, warnings, nil
 }
 
 // ---------------------------------------------------------------------------
 // Saving
 // ---------------------------------------------------------------------------
 
-// Save writes plans to dir/plans.yaml, replacing it whole.
+// Save writes plans to dir/plans.yaml, replacing it whole, when the file is
+// still loaded: the source Load or the last Save gave. It returns the file's
+// new source.
 //
 // 先写同目录下的临时文件再改名：写到一半崩了，原来的文件还是完整的。
-func Save(dir string, plans []Plan) error {
+func Save(dir string, plans []Plan, loaded []byte) (source []byte, err error) {
 	data, err := yaml.Marshal(plansFile{Plans: plans})
 	if err != nil {
-		return errors.New(msgSaveFailed(err))
+		return nil, errors.New(msgSaveFailed(err))
 	}
-	if err := fsutil.WriteAtomic(filepath.Join(dir, "plans.yaml"), data, 0o644); err != nil {
-		return errors.New(msgSaveFailed(err))
+	if err := fsutil.Replace(filepath.Join(dir, "plans.yaml"), loaded, data, 0o644); err != nil {
+		return nil, errors.New(msgSaveFailed(err))
 	}
-	return nil
+	return data, nil
 }
 
 // NewID is an ID no plan in plans has: plan-N, N counting up from one past

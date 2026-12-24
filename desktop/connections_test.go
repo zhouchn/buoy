@@ -50,7 +50,7 @@ func TestSavedConnectionPersists(t *testing.T) {
 		t.Fatalf("有数据目录时不该再有演示连接，得到 %d 条", n)
 	}
 	saveNew(t, a, tt, "本机 ws", nil)
-	conns, err := config.LoadWorkbench(a.lib.Dir, a.lib.Cfg)
+	conns, _, err := config.LoadWorkbench(a.lib.Dir, a.lib.Cfg)
 	if err != nil || len(conns) != 1 || conns[0].Name != "本机 ws" || conns[0].Endpoint != "ep-alpha" || conns[0].Client != "" {
 		t.Fatalf("workbench.yaml = %+v, %v", conns, err)
 	}
@@ -122,7 +122,7 @@ func TestRenameSavedConnectionPersists(t *testing.T) {
 	if err := a.conn.rename(s.id, "新名"); err != "" {
 		t.Fatal(err)
 	}
-	conns, _ := config.LoadWorkbench(a.lib.Dir, a.lib.Cfg)
+	conns, _, _ := config.LoadWorkbench(a.lib.Dir, a.lib.Cfg)
 	if len(conns) != 1 || conns[0].Name != "新名" {
 		t.Errorf("改名没写进文件: %+v", conns)
 	}
@@ -247,7 +247,7 @@ func savedOnBroker(t *testing.T, a *app, tt *ui.Tester) *connSession {
 
 func fileSubs(t *testing.T, a *app) []config.Subscription {
 	t.Helper()
-	conns, err := config.LoadWorkbench(a.lib.Dir, a.lib.Cfg)
+	conns, _, err := config.LoadWorkbench(a.lib.Dir, a.lib.Cfg)
 	if err != nil || len(conns) != 1 {
 		t.Fatalf("workbench.yaml = %+v, %v", conns, err)
 	}

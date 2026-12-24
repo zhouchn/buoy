@@ -83,12 +83,13 @@ func (a *app) savePlans(ps []plan.Plan) bool {
 	if !a.plansWritable() {
 		return false
 	}
-	if err := plan.Save(a.lib.Dir, ps); err != nil {
+	source, err := plan.Save(a.lib.Dir, ps, a.lib.PlansSource)
+	if err != nil {
 		a.plans.saveErr = err.Error()
 		return false
 	}
 	a.plans.saveErr = ""
-	a.lib.Plans = ps
+	a.lib.Plans, a.lib.PlansSource = ps, source
 	return true
 }
 

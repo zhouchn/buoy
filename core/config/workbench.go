@@ -114,40 +114,46 @@ type workbenchFile struct {
 }
 
 // LoadWorkbench reads dir/workbench.yaml, checking its references against
-// cfg. No file is no connections.
-func LoadWorkbench(dir string, cfg *Config) ([]WorkbenchConn, error) {
+// cfg. No file is no connections. source is the file's bytes, for
+// SaveWorkbench.
+func LoadWorkbench(dir string, cfg *Config) (ws []WorkbenchConn, source []byte, err error) {
 	path := filepath.Join(dir, WorkbenchFile)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, errors.New(msgWorkbenchRead(path, err))
+		return nil, nil, errors.New(msgWorkbenchRead(path, err))
 	}
 	var f workbenchFile
 	if err := goyaml.Unmarshal(data, &f); err != nil {
-		return nil, errors.New(msgWorkbenchParse(path, err))
+		return nil, nil, errors.New(msgWorkbenchParse(path, err))
 	}
 	if err := checkWorkbench(f.Connections, cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return f.Connections, nil
+	return f.Connections, data, nil
 }
 
 // SaveWorkbench checks ws against cfg and writes them to dir/workbench.yaml
-// whole.
-func SaveWorkbench(dir string, cfg *Config, ws []WorkbenchConn) error {
+// whole, when the file is still loaded: the source LoadWorkbench or the last
+// save gave. It returns the file's new source.
+func SaveWorkbench(dir string, cfg *Config, ws []WorkbenchConn, loaded []byte) (source []byte, err error) {
 	if err := checkWorkbench(ws, cfg); err != nil {
-		return err
+		return nil, err
 	}
 	data, err := goyaml.Marshal(workbenchFile{Connections: ws})
 	if err != nil {
-		return errors.New(msgWorkbenchSave(err))
+		return nil, errors.New(msgWorkbenchSave(err))
 	}
-	if err := fsutil.WriteAtomic(filepath.Join(dir, WorkbenchFile), data, 0o644); err != nil {
-		return errors.New(msgWorkbenchSave(err))
+	err = fsutil.Replace(filepath.Join(dir, WorkbenchFile), loaded, data, 0o644)
+	if changed := (*fsutil.ChangedError)(nil); errors.As(err, &changed) {
+		return nil, err
 	}
-	return nil
+	if err != nil {
+		return nil, errors.New(msgWorkbenchSave(err))
+	}
+	return data, nil
 }
 
 func checkWorkbench(ws []WorkbenchConn, cfg *Config) error {

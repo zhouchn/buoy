@@ -51,9 +51,9 @@ func (c *Config) Clone() *Config {
 }
 
 // Save validates cfg and writes it to dir/ConfigFile whole, in one atomic
-// write: endpoints, clients and environments are never half-saved. The file
-// is the app's storage, not something people edit, so nothing in it is kept
-// but cfg.
+// write: endpoints, clients and environments are never half-saved. Nothing in
+// the file is kept but cfg, so a file that is no longer what cfg came from
+// (cfg.Source) is left alone, with an error; cfg.Source follows the write.
 //
 // 先写同目录下的临时文件再改名：写到一半崩了，原来的文件还是完整的。
 func Save(dir string, cfg *Config) error {
@@ -64,8 +64,13 @@ func Save(dir string, cfg *Config) error {
 	if err != nil {
 		return errors.New(msgSaveFailed(err))
 	}
-	if err := fsutil.WriteAtomic(filepath.Join(dir, ConfigFile), data, 0o600); err != nil {
+	err = fsutil.Replace(filepath.Join(dir, ConfigFile), cfg.Source, data, 0o600)
+	if changed := (*fsutil.ChangedError)(nil); errors.As(err, &changed) {
+		return err
+	}
+	if err != nil {
 		return errors.New(msgSaveFailed(err))
 	}
+	cfg.Source = data
 	return nil
 }

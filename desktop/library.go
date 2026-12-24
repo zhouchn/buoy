@@ -48,6 +48,9 @@ type Library struct {
 	// (see checkPlans). The built-in 全部 is not in this slice; PlanList puts
 	// it in front.
 	Plans []plan.Plan
+	// PlansSource and WorkbenchSource are the bytes those files were loaded
+	// from or last saved as: saving over anything else is refused.
+	PlansSource, WorkbenchSource []byte
 	// PlansErr is why plans.yaml could not be loaded, nil when it loaded or
 	// is missing. While it is set the plans are read-only: saving would
 	// replace the file the user has with what little was loaded.
@@ -145,13 +148,13 @@ func LoadLibrary(dir string) (*Library, []string, error) {
 
 	suites, warnings := loadSuites(dir)
 
-	plans, planWarnings, plansErr := plan.Load(dir)
+	plans, plansSource, planWarnings, plansErr := plan.Load(dir)
 	warnings = append(warnings, planWarnings...)
 	if plansErr != nil {
 		warnings = append(warnings, plansErr.Error())
 	}
 
-	wb, wbErr := config.LoadWorkbench(dir, cfg)
+	wb, wbSource, wbErr := config.LoadWorkbench(dir, cfg)
 	if wbErr != nil {
 		warnings = append(warnings, wbErr.Error())
 	}
@@ -168,7 +171,8 @@ func LoadLibrary(dir string) (*Library, []string, error) {
 	warnings = append(warnings, runWarnings...)
 
 	lib := &Library{Dir: dir, Runs: runs, Cfg: cfg, Suites: suites,
-		Plans: plans, PlansErr: plansErr, Workbench: wb, WorkbenchErr: wbErr,
+		Plans: plans, PlansSource: plansSource, PlansErr: plansErr,
+		Workbench: wb, WorkbenchSource: wbSource, WorkbenchErr: wbErr,
 		Passwords: creds.ClientPasswords{Key: key}, KeyProtected: protected}
 	warnings = append(warnings, lib.checkPlans(plans)...)
 	if err := cfg.ValidateRefs(wb); err != nil {

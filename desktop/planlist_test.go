@@ -50,7 +50,7 @@ func TestSavePlansKeepsUnknownReferences(t *testing.T) {
 	if !a.savePlans(ps) {
 		t.Fatalf("saveErr %q", a.plans.saveErr)
 	}
-	back, _, err := plan.Load(lib.Dir)
+	back, _, _, err := plan.Load(lib.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func planMenuLabels(tt *ui.Tester) []string {
 
 func loadPlans(t *testing.T, a *app) []plan.Plan {
 	t.Helper()
-	ps, _, err := plan.Load(a.lib.Dir)
+	ps, _, _, err := plan.Load(a.lib.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}

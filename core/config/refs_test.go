@@ -149,7 +149,12 @@ func TestValidateRefsWorkbench(t *testing.T) {
 
 // saveParts saves a config of just endpoints and clients.
 func saveParts(dir string, eps []Endpoint, cs []Client) error {
-	return Save(dir, &Config{Endpoints: eps, Clients: cs})
+	cfg, err := LoadDir(dir) // 存第二次时要认得出自己存的上一份
+	if err != nil {
+		return err
+	}
+	cfg.Endpoints, cfg.Clients = eps, cs
+	return Save(dir, cfg)
 }
 
 func loadEndpoints(dir string) ([]Endpoint, error) {

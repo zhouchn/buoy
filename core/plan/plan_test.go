@@ -42,7 +42,7 @@ func TestAllHasEmptyID(t *testing.T) {
 }
 
 func TestLoadMissingFile(t *testing.T) {
-	plans, warnings, err := Load(t.TempDir())
+	plans, _, warnings, err := Load(t.TempDir())
 	if err != nil || len(plans) != 0 || len(warnings) != 0 {
 		t.Errorf("got %v, %v", plans, warnings)
 	}
@@ -59,7 +59,7 @@ plans:
   - id: full
     name: 全量
 `)
-	plans, warnings, err := Load(dir)
+	plans, _, warnings, err := Load(dir)
 	if err != nil || len(warnings) != 0 {
 		t.Fatalf("err %v warnings %v", err, warnings)
 	}
@@ -74,7 +74,7 @@ plans:
 func TestLoadBadYAMLIsAnError(t *testing.T) {
 	dir := t.TempDir()
 	path := write(t, dir, "plans: [ {{{\n")
-	plans, warnings, err := Load(dir)
+	plans, _, warnings, err := Load(dir)
 	if err == nil || !strings.Contains(err.Error(), path) || len(plans) != 0 || len(warnings) != 0 {
 		t.Errorf("plans %v warnings %v err %v", plans, warnings, err)
 	}
@@ -89,7 +89,7 @@ plans:
   - id: a
     name: 第二个 a
 `)
-	plans, warnings, err := Load(dir)
+	plans, _, warnings, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,12 +104,16 @@ plans:
 func TestSaveRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	in := []Plan{{ID: "smoke", Name: "冒烟", Cases: []string{"c1"}, Envs: []string{"alpha"}}, {ID: "full", Name: "全量"}}
-	if err := Save(dir, in); err != nil {
+	written, err := Save(dir, in, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	out, warnings, err := Load(dir)
+	out, source, warnings, err := Load(dir)
 	if err != nil || len(warnings) != 0 {
 		t.Fatalf("err %v warnings %v", err, warnings)
+	}
+	if string(source) != string(written) {
+		t.Errorf("Save 给的 source 和文件不一致")
 	}
 	if !reflect.DeepEqual(out, in) {
 		t.Errorf("got %+v, want %+v", out, in)

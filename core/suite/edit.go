@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -30,9 +29,6 @@ import (
 
 func msgCannotEdit(path string) string {
 	return fmt.Sprintf("%s 的写法没法在这里改，请用文本编辑器改", filepath.Base(path))
-}
-func msgFileChanged(path string) string {
-	return fmt.Sprintf("%s 在别处被改过，先重新载入再存，免得盖掉那边的修改", filepath.Base(path))
 }
 func msgCannotMarshal() string { return "这条消息的内容没法原样写进 YAML" }
 func msgCaseNeedsID() string   { return "用例要有 id" }
@@ -134,15 +130,11 @@ func (s *Suite) WithoutCase(i int) (*Suite, error) {
 // Save writes s to its file, which must still hold what old was loaded
 // from — or not be there, when old was never in a file.
 func (s *Suite) Save(old *Suite) error {
-	disk, err := os.ReadFile(s.Path)
-	switch {
-	case errors.Is(err, os.ErrNotExist) && old.Source == nil:
-	case err != nil && !errors.Is(err, os.ErrNotExist):
-		return errors.New(msgSaveFailed(s.Path, err))
-	case err != nil || old.Source == nil || !bytes.Equal(disk, old.Source):
-		return errors.New(msgFileChanged(s.Path))
+	err := fsutil.Replace(s.Path, old.Source, s.Source, 0o644)
+	if changed := (*fsutil.ChangedError)(nil); errors.As(err, &changed) {
+		return err
 	}
-	if err := fsutil.WriteAtomic(s.Path, s.Source, 0o644); err != nil {
+	if err != nil {
 		return errors.New(msgSaveFailed(s.Path, err))
 	}
 	return nil

@@ -118,7 +118,7 @@ func TestAdhocConnectWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, err := config.LoadWorkbench(a.lib.Dir, cfg)
+	ws, _, err := config.LoadWorkbench(a.lib.Dir, cfg)
 	if err != nil || len(ws) != 1 || len(cfg.Endpoints) != 1 || len(cfg.Clients) != 1 {
 		t.Fatalf("存下的不对: %+v %+v %v", ws, cfg, err)
 	}
@@ -425,24 +425,25 @@ func TestUnreadableWorkbenchStoresNoParts(t *testing.T) {
 	}
 }
 
-// 第二步写失败：条目已入库，重试不重复新建。
-func TestRetryAfterWorkbenchWriteFailed(t *testing.T) {
+// workbench.yaml 写不了：先看出来，条目不入库；修好后再存，只新建一次。
+func TestRetryAfterWorkbenchUnusable(t *testing.T) {
 	a := wbApp(t, wbCfg())
 	s := a.conn.cur()
 	typeAddr(a, s, "lab", "1883")
 	block := filepath.Join(a.lib.Dir, config.WorkbenchFile)
-	if err := os.MkdirAll(filepath.Join(block, "x"), 0o755); err != nil { // 目录占着文件名：改名写不进去
+	if err := os.MkdirAll(filepath.Join(block, "x"), 0o755); err != nil { // 目录占着文件名
 		t.Fatal(err)
 	}
 	a.saveConn()
 	a.saveConn()
-	if s.formErr == "" || len(a.lib.Cfg.Endpoints) != 3 || a.partsEdited(s.form) {
+	if s.formErr == "" || len(a.lib.Cfg.Endpoints) != 2 {
 		t.Fatalf("第一次: err=%q endpoints=%d", s.formErr, len(a.lib.Cfg.Endpoints))
 	}
 	if err := os.RemoveAll(block); err != nil {
 		t.Fatal(err)
 	}
 	s = a.conn.cur()
+	a.saveConn() // 问新接入点的名字
 	a.saveConn()
 	if s.formErr != "" || len(a.lib.Cfg.Endpoints) != 3 || len(a.conn.saved) != 1 {
 		t.Errorf("重试: err=%q endpoints=%d saved=%d", s.formErr, len(a.lib.Cfg.Endpoints), len(a.conn.saved))
