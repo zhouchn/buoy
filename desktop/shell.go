@@ -35,6 +35,7 @@ func (a *app) view(c *ui.Context) {
 	a.drainRun()
 	a.drainHealth()
 	a.drainProbe()
+	a.drainFilePick()
 	// 连接页的会话在各自的 goroutine 里收发；它们报的事在这里折进界面。
 	// invalidate 每帧存一份：会话从后台调它，不能去读这里正在改写的
 	// a.services。

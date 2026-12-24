@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	goyaml "github.com/goccy/go-yaml"
 
 	"github.com/morn/buoy/core/config"
+	"github.com/morn/buoy/core/mqttx"
 )
 
 // fullConnect is the connect params of connect_full.yaml, every group and
@@ -205,7 +207,7 @@ func TestConnectFormDefaultsSitInTheirInputs(t *testing.T) {
 	}, 900, 3000)
 	// 框里的淡字测不到（Tester 只给画出来的字），测的是框外：说明在，单位后面
 	// 不再跟着默认值。淡字的写法由 TestMsgDefault 守。
-	if !tt.HasText(msgCertPathNote()) {
+	if !tt.HasText(msgCertWhen()) {
 		t.Errorf("证书路径的说明不见了; texts %q", tt.Texts())
 	}
 	for _, unit := range []string{"秒", "字节"} {
@@ -229,5 +231,145 @@ func TestMsgDefault(t *testing.T) {
 		if got := msgDefault(in); got != want {
 			t.Errorf("msgDefault(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// certForm is a form over *d with the certificate group open.
+func certForm(a *app, d *connDraft, disabled *bool) *ui.Tester {
+	open := groupTLS
+	return ui.NewTester(func(c *ui.Context) {
+		a.drainFilePick()
+		cf := a.connectForm(c, "t", d, &open, *disabled, "")
+		cf.address()
+		cf.advanced()
+	}, 640, 440)
+}
+
+func certDraft() connDraft {
+	return draftOfConnect(config.ConnectParams{Transport: config.TransportMQTTS, Host: "h", Port: 1, Protocol: "5"})
+}
+
+// dropOn drops paths on the file field labelled label.
+func dropOn(t *testing.T, tt *ui.Tester, label string, paths ...string) {
+	t.Helper()
+	tt.Frame()
+	at, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("没有 %q: %q", label, tt.Texts())
+	}
+	tt.DropFiles(at.X+connLabelW+200, at.Y+at.H/2, paths...)
+	tt.Frame()
+}
+
+// 拖进来就选上，个人目录下的写成 ~/，拖给哪一项就只改哪一项。
+func TestDroppedFileFillsPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	a, d, disabled := &app{}, certDraft(), false
+	tt := certForm(a, &d, &disabled)
+	tt.Frame()
+	shoot(t, tt, "cert-empty")
+	d.certFile = "/old.crt"
+	dropOn(t, tt, msgClientCert(), filepath.Join(home, "certs", "client.crt"))
+	dropOn(t, tt, msgClientKey(), "/etc/buoy/client.key")
+	dropOn(t, tt, msgCACert(), home+"-other/ca.pem")
+	if d.certFile != "~/certs/client.crt" || d.keyFile != "/etc/buoy/client.key" || d.caFile != home+"-other/ca.pem" {
+		t.Errorf("证书 %q 私钥 %q CA %q", d.certFile, d.keyFile, d.caFile)
+	}
+	if !tt.HasText("client.crt") || !tt.HasText("~/certs") {
+		t.Errorf("应分开写文件名和所在目录: %q", tt.Texts())
+	}
+	disabled = true
+	dropOn(t, tt, msgClientKey(), "/x.key")
+	if d.keyFile != "/etc/buoy/client.key" {
+		t.Errorf("连接中不能改，却成了 %q", d.keyFile)
+	}
+}
+
+// 点「选择文件…」：系统对话框选的填进点的那一项；取消什么都不改；「移除」清空。
+func TestChooseFile(t *testing.T) {
+	a, d, disabled := &app{}, certDraft(), false
+	answer := ""
+	was := openFileDialog
+	openFileDialog = func(string) (string, error) { return answer, nil }
+	t.Cleanup(func() { openFileDialog = was })
+	tt := certForm(a, &d, &disabled)
+	choose := func(button string) {
+		t.Helper()
+		tt.Frame()
+		if err := tt.Click(button); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, tt, func() bool { return a.filePick.ch == nil })
+		tt.Frame()
+	}
+	choose(msgChooseFileFor(msgClientKey()))
+	if d.keyFile != "" {
+		t.Errorf("取消却填了 %q", d.keyFile)
+	}
+	answer = "/k/client.key"
+	choose(msgChooseFileFor(msgClientKey()))
+	if d.keyFile != answer || d.certFile != "" || d.caFile != "" {
+		t.Fatalf("证书 %q 私钥 %q CA %q", d.certFile, d.keyFile, d.caFile)
+	}
+	answer = "/k/other.key"
+	choose(msgReplaceFile(msgClientKey()))
+	if d.keyFile != answer {
+		t.Errorf("更换后是 %q", d.keyFile)
+	}
+	if err := tt.Click(msgRemoveFile(msgClientKey())); err != nil {
+		t.Fatal(err)
+	}
+	if d.keyFile != "" {
+		t.Errorf("移除后还是 %q", d.keyFile)
+	}
+}
+
+// 对话框开着时那一项不见了（切了页）：选的不能留着，等它再出现时填进去。
+func TestLateFilePickIsDropped(t *testing.T) {
+	a := &app{}
+	a.filePick.ch = make(chan string, 1)
+	a.filePick.key = "t-key"
+	a.filePick.ch <- "/late.key"
+	a.drainFilePick() // 这一帧没有画那一项
+	a.drainFilePick()
+	if _, ok := a.takeFilePick("t-key"); ok {
+		t.Error("过期的选择还在")
+	}
+}
+
+// 选错了当场说，不等连接时才报错。
+func TestFileFieldSaysWhatIsWrong(t *testing.T) {
+	dir := t.TempDir()
+	cert := filepath.Join(dir, "client.crt")
+	if err := os.WriteFile(cert, []byte("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, d, disabled := &app{}, certDraft(), false
+	d.certFile = cert
+	d.keyFile = filepath.Join(dir, "gone.key")
+	tt := certForm(a, &d, &disabled)
+	tt.Frame()
+	shoot(t, tt, "cert-wrong")
+	// 目录再长也先让文件名写全。
+	alone := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Children(func() { ui.Text(c, "gone.key").FontSize(a.t().Text.Body).PaddingX(4) })
+	}, 640, 40)
+	alone.Frame()
+	full, _ := alone.Find("gone.key")
+	if name, _ := tt.Find("gone.key"); name.W < full.W-0.01 {
+		t.Errorf("文件名被截成 %v 宽，写全要 %v", name.W, full.W)
+	}
+	want := mqttx.CheckTLSFiles(config.TLSParams{CertFile: d.certFile, KeyFile: d.keyFile})
+	if want.Cert == "" || want.Key == "" || !tt.HasText(want.Cert) || !tt.HasText(want.Key) {
+		t.Errorf("%+v 没写出来: %q", want, tt.Texts())
+	}
+	// 文件在外面补上了：下一帧就不再说找不到。
+	if err := os.WriteFile(d.keyFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText(want.Key) {
+		t.Error("文件已经在了，还说找不到")
 	}
 }

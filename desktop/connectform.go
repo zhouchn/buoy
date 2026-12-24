@@ -20,7 +20,6 @@ import (
 func msgBadNumber(label string) string {
 	return fmt.Sprintf("%s 要是不小于 0 的整数，或者留空", label)
 }
-func msgCertPathNote() string { return "证书和私钥写绝对路径，或 ~/ 开头" }
 
 // msgDefault is the faint text in an input left empty: what it then is.
 // 一律写在框里、一律「默认 …」：框里的淡字本来就是「不填会怎样」，不用再说
@@ -423,7 +422,6 @@ func (f connectForm) rows() formRows {
 func (f connectForm) address() {
 	a, c, d, k, outline, disabled := f.a, f.c, f.d, f.k, f.outline, f.disabled
 	t := c.Theme()
-	rows := f.rows()
 	ws := connTransports[d.transport] == config.TransportWS || connTransports[d.transport] == config.TransportWSS
 	secure := connTransports[d.transport] == config.TransportMQTTS || connTransports[d.transport] == config.TransportWSS
 	a.connRow(c, "传输", func() {
@@ -452,7 +450,8 @@ func (f connectForm) address() {
 		})
 	}
 	if secure {
-		rows.text(k("ca"), "CA 证书", &d.caFile, msgDefault("系统信任链"), "tlsOptions.caFile")
+		bad := a.checkTLSFiles(config.TLSParams{CAFile: d.caFile})
+		f.file("ca", msgCACert(), &d.caFile, msgCAEmpty(), bad.CA, "tlsOptions.caFile")
 		a.connRow(c, "", func() {
 			ui.Checkbox(k("insecure"), &d.insecure, "跳过证书校验（只用于自签名的测试环境）").Disabled(disabled)
 		})
@@ -512,10 +511,10 @@ func (f connectForm) group(g connGroup) {
 	v5 := envProtocols[d.protocol] == "5"
 	switch g {
 	case groupTLS:
-		rows.text(k("cert"), "客户端证书", &d.certFile, "双向认证时填", "tlsOptions.certFile")
-		rows.text(k("key"), "客户端私钥", &d.keyFile, "", "tlsOptions.keyFile")
-		// 格式说明不是默认值，不进框：两个文件都一样，写一次。
-		rows.note(msgCertPathNote())
+		rows.note(msgCertWhen())
+		bad := a.checkTLSFiles(config.TLSParams{CertFile: d.certFile, KeyFile: d.keyFile})
+		f.file("cert", msgClientCert(), &d.certFile, ".crt、.pem", bad.Cert, "tlsOptions.certFile")
+		f.file("key", msgClientKey(), &d.keyFile, ".key、.pem", bad.Key, "tlsOptions.keyFile")
 	case groupSession:
 		clean := "Clean Session"
 		if v5 {

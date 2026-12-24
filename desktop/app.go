@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/morn/buoy/core/config"
 	"github.com/morn/buoy/core/engine"
 	"github.com/morn/buoy/core/plan"
 	"github.com/morn/buoy/core/suite"
@@ -122,6 +123,11 @@ type app struct {
 	delAsk deleteAsk
 	// catalog is the 客户端 page.
 	catalog catalogState
+
+	// filePick is the open file dialog, tlsChecks what the certificate files
+	// chosen were last found to be (filefield.go).
+	filePick  filePicking
+	tlsChecks map[config.TLSParams]tlsCheck
 
 	// tok is this frame's resolved visual decisions: the type scale, the
 	// panel color and the verdict colors. view installs it before building

@@ -29,7 +29,7 @@ func tlsConfig(p config.ConnectParams) (*tls.Config, error) {
 	}
 	cfg.InsecureSkipVerify = t.Insecure
 	if t.CAFile != "" {
-		path := expandHome(t.CAFile)
+		path := ExpandHome(t.CAFile)
 		pem, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("%s", msgTLSFile("caFile", t.CAFile, err))
@@ -44,7 +44,7 @@ func tlsConfig(p config.ConnectParams) (*tls.Config, error) {
 		cfg.RootCAs = pool
 	}
 	if t.CertFile != "" || t.KeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(expandHome(t.CertFile), expandHome(t.KeyFile))
+		cert, err := tls.LoadX509KeyPair(ExpandHome(t.CertFile), ExpandHome(t.KeyFile))
 		if err != nil {
 			return nil, fmt.Errorf("%s", msgTLSFile("certFile / keyFile", t.CertFile+" / "+t.KeyFile, err))
 		}
@@ -53,8 +53,8 @@ func tlsConfig(p config.ConnectParams) (*tls.Config, error) {
 	return cfg, nil
 }
 
-// expandHome turns a leading ~/ into the home directory.
-func expandHome(path string) string {
+// ExpandHome turns a leading ~/ into the home directory.
+func ExpandHome(path string) string {
 	if rest, ok := strings.CutPrefix(path, "~/"); ok {
 		if home, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(home, rest)
