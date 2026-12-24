@@ -52,12 +52,12 @@ func ComboInput(c *ui.Context, tok *theme.Tokens, m *MenuState, key string, valu
 		if len(spec.Items) == 0 {
 			return
 		}
-		in.PaddingEnd(tok.Control.Icon + 2*comboInset)
+		in.PaddingEnd(tok.Control.Icon + 2*endInset)
 		// 开着时点回框里打字：框属于锚点，点它不算点在菜单外面，得自己收。
 		if m.Shows(key) && m.focused && in.Focused() {
 			m.Close()
 		}
-		ui.Row(c).Absolute().Right(comboInset).Top(0).Bottom(0).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Absolute().Right(endInset).Top(0).Bottom(0).AlignItems(ui.Center).Children(func() {
 			b := QuietButton(c.Key(key), tok, spec.Title).Padding(0).Size(tok.Control.Icon, tok.Control.Icon).
 				Center().Tooltip(spec.Title).Role(ui.RoleMenuButton).Expanded(m.Shows(key))
 			b.Children(func() { ui.Icon(c, ChevronIcon).Size(10, 10).TextColor(tok.UI.TextMuted) })
@@ -70,5 +70,33 @@ func ComboInput(c *ui.Context, tok *theme.Tokens, m *MenuState, key string, valu
 	return in
 }
 
-// comboInset is how far the arrow sits from the input's edge and its text.
-const comboInset float32 = 6
+// endInset is how far a button inside an input sits from the input's edge and its text.
+const endInset float32 = 6
+
+// PasswordInput is a TextInput that hides its text unless *shown, with the
+// eye that turns it inside its end; eye false leaves the eye out: 空框没有
+// 东西可看。It returns the input, for its Label and Placeholder; it takes the
+// row's free width up to maxW.
+func PasswordInput(c *ui.Context, tok *theme.Tokens, key string, value *string, shown *bool, eye bool, maxW float32) ui.Element {
+	var in ui.Element
+	ui.Row(c.Key(key + "-box")).Grow(1).MinWidth(0).MaxWidth(maxW).Children(func() {
+		in = TextInput(c.Key(key), tok, value).Grow(1).MinWidth(0)
+		if !*shown {
+			in.Password()
+		}
+		if !eye {
+			return
+		}
+		in.PaddingEnd(tok.Control.Icon + 2*endInset)
+		label, icon := "显示密码", EyeIcon
+		if *shown {
+			label, icon = "隐藏密码", EyeOffIcon
+		}
+		ui.Row(c).Absolute().Right(endInset).Top(0).Bottom(0).AlignItems(ui.Center).Children(func() {
+			if IconButton(c.Key(key+"-eye"), tok, label, icon).Clicked() {
+				*shown = !*shown
+			}
+		})
+	})
+	return in
+}

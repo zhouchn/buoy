@@ -110,7 +110,7 @@ func Chip(tok *theme.Tokens, b ui.Element, on bool) ui.Element {
 // ChevronIcon is the small 「⌄」 of a dropdown; CheckIcon the ✓ of a
 // checked menu item; CloseIcon the × that removes or closes; MoreIcon the
 // 「⋯」 of a row's menu; ListIcon the lines of how a list is shown (分组); PlusIcon the + that adds; CopyIcon the two sheets
-// of 复制; EditIcon the pencil of 编辑; BellIcon / BellOffIcon a subscription on / paused.
+// of 复制; EditIcon the pencil of 编辑; EyeIcon / EyeOffIcon show / hide a password; BellIcon / BellOffIcon a subscription on / paused.
 var (
 	ChevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10">
 <path d="M2 3.5 L5 6.5 L8 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
@@ -140,6 +140,15 @@ var (
 <path d="M4 11.5V7.2a4 4 0 0 1 8 0v4.3l1 1H3l1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
 <path d="M6.6 14a1.5 1.5 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
 <path d="M2.5 2.5l11 11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+</svg>`))
+	EyeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+<circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.2"/>
+</svg>`))
+	EyeOffIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+<circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.2"/>
+<line x1="2.5" y1="13.5" x2="13.5" y2="2.5" stroke="currentColor" stroke-width="1.2"/>
 </svg>`))
 	EditIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
 <path d="M3 13l.6-2.8 7.2-7.2a1.4 1.4 0 0 1 2.2 2.2L5.8 12.4 3 13zM9.6 4.2l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>

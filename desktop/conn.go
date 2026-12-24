@@ -172,11 +172,9 @@ type connSession struct {
 	// the sidebar.
 	form, initForm connParams
 	// typedEp and typedCl are what 临时填写 held when a saved entry was
-	// picked in its place; pwFocus is whether the password field had the
-	// focus the frame before; groups is which folded groups are open.
+	// picked in its place; group is which folded group is open.
 	typedEp epEdit
 	typedCl clEdit
-	pwFocus bool
 	group   connGroup
 	// parts is the names for the entries saving makes.
 	parts partNames

@@ -133,7 +133,7 @@ func (a *app) openClient(id string) {
 		e.tags = append(e.tags, tagRow{k, cl.Tags[k]})
 	}
 	e.keepOrig()
-	a.catalog.selClient, a.catalog.cl = id, e
+	a.catalog.selClient, a.catalog.cl, a.pwView = id, e, pwView{}
 	a.editEndpoint(endpointEditing{})
 }
 
@@ -245,15 +245,18 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 		f := a.connectForm(c, key, &e.d, &e.group, false, e.errField)
 		f.identity()
 		a.connRow(c, msgPassword(), func() {
-			ph := ""
-			if e.of != "" {
-				cl, _ := a.lib.Cfg.Client(e.of)
-				ph = a.passwordState(cl).String()
-				if ph != pwNone.String() {
-					ph += "，" + msgPasswordKeep()
+			p := pwInput{key: key + "-pw", of: e.of, disabled: e.clearPW}
+			if cl, ok := a.lib.Cfg.Client(e.of); ok {
+				state := a.passwordState(cl)
+				p.hint = state.String()
+				if state != pwNone {
+					p.hint += "，" + msgPasswordKeep()
+				}
+				if state == pwSet && !e.clearPW {
+					p.saved = &cl
 				}
 			}
-			widget.TextInput(c.Key(key+"-pw"), a.t(), &e.pw).Password().Grow(1).MinWidth(0).MaxWidth(connFieldW).Placeholder(ph).Label(msgPassword()).Disabled(e.clearPW)
+			a.passwordInput(c, p, &e.pw)
 			if e.sealed != "" {
 				ui.Checkbox(c.Key(key+"-pwclear"), &e.clearPW, msgPasswordClear())
 			}
@@ -351,6 +354,7 @@ func (a *app) saveClient() bool {
 		return false
 	}
 	e.of, e.role, e.sealed, e.pw, e.clearPW = cl.ID, cl.Role, cl.Password, "", false
+	a.pwView = pwView{} // 存好了就收起来
 	e.keepOrig()
 	e.saved = true
 	a.catalog.selClient = cl.ID

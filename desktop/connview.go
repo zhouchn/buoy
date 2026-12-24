@@ -142,10 +142,6 @@ func msgWbNotAllowed() string          { return "这个客户端不允许连接�
 // connFormW is how wide the form is: 卡片、按钮行、起名的面板都是这个宽。
 const connFormW = 640
 
-// passMask is what a saved password shows as: the same row of dots, however
-// long the password is.
-const passMask = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
-
 // hasEndpoint reports whether cn says where to connect to at all.
 func (a *app) hasEndpoint(cn connParams) bool {
 	return cn.Endpoint != "" || strings.TrimSpace(cn.ep.d.host) != ""
@@ -302,7 +298,7 @@ func (a *app) passwordHint(cn connParams) string {
 }
 
 // passwordRow is the client's password. A saved client's shows as a row of
-// dots until one is typed in its place; 清除密码 goes without.
+// dots until shown or one is typed in its place; 清除密码 goes without.
 func (a *app) passwordRow(c *ui.Context, m *connSession, src config.Client, busy bool) {
 	e := &m.form.cl
 	state := pwNone
@@ -312,23 +308,13 @@ func (a *app) passwordRow(c *ui.Context, m *connSession, src config.Client, busy
 	// 没有用户名就不会发密码：不摆一排圆点装作会发。
 	kept := state == pwSet && !e.pwTyped && strings.TrimSpace(a.clDraft(m.form).username) != ""
 	a.connRow(c, msgPassword(), func() {
-		value := e.pw
-		if kept && !m.pwFocus {
-			value = passMask
+		p := pwInput{key: "wb-pw-" + m.id, of: m.form.Client, dots: true, hint: a.passwordHint(m.form), disabled: busy}
+		if kept {
+			p.saved = &src
 		}
-		before := value
-		in := widget.TextInput(c.Key("wb-pw-"+m.id), a.t(), &value).Password().Grow(1).MinWidth(0).MaxWidth(connFieldW).
-			Placeholder(a.passwordHint(m.form)).Label(msgPassword()).Disabled(busy)
-		m.pwFocus = in.Focused()
-		if value != before {
-			// 圆点只是「有密码」的样子，不是密码的一部分。
-			if before == passMask {
-				value = strings.ReplaceAll(value, "\u2022", "")
-			}
-			if before != passMask || value != "" {
-				// 原来就没有密码，打了又删干净：没改。
-				e.pwTyped, e.pw = value != "" || state != pwNone, value
-			}
+		if a.passwordInput(c, p, &e.pw) {
+			// 原来就没有密码，打了又删干净：没改。
+			e.pwTyped = e.pw != "" || state != pwNone
 		}
 		if kept && widget.TextButton(c.Key("wb-pw-clear"), a.t(), msgPasswordClear()).MarginEnd(-a.t().Control.Quiet.X).Disabled(busy).Clicked() {
 			e.pwTyped, e.pw = true, ""
@@ -462,18 +448,6 @@ func randomClientID() string {
 	_, _ = rand.Read(b[:])
 	return "buoy-" + hex.EncodeToString(b[:])
 }
-
-// eyeIcon and eyeOffIcon are the password field's 显示 / 隐藏 glyphs.
-var eyeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
-<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-<circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.2"/>
-</svg>`))
-
-var eyeOffIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
-<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-<circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.2"/>
-<line x1="2.5" y1="13.5" x2="13.5" y2="2.5" stroke="currentColor" stroke-width="1.2"/>
-</svg>`))
 
 // sessionView is the page while connected, or after the connection dropped:
 // the status line, the subscriptions, the stream with the selected message's

@@ -543,7 +543,7 @@ func (a *app) typeClient(s *connSession) {
 }
 
 // restoreClient takes back the changes to the saved client.
-func (a *app) restoreClient(s *connSession) { s.form.cl = clEdit{} }
+func (a *app) restoreClient(s *connSession) { s.form.cl, a.pwView = clEdit{}, pwView{} }
 
 // pickEndpoint picks endpoint id, its form as it is saved.
 func (a *app) pickEndpoint(s *connSession, id string) {

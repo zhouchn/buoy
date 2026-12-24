@@ -869,3 +869,110 @@ func TestDeletedBlankClientLeavesBlank(t *testing.T) {
 		t.Errorf("form = %+v", s.form)
 	}
 }
+
+// 眼睛能看保存的密码：看不算改动；接着改就是在原密码上改；删空了不会又冒出来。
+func TestShowSavedPassword(t *testing.T) {
+	a := wbPwApp(t)
+	s := a.conn.cur()
+	a.pickClient(s, "dev")
+	a.pickEndpoint(s, "ep-us")
+	tt := wbTester(a)
+	tt.Frame()
+	shoot(t, tt, "pw-hidden")
+	clickEye(t, tt, "显示密码")
+	if got := pwText(t, tt); got != "old-secret" {
+		t.Fatalf("显示的是 %q", got)
+	}
+	if a.partsEdited(s.form) {
+		t.Error("只是看一眼不算改动")
+	}
+	shoot(t, tt, "pw-shown")
+	clickEye(t, tt, "隐藏密码")
+	if a.pwView.shown || a.partsEdited(s.form) {
+		t.Error("再点一下应收起来，也不算改动")
+	}
+
+	clickEye(t, tt, "显示密码")
+	clickInput(t, tt, msgPassword())
+	tt.Key(0, ui.KeyEnd)
+	tt.Type("2")
+	tt.Frame()
+	if o := mustOptions(t, a, s); o.Password != "old-secret2" {
+		t.Errorf("应在原密码上接着改: %q", o.Password)
+	}
+	a.restoreClient(s)
+	tt.Frame()
+	if a.pwView.shown {
+		t.Error("还原后应收起来")
+	}
+
+	clickEye(t, tt, "显示密码")
+	a.pickClient(s, "us-only")
+	tt.Frame()
+	a.pickClient(s, "dev")
+	tt.Frame()
+	if a.pwView.shown {
+		t.Error("换过客户端应收起来")
+	}
+}
+
+// 客户端页也能看；删空等于没改，框就空着；没密码的没有眼睛；换页回来是收着的。
+func TestShowSavedPasswordInCatalog(t *testing.T) {
+	a := wbPwApp(t)
+	a.showClient("dev")
+	tt := ui.NewTester(a.view, 1200, 1200)
+	tt.Frame()
+	clickEye(t, tt, "显示密码")
+	if got := pwText(t, tt); got != "old-secret" {
+		t.Fatalf("显示的是 %q", got)
+	}
+	if a.catalog.cl.changed() {
+		t.Error("只是看一眼不算改动")
+	}
+	shoot(t, tt, "pw-catalog-shown")
+	clickInput(t, tt, msgPassword())
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	if got := pwText(t, tt); got != "" || a.catalog.cl.changed() {
+		t.Errorf("删空后框里是 %q，changed=%v", got, a.catalog.cl.changed())
+	}
+	tt.Type("n3w")
+	tt.Frame()
+	if a.catalog.cl.pw != "n3w" {
+		t.Errorf("接着输的是新密码: %q", a.catalog.cl.pw)
+	}
+
+	a.section = "connect"
+	tt.Frame()
+	a.section = "catalog"
+	tt.Frame()
+	if a.pwView.shown {
+		t.Error("换页回来应收着")
+	}
+	a.openClient("us-only")
+	tt.Frame()
+	if _, ok := tt.Find("显示密码"); ok {
+		t.Error("没密码的客户端不该有眼睛")
+	}
+}
+
+// clickEye clicks the password field's eye, labeled label.
+func clickEye(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+}
+
+// pwText is what the password field shows, by copying it out.
+func pwText(t *testing.T, tt *ui.Tester) string {
+	t.Helper()
+	clickInput(t, tt, msgPassword())
+	tt.SetClipboard("")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(ui.Cmd, ui.KeyC)
+	tt.Frame()
+	return tt.Clipboard()
+}

@@ -31,6 +31,7 @@ func (a *app) view(c *ui.Context) {
 	a.tok = theme.Apply(c)
 	// 把后台运行这一帧产出的格子折进模型，再构建界面。折叠发生在 UI 线程上，
 	// 所以视图读 a.cells 时不会和引擎的 goroutine 撞上。
+	a.pwView.frame()
 	a.drainRun()
 	a.drainHealth()
 	a.drainProbe()

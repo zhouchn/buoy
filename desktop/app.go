@@ -126,6 +126,8 @@ type app struct {
 	envEdit envEditing
 	// delAsk is the delete waiting for a yes, whichever page asked it.
 	delAsk deleteAsk
+	// pwView is the password field on screen (passwords.go).
+	pwView pwView
 	// catalog is the 客户端 page.
 	catalog catalogState
 
