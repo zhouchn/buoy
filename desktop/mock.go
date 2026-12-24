@@ -166,7 +166,7 @@ func (a *app) mockPickHint(c *ui.Context, text string) {
 func (a *app) mockCasesView(c *ui.Context) {
 	a.mock.ensure()
 	mc, ok := mockFindCase(a.mock.caseSel)
-	ui.Column(c).Fill().Gap(10).Children(func() {
+	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Padding(0, pagePad, pagePad, 0).Gap(10).Children(func() {
 		a.mockBanner(c)
 		if !ok {
 			a.mockPickHint(c, "选一条用例")

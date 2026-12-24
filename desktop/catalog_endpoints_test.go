@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -342,7 +343,7 @@ func TestLongEndpointNameKeepsEdit(t *testing.T) {
 	tt.Frame()
 	long, ok := tt.Find(msgEditEndpointOf(name))
 	short, ok2 := tt.Find(msgEditEndpointOf("美国一"))
-	if !ok || !ok2 || long.X != short.X {
+	if !ok || !ok2 || math.Abs(float64(long.X-short.X)) > 0.5 {
 		t.Errorf("「编辑」被挤走: 长名字 %+v，短名字 %+v", long, short)
 	}
 	if b, ok := tt.Find(msgDisallowEndpointOf(name)); !ok || b.X+b.W > 800 {

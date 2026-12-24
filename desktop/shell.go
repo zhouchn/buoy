@@ -66,7 +66,9 @@ func (a *app) view(c *ui.Context) {
 				// 抽屉在内边距外面：贴着窗口右缘和底边，是窗口的一侧，不是内容
 				// 里的一张卡片（spec §4.2）。
 				ui.Row(c).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Padding(16).Children(func() {
+					// 右边和底边的留白不在这里，由各页自己留：整页滚动的页面要把它
+					// 放进滚动区里（pageScroll），滚动条才挨着窗口边。
+					ui.Column(c).Grow(1).MinWidth(0).Padding(pagePad, 0, 0, pagePad).Children(func() {
 						a.main(c)
 					})
 					if a.section == "reports" {
@@ -104,6 +106,21 @@ func (a *app) view(c *ui.Context) {
 		a.sidebarToggle(c)
 	})
 	a.deleteAskDialog(c)
+}
+
+// pagePad is the space between a page's content and the edges of the
+// content area.
+const pagePad = 16
+
+// pageScroll is the scroll container of a page: it reaches the right and
+// bottom edges of the content area, its scroll bar against the window's
+// edge, and keeps pagePad inside, around what scrolls. It takes what is left
+// of the column it is in.
+//
+// 用 Grow 而不是 Fill：百分比的宽高算的是内容盒，内边距加在外面，会比父
+// 容器大一圈。
+func pageScroll(c *ui.Context) ui.Element {
+	return ui.Scroll(c).Grow(1).MinWidth(0).MinHeight(0).Padding(0, pagePad, pagePad, 0)
 }
 
 // card gives an element the look of a block laid on the page: 卡片的面、
@@ -363,7 +380,7 @@ func (a *app) main(c *ui.Context) {
 	// 载入警告自成一块，和下面的页标题隔开：原先一行行直接贴在标题上方，
 	// 读起来像标题的一部分。
 	if len(a.warnings) > 0 {
-		ui.Column(c).Gap(2).Margin(0, 0, 12, 0).Children(func() {
+		ui.Column(c).Gap(2).Margin(0, pagePad, 12, 0).Children(func() {
 			for _, w := range a.warnings {
 				ui.Text(c, w).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
 			}

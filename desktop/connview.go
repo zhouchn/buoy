@@ -24,7 +24,11 @@ func (a *app) connectPage(c *ui.Context) {
 	//
 	// 根节点按连接 ID 挂 key：几条连接用的是同一套控件，不分开的话光标、
 	// 撤销记录、折叠的动画、消息列表的滚动位置会从一条连接串到另一条。
-	ui.Column(c.Key("conn-" + m.id)).Fill().MinWidth(0).Gap(10).Children(func() {
+	page := ui.Column(c.Key("conn-" + m.id)).Grow(1).MinWidth(0).MinHeight(0).Gap(10)
+	if m.showsSession() {
+		page.Padding(0, pagePad, pagePad, 0)
+	}
+	page.Children(func() {
 		if m.showsSession() {
 			a.saveEnvPanel(c, m)
 			a.sessionView(c)
@@ -49,7 +53,7 @@ func (a *app) connForm(c *ui.Context) {
 	editing := m.editing && m.hasSession()
 	why := a.connMissing(m.form)
 
-	ui.Scroll(c).Fill().Children(func() {
+	pageScroll(c).Children(func() {
 		ui.Column(c).MaxWidth(connFormW).Gap(12).Children(func() {
 			for _, e := range []string{a.conn.loadErr, a.conn.saveErr} {
 				if e != "" {

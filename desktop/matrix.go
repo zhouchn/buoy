@@ -277,41 +277,51 @@ func (a *app) matrixView(c *ui.Context) {
 		a.selectedConn = ""
 	}
 
-	ui.Column(c).Fill().Gap(8).Children(func() {
-		a.summaryBar(c, rep)
-		a.pickBar(c)
-		if !rep.Live {
-			a.mockBanner(c)
-		}
+	noEnvs := a.lib != nil && a.lib.Cfg != nil && len(a.lib.Cfg.Environments) == 0
+	// 环境和用例都没有：只剩那句邀请。已经写了用例的，行照样列出来：人要
+	// 看得到用例载入了（原有规则）。
+	blank := noEnvs && len(m.Rows) == 0
 
-		// 一个环境都没有：这一屏的问题「各环境怎么样」无从谈起，先把人领去
-		// 建第一个（spec §5.8）。
-		if a.lib != nil && a.lib.Cfg != nil && len(a.lib.Cfg.Environments) == 0 {
-			ui.Column(c).FillWidth().PaddingY(24).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, msgNoEnvsHero())
-				if widget.PrimaryButton(c.Key("hero-new-env"), a.t(), msgNewEnv()).Clicked() {
-					a.requestNewEnv("")
-				}
-				ui.Text(c, msgOrConnectFirst()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
-			})
-			// 已经写了用例的，行照样列出来：人要看得到用例载入了（原有规则）。
-			if len(m.Rows) == 0 {
+	ui.Column(c).Fill().Gap(8).Children(func() {
+		// 不跟着滚的这一截自己留右边；下面的滚动区铺到窗口边。
+		ui.Column(c).Gap(8).Padding(0, pagePad, 0, 0).Children(func() {
+			a.summaryBar(c, rep)
+			a.pickBar(c)
+			if !rep.Live {
+				a.mockBanner(c)
+			}
+
+			// 一个环境都没有：这一屏的问题「各环境怎么样」无从谈起，先把人领去
+			// 建第一个（spec §5.8）。
+			if noEnvs {
+				ui.Column(c).FillWidth().PaddingY(24).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, msgNoEnvsHero())
+					if widget.PrimaryButton(c.Key("hero-new-env"), a.t(), msgNewEnv()).Clicked() {
+						a.requestNewEnv("")
+					}
+					ui.Text(c, msgOrConnectFirst()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
+				})
+			}
+			if blank {
 				return
 			}
-		}
-		// A plan without targets still shows its rows: the user has
-		// written cases and needs to see that they loaded. Only the
-		// columns are missing, and the hint says so.
-		if len(m.Envs) == 0 {
-			ui.Text(c, msgNoEnvs()).TextColor(c.Theme().TextMuted)
-		}
-		// 有环境没用例：列头和连接层照画（巡检照跑），用例区说用例从哪来。
-		if len(m.Rows) == 0 {
-			ui.Text(c, msgCasesComeFromWorkbench()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
+			// A plan without targets still shows its rows: the user has
+			// written cases and needs to see that they loaded. Only the
+			// columns are missing, and the hint says so.
+			if len(m.Envs) == 0 {
+				ui.Text(c, msgNoEnvs()).TextColor(c.Theme().TextMuted)
+			}
+			// 有环境没用例：列头和连接层照画（巡检照跑），用例区说用例从哪来。
+			if len(m.Rows) == 0 {
+				ui.Text(c, msgCasesComeFromWorkbench()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
+			}
+		})
+		if blank {
+			return
 		}
 
 		// 网格和下钻一起纵向滚动：自绘网格自己不纵向滚。
-		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+		pageScroll(c).Children(func() {
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				a.matrixGrid(c, rep, m)
 

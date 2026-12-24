@@ -65,3 +65,34 @@ func TestSidebarFitsTheDefaultWindow(t *testing.T) {
 		}
 	}
 }
+
+// 整页滚动的页面，滚动条挨着窗口右缘：页面的留白在滚动区里面。留白原先
+// 套在滚动区外面，滚动条就悬在离窗口边近 20 的地方。
+func TestPageScrollbarHugsTheWindowEdge(t *testing.T) {
+	const w, h = 1100, 240 // 矮到每一页都得滚
+	for _, sec := range []string{"connect", "catalog", "reports"} {
+		a := &app{section: sec, lib: matrixLibrary(t)}
+		a.mock = newMockState()
+		a.conn = testConnState(t)
+		tt := ui.NewTester(a.view, w, h)
+		tt.Move(w-100, h-60) // 滚动条只在鼠标停在滚动区里时才画
+		tt.Frame()
+		img := tt.Image()
+		bg := a.t().UI.Background
+
+		// 从右往左找第一列画了东西的：就是滚动条的右缘。
+		right := 0
+		for x := w - 1; x > w-60 && right == 0; x-- {
+			for y := 70; y < h; y++ {
+				px := img.RGBAAt(x, y)
+				if px.R != bg.R || px.G != bg.G || px.B != bg.B {
+					right = x + 1
+					break
+				}
+			}
+		}
+		if gap := w - right; gap > 4 {
+			t.Errorf("[%s] 滚动条离窗口右缘 %d，应该挨着", sec, gap)
+		}
+	}
+}

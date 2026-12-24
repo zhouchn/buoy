@@ -165,7 +165,7 @@ func (a *app) clientPage(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	ui.Scroll(c).Fill().Children(func() {
+	pageScroll(c).Children(func() {
 		ui.Column(c).Gap(12).MaxWidth(connFormW).Children(func() {
 			var u config.Users
 			if e.of != "" {
