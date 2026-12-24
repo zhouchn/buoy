@@ -87,3 +87,18 @@ func TestCheckUsesEnvIdentity(t *testing.T) {
 		t.Fatalf("应用环境的身份连上: %+v", res)
 	}
 }
+
+// 巡检和运行用同一句话说密码的问题：写明是哪个客户端、该做什么。
+func TestCheckSaysPasswordFaultLikeRun(t *testing.T) {
+	host, port := testbroker.Start(t)
+	cfg := &config.Config{DefaultTimeoutMS: 300}
+	env := add(cfg, tenv{ID: "e", Connect: config.ConnectParams{Host: host, Port: port, Protocol: "5", Username: "u"}})
+	for name, pw := range map[string]PasswordSource{"没设": memPasswords{}, "解不开": undecryptable{}} {
+		r := &Runner{Cfg: cfg, Passwords: pw}
+		want := r.runCase(context.Background(), env, waitOnlyCase(), env.Clients[0], nil).Note
+		res := r.Check(context.Background(), []string{"e"})
+		if want == "" || len(res) != 1 || res[0].Error != want || res[0].Dialed {
+			t.Errorf("%s: 巡检 %+v，运行说 %q", name, res, want)
+		}
+	}
+}

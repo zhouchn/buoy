@@ -256,12 +256,10 @@ func (r *Runner) runCase(ctx context.Context, t config.Environment, c suite.Case
 	password := ""
 	if connect.Username != "" {
 		pw, err := r.password(*cl)
-		switch {
-		case errors.Is(err, creds.ErrMiss):
-			return blockedRun(t, c.ID, msgPasswordMissing(cl.DisplayName()))
-		case errors.Is(err, creds.ErrUndecryptable):
-			return blockedRun(t, c.ID, msgPasswordUnreadable(cl.DisplayName()))
-		case err != nil:
+		if note := passwordFault(cl.DisplayName(), err); note != "" {
+			return blockedRun(t, c.ID, note)
+		}
+		if err != nil {
 			return connError(t, c.ID, start, msgPasswordRead(t.DisplayName()), err.Error())
 		}
 		password = pw
@@ -741,6 +739,19 @@ func (r *Runner) password(c config.Client) (string, error) {
 		return "", creds.ErrMiss
 	}
 	return r.Passwords.Get(c)
+}
+
+// passwordFault is what the user has to do about the password of client when
+// err says it is not set or cannot be opened, or "" for any other err. 运行
+// 和巡检用同一句。
+func passwordFault(client string, err error) string {
+	switch {
+	case errors.Is(err, creds.ErrMiss):
+		return msgPasswordMissing(client)
+	case errors.Is(err, creds.ErrUndecryptable):
+		return msgPasswordUnreadable(client)
+	}
+	return ""
 }
 
 // labels are t's labels in results: its endpoint's tags.

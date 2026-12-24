@@ -318,12 +318,11 @@ func (r *Runner) probeTarget(ctx context.Context, t config.Environment) ConnResu
 	if p.Username != "" {
 		pw, err := r.password(*cl)
 		if err != nil {
-			return ConnResult{
-				EnvID:   t.ID,
-				Status:  Error,
-				Elapsed: time.Since(start),
-				Error:   msgCheckPassword(t.DisplayName(), err),
+			note := passwordFault(cl.DisplayName(), err)
+			if note == "" {
+				note = msgCheckPassword(t.DisplayName(), err)
 			}
+			return ConnResult{EnvID: t.ID, Status: Error, Elapsed: time.Since(start), Error: note}
 		}
 		password = pw
 	}
