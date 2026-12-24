@@ -266,6 +266,7 @@ func TestClientFormOffersExistingRoles(t *testing.T) {
 		t.Fatalf("%v; %q", err, tt.Texts())
 	}
 	tt.Frame()
+	shoot(t, tt, "client-role")
 	if !tt.HasText("设备") || !tt.HasText("运维") {
 		t.Fatalf("应列出已有的两个角色: %q", tt.Texts())
 	}

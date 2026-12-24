@@ -36,3 +36,39 @@ func DigitsInput(c *ui.Context, tok *theme.Tokens, s *string) ui.Element {
 	}
 	return in
 }
+
+// ComboInput is a TextInput keyed key whose value can also be chosen from a
+// menu: spec.Items, opened by the arrow inside its end, the menu as wide as
+// the input. Without items it is a plain input. It returns the input, for
+// its Label and Placeholder; it takes the row's free width.
+//
+// 箭头画在框里、菜单对着整个框开：放在框外时它像另一个控件，菜单贴着那个小
+// 按钮往右长，伸出了卡片。
+func ComboInput(c *ui.Context, tok *theme.Tokens, m *MenuState, key string, value *string, spec MenuSpec) ui.Element {
+	var in ui.Element
+	box := ui.Row(c.Key(key + "-box")).Grow(1).MinWidth(0)
+	box.Children(func() {
+		in = TextInput(c.Key(key+"-input"), tok, value).Grow(1).MinWidth(0)
+		if len(spec.Items) == 0 {
+			return
+		}
+		in.PaddingEnd(tok.Control.Icon + 2*comboInset)
+		// 开着时点回框里打字：框属于锚点，点它不算点在菜单外面，得自己收。
+		if m.Shows(key) && m.focused && in.Focused() {
+			m.Close()
+		}
+		ui.Row(c).Absolute().Right(comboInset).Top(0).Bottom(0).AlignItems(ui.Center).Children(func() {
+			b := QuietButton(c.Key(key), tok, spec.Title).Padding(0).Size(tok.Control.Icon, tok.Control.Icon).
+				Center().Tooltip(spec.Title).Role(ui.RoleMenuButton).Expanded(m.Shows(key))
+			b.Children(func() { ui.Icon(c, ChevronIcon).Size(10, 10).TextColor(tok.UI.TextMuted) })
+			if b.Clicked() || !m.Shows(key) && b.Focused() && b.Shortcut(0, ui.KeyDown) {
+				m.Toggle(key)
+			}
+		})
+	})
+	MenuPopover(c, tok, m, key, box, spec)
+	return in
+}
+
+// comboInset is how far the arrow sits from the input's edge and its text.
+const comboInset float32 = 6

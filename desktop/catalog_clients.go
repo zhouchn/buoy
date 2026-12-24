@@ -235,8 +235,7 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 			widget.TextInput(c.Key(key+"-name"), a.t(), &e.name).Grow(1).MinWidth(0).Label(msgClientName())
 		})
 		a.connRow(c, msgClientRole(), func() {
-			widget.TextInput(c.Key(key+"-role"), a.t(), &e.role).Grow(1).MinWidth(0).Placeholder(msgClientRoleEmpty()).Label(msgClientRole())
-			a.rolePicker(c, key+"-role-pick", &e.role)
+			a.roleInput(c, key+"-role", &e.role)
 		})
 		formRows{a: a, c: c}.note(msgClientRoleNote())
 	})
@@ -272,19 +271,15 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 	})
 }
 
-// rolePicker is the button beside the role input that lists the roles
-// clients already have; nothing while there are none. 选而不是再打一遍：差一个
-// 字就是另一个角色，悄悄不比了。
-func (a *app) rolePicker(c *ui.Context, key string, role *string) {
+// roleInput is the role, typed or chosen among the ones clients already
+// have. 选而不是再打一遍：差一个字就是另一个角色，悄悄不比了。
+func (a *app) roleInput(c *ui.Context, key string, role *string) {
 	var items []widget.MenuItem
 	for _, r := range a.lib.Cfg.Roles() {
 		items = append(items, widget.MenuItem{Key: r, Label: r, Checked: r == strings.TrimSpace(*role), Do: func() { *role = r }})
 	}
-	if len(items) == 0 {
-		return
-	}
-	b := widget.IconButton(c.Key(key), a.t(), msgPickRole(), widget.ChevronIcon)
-	widget.MenuButton(c, a.t(), &a.dropdownState, key, b, widget.MenuSpec{Title: msgPickRole(), KeyPrefix: key + "-item-", Items: items})
+	widget.ComboInput(c, a.t(), &a.dropdownState, key, role, widget.MenuSpec{Title: msgPickRole(), KeyPrefix: key + "-item-", Items: items}).
+		Placeholder(msgClientRoleEmpty()).Label(msgClientRole())
 }
 
 // clientOf is e as a client, checked on its own; the password sealed.
