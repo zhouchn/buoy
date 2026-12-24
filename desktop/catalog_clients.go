@@ -25,12 +25,9 @@ func msgPasswordKeep() string     { return "留空则不改" }
 func msgPasswordClear() string    { return "清除密码" }
 func msgAllowedEndpoints() string { return "可连接的接入点" }
 func msgSearchEndpoints() string  { return "搜索接入点" }
-func msgNewEndpointInline() string {
-	return "+ 新建接入点"
-}
-func msgCancel() string       { return "取消" }
-func msgSaveClient() string   { return "保存客户端" }
-func msgDeleteClient() string { return "删除客户端" }
+func msgCancel() string           { return "取消" }
+func msgSaveClient() string       { return "保存客户端" }
+func msgDeleteClient() string     { return "删除客户端" }
 func msgClientUsage(envs, wb int) string {
 	return fmt.Sprintf("被 %d 个环境、%d 个工作台连接使用", envs, wb)
 }
@@ -54,10 +51,9 @@ type clientEditing struct {
 	// takes the one there away.
 	pw      string
 	clearPW bool
-	// allowed is the endpoints it may connect to, by ID; adding is whether
-	// the others are listed too, to pick from, narrowed by search.
+	// allowed is the endpoints it may connect to, by ID; search narrows the
+	// menu they are picked in.
 	allowed map[string]bool
-	adding  bool
 	search  string
 	tags    []tagRow
 	// params is the client's own parameters, as typed.
@@ -153,8 +149,7 @@ func (a *app) newClient() {
 		name = fmt.Sprintf("%s %d", msgNewClientName(), n)
 	}
 	a.catalog.selClient = ""
-	a.catalog.cl = clientEditing{open: true, name: name, d: draftOfClient(config.Client{Protocol: "5"}), allowed: map[string]bool{},
-		adding: len(a.lib.Cfg.Endpoints) > 0} // 一个都没选：直接摆出来挑
+	a.catalog.cl = clientEditing{open: true, name: name, d: draftOfClient(config.Client{Protocol: "5"}), allowed: map[string]bool{}}
 	a.catalog.cl.keepOrig()
 	a.editEndpoint(endpointEditing{})
 	if len(a.lib.Cfg.Endpoints) == 0 {
@@ -354,7 +349,6 @@ func (a *app) saveClient() bool {
 		return false
 	}
 	e.of, e.role, e.sealed, e.pw, e.clearPW = cl.ID, cl.Role, cl.Password, "", false
-	e.adding, e.search = false, ""
 	e.keepOrig()
 	e.saved = true
 	a.catalog.selClient = cl.ID

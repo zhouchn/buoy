@@ -21,9 +21,11 @@ func TestSwitchingEndpointAsksAboutEdits(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	click(msgAllowMore())
 	a.catalog.ep.name = "改了没存"
-	for _, other := range []string{msgEditEndpointOf("美国二"), msgNewEndpointInline(), "运维后台"} {
+	for _, other := range []string{msgEditEndpointOf("无标签"), msgNewEndpoint(), "运维后台"} {
+		if other == msgNewEndpoint() {
+			click(msgPickEndpoints())
+		}
 		click(other)
 		if !a.delAsk.open || a.catalog.selClient != "us" || a.catalog.ep.of != "ep-1" || a.catalog.ep.name != "改了没存" {
 			t.Fatalf("点 %s 没问就换了: ask=%v ep=%+v", other, a.delAsk.open, a.catalog.ep)
@@ -31,10 +33,10 @@ func TestSwitchingEndpointAsksAboutEdits(t *testing.T) {
 		a.delAsk = deleteAsk{}
 		tt.Frame()
 	}
-	click(msgEditEndpointOf("美国二"))
+	click(msgEditEndpointOf("无标签"))
 	a.delAsk.yes()
 	tt.Frame()
-	if a.catalog.ep.of != "ep-2" || a.catalog.ep.changed() {
+	if a.catalog.ep.of != "ep-3" || a.catalog.ep.changed() {
 		t.Errorf("放弃后没换过去: of=%q", a.catalog.ep.of)
 	}
 }

@@ -79,7 +79,7 @@ func clicker(t *testing.T, tt *ui.Tester) func(string) {
 	}
 }
 
-// 平时只列允许的；点开「添加接入点」才有其余的，可以选用，也能移除回去。
+// 卡片只列选了的；下拉里是全部，连着勾几个菜单都不关，也能取消。
 func TestEndpointCardListsAllowedOnly(t *testing.T) {
 	a := catalogApp(t, listCfg())
 	a.openClient("us") // 允许 ep-1、ep-3
@@ -89,82 +89,89 @@ func TestEndpointCardListsAllowedOnly(t *testing.T) {
 	if !tt.HasText("美国一") || !tt.HasText("无标签") || tt.HasText("美国二") || tt.HasText("欧洲一") {
 		t.Errorf("应只列允许的: %q", tt.Texts())
 	}
+	if !tt.HasText(msgPicked(2, 4)) {
+		t.Errorf("应写选了几个: %q", tt.Texts())
+	}
 	shoot(t, tt, "catalog-allowed")
-	click(msgAllowMore())
-	if !tt.HasText("美国二") || !tt.HasText("欧洲一") {
-		t.Errorf("点开后应列出其余的: %q", tt.Texts())
-	}
+	click(msgPickEndpoints())
+	click("美国二")
 	shoot(t, tt, "catalog-adding")
-	click(msgAllowEndpointOf("美国二"))
-	if !a.catalog.cl.allowed["ep-2"] || !tt.HasText("欧洲一") {
-		t.Errorf("选用一个后应接着能选: %v %q", a.catalog.cl.allowed, tt.Texts())
+	click("欧洲一") // 菜单还开着才点得到
+	if al := a.catalog.cl.allowed; !al["ep-2"] || !al["ep-4"] || !tt.HasText(msgPicked(4, 4)) {
+		t.Errorf("连着选两个: %v %q", al, tt.Texts())
 	}
-	click(msgFoldEndpoints())
-	if !tt.HasText("美国二") || tt.HasText("欧洲一") {
-		t.Errorf("收起后: %q", tt.Texts())
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.HasText(msgNewEndpoint()) {
+		t.Error("Esc 应收起菜单")
 	}
 	click(msgDisallowEndpointOf("美国二"))
+	click(msgDisallowEndpointOf("欧洲一"))
 	if tt.HasText("美国二") || a.catalogDirty() {
 		t.Errorf("移除后应回到原样: dirty=%v %q", a.catalogDirty(), tt.Texts())
 	}
 }
 
-// 新客户端一个都没选：说清楚，并直接摆出来挑；存好就收起。
+// 新客户端一个都没选：说清楚至少要选一个，选了就能存。
 func TestNewClientOffersEndpoints(t *testing.T) {
 	a := catalogApp(t, listCfg())
 	a.newClient()
 	tt := catalogTester(a)
 	tt.Frame()
-	if !tt.HasText(msgNoAllowedEndpoints()) || !tt.HasText("美国一") {
-		t.Errorf("应直接列出可选的: %q", tt.Texts())
+	if !tt.HasText(msgNoAllowedEndpoints()) {
+		t.Errorf("应说要选一个: %q", tt.Texts())
 	}
 	shoot(t, tt, "catalog-new-client")
 	click := clicker(t, tt)
-	click(msgAllowEndpointOf("美国一"))
+	click(msgPickEndpoints())
+	click("美国一")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	click(msgSaveClient())
-	if a.catalog.cl.of == "" || tt.HasText("美国二") || tt.HasText(msgNoAllowedEndpoints()) {
+	if a.catalog.cl.of == "" || tt.HasText(msgNoAllowedEndpoints()) {
 		t.Errorf("存好后: err=%q %q", a.catalog.cl.err, tt.Texts())
 	}
 }
 
-// 没有别的可选时，直接就是新建。
-func TestNoOtherEndpointsOffersNew(t *testing.T) {
+// 新建在菜单最后一项：点了收起菜单、打开表单；存好就选上了。
+func TestNewEndpointFromPicker(t *testing.T) {
 	a := catalogApp(t, clientCfg())
 	a.openClient("dev")
-	tt := catalogTester(a)
-	tt.Frame()
-	if tt.HasText(msgAllowMore()) {
-		t.Error("没有可添加的")
-	}
-	clicker(t, tt)(msgNewEndpointInline())
-	if !a.catalog.ep.open || !tt.HasText(msgSaveEndpoint()) {
-		t.Errorf("新建表单没打开: %q", tt.Texts())
-	}
-}
-
-// 收起时，其余里正在改的表单一起收；没存的先问。
-func TestFoldAsksAboutEdits(t *testing.T) {
-	a := catalogApp(t, listCfg())
-	a.openClient("us")
-	a.openEndpoint("ep-4") // 不允许的：其余的跟着展开
 	tt := catalogTester(a)
 	tt.SetSize(1200, 1600)
 	tt.Frame()
 	click := clicker(t, tt)
-	a.catalog.ep.name = "改了没存"
-	click(msgFoldEndpoints())
-	if !a.delAsk.open || a.catalog.ep.name != "改了没存" {
-		t.Fatal("没问就收起了")
+	click(msgPickEndpoints())
+	click(msgNewEndpoint())
+	if !a.catalog.ep.open || !tt.HasText(msgSaveEndpoint()) || a.dropdownState.Owner() != "" {
+		t.Fatalf("新建表单没打开或菜单没收: %q", tt.Texts())
 	}
-	a.delAsk.yes()
-	a.delAsk = deleteAsk{}
-	tt.Frame()
-	if a.catalog.ep.open || tt.HasText("欧洲一") {
-		t.Errorf("没收起: %q", tt.Texts())
+	a.catalog.ep.name, a.catalog.ep.d.host = "新的", "new"
+	click(msgSaveEndpoint())
+	if tt.HasText(msgSaveEndpoint()) || !tt.HasText("新的") {
+		t.Errorf("存好后应在已选里: err=%q %q", a.catalog.ep.err, tt.Texts())
 	}
 }
 
-// 移除正在改的接入点：表单跟着它到其余里，内容还在。
+// 从别处跳来改一个没选的：临时列出来并写明没选；取消就不再列。
+func TestEditingUnpickedEndpointShowsIt(t *testing.T) {
+	a := catalogApp(t, listCfg())
+	a.openClient("us")
+	a.openEndpoint("ep-4")
+	tt := catalogTester(a)
+	tt.SetSize(1200, 1600)
+	tt.Frame()
+	if !tt.HasText("欧洲一") || !tt.HasText(msgNotPicked()) || !tt.HasText(msgPicked(2, 4)) {
+		t.Errorf("应列出并写明没选: %q", tt.Texts())
+	}
+	shoot(t, tt, "catalog-unpicked")
+	clicker(t, tt)(msgCancel())
+	if tt.HasText("欧洲一") {
+		t.Errorf("取消后还列着: %q", tt.Texts())
+	}
+}
+
+// 移除正在改的接入点：表单和内容还在，写明没选。
 func TestDisallowKeepsOpenForm(t *testing.T) {
 	a := catalogApp(t, listCfg())
 	a.openClient("us")
@@ -174,7 +181,7 @@ func TestDisallowKeepsOpenForm(t *testing.T) {
 	tt.Frame()
 	a.catalog.ep.name = "改了没存"
 	clicker(t, tt)(msgDisallowEndpointOf("美国一"))
-	if !tt.HasText(msgSaveEndpoint()) || a.catalog.ep.name != "改了没存" {
+	if !tt.HasText(msgSaveEndpoint()) || !tt.HasText(msgNotPicked()) || a.catalog.ep.name != "改了没存" {
 		t.Errorf("表单不见了: %q", tt.Texts())
 	}
 }
@@ -188,8 +195,10 @@ func TestUnusedEndpointFoundAndDeleted(t *testing.T) {
 	tt := catalogTester(a)
 	tt.Frame()
 	click := clicker(t, tt)
-	click(msgAllowMore())
-	click(msgAllowEndpointOf("没人用"))
+	click(msgPickEndpoints())
+	click("没人用")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	click(msgEditEndpointOf("没人用"))
 	if tt.HasText(msgEndpointShared()) {
 		t.Error("没别人用，不该说共用")
@@ -205,27 +214,36 @@ func TestUnusedEndpointFoundAndDeleted(t *testing.T) {
 	}
 }
 
-// 搜索只筛其余的：允许的和正在改的留着。其余的多了才有搜索框。
-func TestEndpointSearchKeepsAllowedAndEdited(t *testing.T) {
+// 接入点多了菜单才有搜索框，只筛菜单；关了再开从头来。
+func TestEndpointPickerSearch(t *testing.T) {
 	cfg := listCfg()
 	for i := range searchOver {
 		cfg.Endpoints = append(cfg.Endpoints, config.Endpoint{ID: "x" + itoa(i), Name: "备用" + itoa(i), Host: "x", Port: 1883})
 	}
 	a := catalogApp(t, cfg)
 	a.openClient("none") // 允许 ep-3
-	a.openEndpoint("ep-2")
 	tt := catalogTester(a)
-	tt.SetSize(1200, 1600)
 	tt.Frame()
-	if _, ok := tt.Find(msgSearchEndpoints()); !ok {
-		t.Error("其余的多时应有搜索框")
-	}
-	a.catalog.cl.search = "EU"
+	click := clicker(t, tt)
+	click(msgPickEndpoints())
+	shoot(t, tt, "catalog-search")
+	tt.Type("EU") // 打开就能打字
 	tt.Frame()
-	for name, want := range map[string]bool{"无标签": true, "美国二": true, "欧洲一": true, "美国一": false, "备用0": false} {
+	for name, want := range map[string]bool{"无标签": true, "欧洲一": true, "美国一": false, "备用0": false, msgNewEndpoint(): true} {
 		if tt.HasText(name) != want {
 			t.Errorf("搜 EU：%s 显示 = %v", name, !want)
 		}
+	}
+	tt.Type("没有这个")
+	tt.Frame()
+	if !tt.HasText(msgNoEndpointMatch()) || !tt.HasText(msgNewEndpoint()) {
+		t.Errorf("一个都没有时要说: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	click(msgPickEndpoints())
+	if !tt.HasText("备用0") {
+		t.Errorf("再打开应没有筛选: %q", tt.Texts())
 	}
 }
 

@@ -30,6 +30,18 @@ func Dropdown(c *ui.Context, tok *theme.Tokens, m *MenuState, key, label string,
 	return MenuButton(c, tok, m, key, b, MenuSpec{Title: label, KeyPrefix: key + "-item-", Items: items})
 }
 
+// MultiSelect is a button as wide as an input, showing label (how many are
+// chosen) and an arrow at its end, keyed key, whose menu of Keep items is as
+// wide. Its name for assistive technology is spec.Title.
+func MultiSelect(c *ui.Context, tok *theme.Tokens, m *MenuState, key, label string, spec MenuSpec) ui.Element {
+	b := Button(c.Key(key), tok, "").Label(spec.Title).FillWidth().Justify(ui.SpaceBetween).Radius(tok.Radius.Field)
+	b.Children(func() {
+		ui.Text(c, label).SingleLine().Shrink(1).MinWidth(0)
+		ui.Icon(c, ChevronIcon).Size(10, 10).TextColor(tok.UI.TextMuted).Shrink(0)
+	})
+	return MenuButton(c, tok, m, key, b, spec)
+}
+
 // Segmented is a segmented control: a sunken track, the chosen segment
 // raised out of it in the control face, its text full strength and the
 // others muted.

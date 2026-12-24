@@ -23,6 +23,8 @@ type MenuState struct {
 	// the focus.
 	hi, pointer int
 	focused     bool
+	// reveal is set when the keyboard moved the highlight: 指针移的不用滚。
+	reveal bool
 }
 
 // Open shows menu id, nothing highlighted yet.
@@ -54,9 +56,14 @@ func (m *MenuState) Highlighted() int { return m.hi }
 // print above the item naming the group it starts (分组方式): 不是一项，选不
 // 中，方向键也不停。Checked shows a ✓; a
 // Disabled item shows, muted, and cannot be chosen. Do runs when it is
-// chosen.
+// chosen. Note is small print at the row's end (地址). Icon shows in the column
+// of the ✓ (新建的 +). A Keep item leaves the menu open when chosen: 可以连着
+// 选几个。它选没选照样只是有没有 ✓，和别的菜单一样，不另画方框。
 type MenuItem struct {
 	Key, Label string
+	Note       string
+	Icon       *ui.SVG
+	Keep       bool
 	Heading    string
 	Danger     bool
 	SepAbove   bool
@@ -77,7 +84,16 @@ type MenuSpec struct {
 	// where the anchor's end is taken to be before it was laid out.
 	AlignEnd    bool
 	EndFallback float32
+	// Search, when set, is a search box over the items, SearchHint its
+	// placeholder: it takes the focus as the menu opens. The caller narrows
+	// Items by it, and the items scroll.
+	Search     *string
+	SearchHint string
 }
+
+// menuMaxH is how tall the items of a menu with a search box get before
+// they scroll.
+const menuMaxH float32 = 300
 
 // MenuPopover draws menu id's popover while m shows it, below anchor, and
 // runs the item chosen. 行菜单（「⋯」、右键）和所有下拉框都是这一份。
@@ -103,12 +119,21 @@ func MenuPopover(c *ui.Context, tok *theme.Tokens, m *MenuState, id string, anch
 	// 有一项带勾，每一行都留出勾那一栏，字才对得齐；一项都没勾（还没选过）
 	// 就不留——空着一栏读起来是莫名其妙的缩进。
 	ms := tok.Menu
-	marks := slices.ContainsFunc(items, func(e MenuItem) bool { return e.Checked })
+	marks := slices.ContainsFunc(items, func(e MenuItem) bool { return e.Checked || e.Keep || e.Icon != nil })
 
-	var pick func()
-	var hiRow ui.Element
+	hasKeep := slices.ContainsFunc(items, func(e MenuItem) bool { return e.Keep })
+	pick := -1
+	var hiRow, search ui.Element
 	panel := ui.Popover(c, anchor, &open, func() {
-		ui.Column(c).Gap(1).FillWidth().Children(func() {
+		if spec.Search != nil {
+			search = TextInput(c.Key(spec.KeyPrefix+"search"), tok, spec.Search).FillWidth().
+				Placeholder(spec.SearchHint).Label(spec.SearchHint).Margin(0, 0, ms.Pad, 0)
+		}
+		list := ui.Column(c).Gap(1).FillWidth()
+		if spec.Search != nil {
+			list = ui.Scroll(c.Key(spec.KeyPrefix + "list")).Gap(1).FillWidth().MaxHeight(menuMaxH)
+		}
+		list.Children(func() {
 			rows := make([]ui.Element, len(items))
 			hovered := -1
 			for i, e := range items {
@@ -122,7 +147,7 @@ func MenuPopover(c *ui.Context, tok *theme.Tokens, m *MenuState, id string, anch
 				row := ui.ButtonBase(c.Key(spec.KeyPrefix + e.Key)).FillWidth().Justify(ui.Start).
 					Gap(ms.MarkGap).PaddingX(ms.Item.X).PaddingY(ms.Item.Y).Radius(t.Radius).
 					Label(e.Label).Role(ui.RoleMenuItem).Disabled(e.Disabled)
-				if marks {
+				if marks && (e.Keep || !hasKeep) {
 					row.Role(ui.RoleMenuItemCheckBox).Checked(e.Checked)
 				}
 				rows[i] = row
@@ -139,14 +164,21 @@ func MenuPopover(c *ui.Context, tok *theme.Tokens, m *MenuState, id string, anch
 				row.Children(func() {
 					if marks {
 						mark := ui.Column(c).Size(ms.Mark, ms.Mark).Shrink(0)
+						icon := e.Icon
 						if e.Checked {
-							mark.Children(func() { ui.Icon(c, CheckIcon).Size(ms.Mark, ms.Mark).TextColor(color) })
+							icon = CheckIcon
+						}
+						if icon != nil {
+							mark.Children(func() { ui.Icon(c, icon).Size(ms.Mark, ms.Mark).TextColor(color) })
 						}
 					}
 					ui.Text(c, e.Label).TextColor(color).SingleLine()
+					if e.Note != "" {
+						ui.Text(c, e.Note).FontSize(tok.Text.Meta).TextColor(t.TextMuted).SingleLine().Width(0).Grow(1).MinWidth(0).TextAlign(ui.End)
+					}
 				})
 				if row.Clicked() && !e.Disabled {
-					pick = e.Do
+					pick = i
 				}
 			}
 			// 键盘和指针共用一个高亮，和系统菜单一样。指针只在**移到另一项上**
@@ -163,6 +195,10 @@ func MenuPopover(c *ui.Context, tok *theme.Tokens, m *MenuState, id string, anch
 			if m.hi >= 0 {
 				hiRow = rows[m.hi]
 				hiRow.Background(tok.Fill.Hover)
+				if m.reveal {
+					m.reveal = false
+					hiRow.ScrollIntoView()
+				}
 			}
 		})
 	})
@@ -171,9 +207,16 @@ func MenuPopover(c *ui.Context, tok *theme.Tokens, m *MenuState, id string, anch
 	// 侧栏里）时方向键先被它拿走，菜单收不到。
 	panel.Focusable().FocusRing(false)
 	if !m.focused {
-		panel.Focus()
+		if spec.Search != nil {
+			search.Focus()
+		} else {
+			panel.Focus()
+		}
 		m.focused = true
 	}
+	// 焦点在搜索框里时，空格、Home、End 是打字用的，回车由搜索框报。
+	typing := spec.Search != nil && search.Focused()
+	was := m.hi
 	// 上下键、Home、End 跳过不能选的项。
 	step := func(from, dir int) int {
 		for i := from + dir; i >= 0 && i < len(items); i += dir {
@@ -192,14 +235,17 @@ func MenuPopover(c *ui.Context, tok *theme.Tokens, m *MenuState, id string, anch
 		} else {
 			m.hi = step(m.hi, -1)
 		}
-	case panel.Shortcut(0, ui.KeyHome):
+	case !typing && panel.Shortcut(0, ui.KeyHome):
 		m.hi = step(-1, 1)
-	case panel.Shortcut(0, ui.KeyEnd):
+	case !typing && panel.Shortcut(0, ui.KeyEnd):
 		m.hi = step(len(items), -1)
-	case panel.Shortcut(0, ui.KeyEnter), panel.Shortcut(0, ui.KeySpace):
+	case typing && search.Submitted(), !typing && (panel.Shortcut(0, ui.KeyEnter) || panel.Shortcut(0, ui.KeySpace)):
 		if m.hi >= 0 && !items[m.hi].Disabled {
-			pick = items[m.hi].Do
+			pick = m.hi
 		}
+	}
+	if m.hi != was && m.hi >= 0 && spec.Search != nil {
+		m.reveal = true // 方向键走到看不见的一项：下一帧滚过去
 	}
 	if m.hi >= 0 {
 		panel.ActiveDescendant(hiRow) // 读屏跟着高亮走
@@ -218,9 +264,11 @@ func MenuPopover(c *ui.Context, tok *theme.Tokens, m *MenuState, id string, anch
 	if !open {
 		m.Close()
 	}
-	if pick != nil {
-		m.Close()
-		pick()
+	if pick >= 0 {
+		if !items[pick].Keep {
+			m.Close()
+		}
+		items[pick].Do()
 	}
 }
 

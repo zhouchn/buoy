@@ -44,9 +44,10 @@ func msgEditEndpointOf(name string) string { return "编辑接入点 " + name }
 func msgNoAllowedEndpoints() string {
 	return "还没有选接入点，至少要选一个"
 }
-func msgAllowMore() string                     { return "+ 添加接入点" }
-func msgOtherEndpoints() string                { return "可选的接入点" }
-func msgFoldEndpoints() string                 { return "收起" }
+func msgPickEndpoints() string                 { return "选择接入点" }
+func msgPicked(n, all int) string              { return fmt.Sprintf("已选 %d 个，共 %d 个", n, all) }
+func msgNotPicked() string                     { return "未选用" }
+func msgNoEndpointMatch() string               { return "没有匹配的接入点" }
 func msgAllowEndpoint() string                 { return "选用" }
 func msgAllowEndpointOf(name string) string    { return "选用接入点 " + name }
 func msgDisallowEndpoint() string              { return "移除" }
@@ -162,106 +163,96 @@ func endpointMatches(ep config.Endpoint, q string) bool {
 	return false
 }
 
-// splitEndpoints is every endpoint, by name: those the client form allows,
-// and the others.
-func (a *app) splitEndpoints() (allowed, others []config.Endpoint) {
-	for _, ep := range sortedEndpoints(a.lib.Cfg) {
-		if a.catalog.cl.allowed[ep.ID] {
-			allowed = append(allowed, ep)
-		} else {
-			others = append(others, ep)
-		}
-	}
-	return allowed, others
-}
-
-// showsOthers reports whether the endpoints the client may not connect to
-// are listed: 点开了，或者正在新建、正在改的就是其中一个——收着就看不见表单。
-func (a *app) showsOthers() bool {
-	cl, e := &a.catalog.cl, &a.catalog.ep
-	return cl.adding || e.open && !cl.allowed[e.of]
-}
-
-// endpointRows is the client form's endpoints: those it may connect to, and,
-// behind 添加接入点, all the others. 平时只列允许的，这张卡片说的是这个客户端；
-// 其余的点开就全在：没人用的接入点只有那里看得到、删得掉。
+// endpointRows is the client form's endpoints: a menu to tick them in, and
+// a row for each one ticked. 选和看分开：原来其余的展开在同一列里，选一个
+// 就跳一行，两组又长得一样，分不清哪些选了〔2026-12-24 使用者决定〕。
+//
+// 菜单在列表上面：放在下面的话，勾一个列表长一行，菜单就从手底下跑掉。
 func (a *app) endpointRows(c *ui.Context, key string, cl *clientEditing) {
-	allowed, others := a.splitEndpoints()
-	if len(allowed) == 0 {
-		ui.Row(c).MinHeight(32).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, msgNoAllowedEndpoints()).TextColor(c.Theme().TextMuted).Wrap()
-		})
-	}
-	for _, ep := range allowed {
-		a.endpointRow(c, key, ep, msgDisallowEndpoint(), msgDisallowEndpointOf(ep.DisplayName()), func() { cl.allow(ep.ID, false) })
-	}
-	switch {
-	case a.showsOthers():
-		a.otherEndpoints(c, key, cl, others)
-	case len(others) == 0: // 没有可选的，只能新建
-		a.newEndpointLink(c, key)
-	case a.linkButton(c.Key(key+"-epadd"), msgAllowMore()).AlignSelf(ui.Start).Clicked():
-		cl.adding = true
-	}
-}
-
-// otherEndpoints lists others to pick from, edit or delete, with a search
-// box when they are many, and makes new ones.
-func (a *app) otherEndpoints(c *ui.Context, key string, cl *clientEditing, others []config.Endpoint) {
-	t := c.Theme()
-	e := &a.catalog.ep
-	ui.Divider(c)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(32).Children(func() {
-		ui.Text(c, msgOtherEndpoints()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Grow(1).SingleLine()
-		if widget.TextButton(c.Key(key+"-epfold"), a.t(), msgFoldEndpoints()).Clicked() {
-			fold := func() { cl.adding, cl.search = false, "" }
-			if e.open && !cl.allowed[e.of] { // 表单也一起收起
-				a.leaveEndpoint(func() { a.editEndpoint(endpointEditing{}); fold() })
-			} else {
-				fold()
-			}
+	all := sortedEndpoints(a.lib.Cfg)
+	n := 0
+	for _, ep := range all {
+		if cl.allowed[ep.ID] {
+			n++
 		}
-	})
-	if len(others) > searchOver || cl.search != "" {
-		widget.TextInput(c.Key(key+"-epsearch"), a.t(), &cl.search).Placeholder(msgSearchEndpoints()).Label(msgSearchEndpoints()).FillWidth()
 	}
-	q := strings.ToLower(strings.TrimSpace(cl.search))
-	for _, ep := range others {
-		if endpointMatches(ep, q) || e.open && e.of == ep.ID { // 正在改的筛不掉
-			a.endpointRow(c, key, ep, msgAllowEndpoint(), msgAllowEndpointOf(ep.DisplayName()), func() { cl.allow(ep.ID, true) })
+	a.endpointPicker(c, key, cl, all, n)
+	if n == 0 {
+		ui.Text(c, msgNoAllowedEndpoints()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted).Wrap()
+	}
+	e := &a.catalog.ep
+	for _, ep := range all {
+		// 正在改的没选也列出来（从别处跳来、刚移除）：不然表单没地方放。
+		if cl.allowed[ep.ID] || e.open && e.of == ep.ID {
+			a.endpointRow(c, key, ep, cl)
 		}
 	}
 	if e.open && e.of == "" {
 		a.endpointEditor(c)
-		return
-	}
-	a.newEndpointLink(c, key)
-}
-
-// newEndpointLink is + 新建接入点.
-func (a *app) newEndpointLink(c *ui.Context, key string) {
-	if a.linkButton(c.Key(key+"-newep"), msgNewEndpointInline()).AlignSelf(ui.Start).Clicked() {
-		a.leaveEndpoint(a.newEndpoint)
 	}
 }
 
-// endpointRow is one endpoint: its name, where it is, 编辑, and the button
-// that moves it to the other list (named full for assistive technology); its
-// form opens under it.
-func (a *app) endpointRow(c *ui.Context, key string, ep config.Endpoint, action, full string, do func()) {
+// endpointPicker is the menu of all endpoints, the n allowed ones ticked,
+// with 新建接入点 last. 没人用的要改要删，先勾上，再到下面那一行去。
+func (a *app) endpointPicker(c *ui.Context, key string, cl *clientEditing, all []config.Endpoint, n int) {
+	id := key + "-eppick"
+	if !a.dropdownState.Shows(id) {
+		cl.search = "" // 每次打开都从头找
+	}
+	q := strings.ToLower(strings.TrimSpace(cl.search))
+	var items []widget.MenuItem
+	for _, ep := range all {
+		if endpointMatches(ep, q) {
+			on := cl.allowed[ep.ID]
+			items = append(items, widget.MenuItem{Key: ep.ID, Label: ep.DisplayName(), Note: endpointInfo(ep),
+				Keep: true, Checked: on, Do: func() { cl.allow(ep.ID, !on) }})
+		}
+	}
+	if len(items) == 0 && q != "" {
+		items = append(items, widget.MenuItem{Key: "none", Label: msgNoEndpointMatch(), Disabled: true})
+	}
+	items = append(items, widget.MenuItem{Key: "new", Label: msgNewEndpoint(), Icon: widget.PlusIcon, SepAbove: true,
+		Do: func() { a.leaveEndpoint(a.newEndpoint) }})
+	spec := widget.MenuSpec{Title: msgPickEndpoints(), KeyPrefix: id + "-", Items: items}
+	if len(all) > searchOver {
+		spec.Search, spec.SearchHint = &cl.search, msgSearchEndpoints()
+	}
+	label := msgPicked(n, len(all))
+	if n == 0 {
+		label = msgPickEndpoints()
+	}
+	widget.MultiSelect(c, a.t(), &a.dropdownState, id, label, spec)
+}
+
+// endpointInfo is where ep is and its tags, in one line.
+func endpointInfo(ep config.Endpoint) string {
+	info := []string{envAddress(ep)}
+	for _, k := range ep.Tags.Keys() {
+		info = append(info, ep.Tags[k])
+	}
+	return strings.Join(info, " · ")
+}
+
+// endpointRow is one endpoint: its name, where it is, 编辑, and 移除 (选用
+// for one listed only because it is being edited); its form opens under it.
+func (a *app) endpointRow(c *ui.Context, key string, ep config.Endpoint, cl *clientEditing) {
 	editing := a.catalog.ep.open && a.catalog.ep.of == ep.ID
+	on := cl.allowed[ep.ID]
+	action, full, info := msgDisallowEndpoint(), msgDisallowEndpointOf(ep.DisplayName()), endpointInfo(ep)
+	if !on {
+		action, full = msgAllowEndpoint(), msgAllowEndpointOf(ep.DisplayName())
+	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(32).Children(func() {
 		ui.Text(c, ep.DisplayName()).Shrink(1).MinWidth(0).SingleLine() // 名字再长也留着右边的按钮
-		info := []string{envAddress(ep)}
-		for _, k := range ep.Tags.Keys() {
-			info = append(info, ep.Tags[k])
+		if !on {
+			ui.Text(c, msgNotPicked()).FontSize(a.t().Text.Meta).TextColor(c.Theme().Warning).Shrink(0)
 		}
-		ui.Text(c, strings.Join(info, " · ")).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0).SingleLine()
+		ui.Text(c, info).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0).SingleLine()
 		if !editing && widget.TextButton(c.Key(key+"-epedit-"+ep.ID), a.t(), msgEditEndpoint()).Label(msgEditEndpointOf(ep.DisplayName())).Clicked() {
 			a.leaveEndpoint(func() { a.openEndpoint(ep.ID) })
 		}
 		if widget.TextButton(c.Key(key+"-epmove-"+ep.ID), a.t(), action).Label(full).Clicked() {
-			do()
+			cl.allow(ep.ID, !on)
 		}
 	})
 	if editing {
@@ -390,7 +381,6 @@ func (a *app) saveEndpoint() bool {
 	}
 	if cl := &a.catalog.cl; e.of == "" && cl.open {
 		cl.allow(ep.ID, true)
-		cl.adding, cl.search = false, "" // 要的就是它，不用再挑
 	}
 	a.editEndpoint(endpointEditing{})
 	return true
@@ -450,7 +440,7 @@ func (a *app) showClient(id string) {
 
 // showEndpoint goes to endpoint id on the 客户端 page, open for editing
 // inside a client that may connect to it: the one shown when it may, or the
-// first that may. 谁都不允许它时留在当前客户端里打开，其余的接入点会跟着展开。
+// first that may. 谁都不允许它时留在当前客户端里打开，那一行写着「未选用」。
 func (a *app) showEndpoint(id string) {
 	cfg := a.lib.Cfg
 	if e := &a.catalog.ep; e.changed() && e.of == id {
