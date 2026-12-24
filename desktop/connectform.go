@@ -289,7 +289,7 @@ func (d connDraft) apply() (config.ConnectParams, int, error) {
 	w := config.WillParams{
 		Topic: strings.TrimSpace(d.willTopic), Payload: d.willPayload, QoS: byte(d.willQoS), Retain: d.willRetain,
 		DelaySec:    num("will.delaySec", "Will Delay", d.willDelay),
-		ExpirySec:   num("will.expirySec", "消息过期", d.willExpiry),
+		ExpirySec:   num("will.expirySec", "Message Expiry", d.willExpiry),
 		ContentType: strings.TrimSpace(d.willContentType), ResponseTopic: strings.TrimSpace(d.willResponse),
 		CorrelationData: d.willCorrel, PayloadUTF8: d.willUTF8,
 	}
@@ -557,18 +557,18 @@ func (f connectForm) group(g connGroup) {
 		if v5 {
 			clean = "Clean Start"
 		}
-		rows.number(k("keepalive"), "Keep Alive", &d.keepAlive, "秒", strconv.Itoa(config.DefaultKeepAliveSec), "session.keepAliveSec")
+		rows.number(k("keepalive"), "Keep Alive", &d.keepAlive, "s", strconv.Itoa(config.DefaultKeepAliveSec), "session.keepAliveSec")
 		a.connRow(c, clean, func() {
 			ui.Checkbox(k("clean"), &d.clean, "连接时丢弃旧会话").Disabled(disabled)
 		})
 		if v5 {
-			rows.number(k("sexp"), "Session Expiry", &d.expiry, "秒", "断开即结束", "session.expirySec")
+			rows.number(k("sexp"), "Session Expiry", &d.expiry, "s", "断开即结束", "session.expirySec")
 			rows.number(k("rmax"), "Receive Max", &d.receiveMax, "", strconv.Itoa(maxReceiveMax), "session.receiveMax")
-			rows.number(k("pmax"), "Max Packet", &d.maxPacket, "字节", "不限", "session.maxPacketSize")
+			rows.number(k("pmax"), "Max Packet", &d.maxPacket, "byte", "不限", "session.maxPacketSize")
 			rows.number(k("alias"), "Topic Alias Max", &d.topicAliasMax, "", "不使用", "session.topicAliasMax")
 			a.connRow(c, "", func() {
-				ui.Checkbox(k("reqresp"), &d.reqResponse, "请求响应信息").Disabled(disabled)
-				ui.Checkbox(k("reqprob"), &d.reqProblem, "请求问题信息").Disabled(disabled)
+				ui.Checkbox(k("reqresp"), &d.reqResponse, "Request Response Info").Disabled(disabled)
+				ui.Checkbox(k("reqprob"), &d.reqProblem, "Request Problem Info").Disabled(disabled)
 			})
 		}
 	case groupWill:
@@ -582,8 +582,8 @@ func (f connectForm) group(g connGroup) {
 			ui.Checkbox(k("will-retain"), &d.willRetain, "retain").Disabled(disabled)
 		})
 		if v5 {
-			rows.number(k("will-delay"), "Will Delay", &d.willDelay, "秒", "立即发布", "will.delaySec")
-			rows.number(k("will-exp"), "消息过期", &d.willExpiry, "秒", "不过期", "will.expirySec")
+			rows.number(k("will-delay"), "Will Delay", &d.willDelay, "s", "立即发布", "will.delaySec")
+			rows.number(k("will-exp"), "Message Expiry", &d.willExpiry, "s", "不过期", "will.expirySec")
 			rows.text(k("will-ct"), "Content-Type", &d.willContentType, msgDefault("不带")+"，如 application/json", "will.contentType")
 			rows.text(k("will-rt"), "Response Topic", &d.willResponse, msgDefault("不带"), "will.responseTopic")
 			rows.text(k("will-cd"), "Correlation", &d.willCorrel, msgDefault("不带"), "will.correlationData")

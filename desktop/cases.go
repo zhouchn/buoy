@@ -610,7 +610,7 @@ func waitText(w suite.Wait) string {
 		s += "，且 " + assertionText(m)
 	}
 	if w.TimeoutMS != nil {
-		s += fmt.Sprintf("，最多 %d 毫秒", *w.TimeoutMS)
+		s += fmt.Sprintf("，最多 %d ms", *w.TimeoutMS)
 	}
 	if w.ExpectNone {
 		s += "，期间不该收到"

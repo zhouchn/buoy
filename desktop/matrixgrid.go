@@ -26,7 +26,7 @@ func msgConnUp() string    { return "可连" }
 func msgConnDown() string  { return "连不上" }
 func msgNoCheck() string   { return "—" }
 func msgLatency(ms int64) string {
-	return fmt.Sprintf("● %dms", ms)
+	return fmt.Sprintf("● %d ms", ms)
 }
 func msgEnvHeaderLabel(name string, unlocked bool) string {
 	if unlocked {
@@ -421,7 +421,7 @@ func (a *app) connLayerCell(c *ui.Context, e config.Environment, w float32) {
 		word = msgChecking()
 	case h.Result.Connected:
 		word, st, detail = msgConnUp(), engine.Pass, msgLatency(h.Result.Elapsed.Milliseconds())
-		latency = fmt.Sprintf(" · %dms", h.Result.Elapsed.Milliseconds())
+		latency = fmt.Sprintf(" · %d ms", h.Result.Elapsed.Milliseconds())
 	default:
 		word, st, detail = msgConnDown(), engine.Error, firstLine(h.Result.Error)
 	}

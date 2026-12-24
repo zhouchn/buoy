@@ -73,7 +73,7 @@ func TestHeaderShowsHealth(t *testing.T) {
 		"beta":  {Result: engine.ConnResult{EnvID: "beta", Status: engine.Error, Error: "拒绝连接\n细节"}, At: now},
 	}
 	tt.Frame()
-	for _, want := range []string{msgConnUp() + " · 42ms", msgConnDown(), msgConnLayer()} {
+	for _, want := range []string{msgConnUp() + " · 42 ms", msgConnDown(), msgConnLayer()} {
 		if !tt.HasText(want) {
 			t.Errorf("缺 %q: %q", want, tt.Texts())
 		}
@@ -115,7 +115,7 @@ func TestHeaderNamesEnvAndHost(t *testing.T) {
 	wantTexts(t, tt, "线上甲", "prod", "x.example.com")
 	n := 0
 	for _, s := range tt.Texts() {
-		if strings.Contains(s, "42ms") && !strings.HasPrefix(s, msgConnLayer()+" · ") { // 后者是读屏标签
+		if strings.Contains(s, "42 ms") && !strings.HasPrefix(s, msgConnLayer()+" · ") { // 后者是读屏标签
 			n++
 		}
 	}

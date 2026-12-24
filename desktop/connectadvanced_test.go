@@ -60,7 +60,7 @@ func TestZeroIsNotSilentlyTheDefault(t *testing.T) {
 // 填了遗嘱的附加项却没写主题：说出来，不能存完就没了〔2026-12-24 使用者决定〕。
 func TestWillWithoutTopicIsAnError(t *testing.T) {
 	for name, set := range map[string]func(*connDraft){
-		"Will Delay": func(d *connDraft) { d.willDelay = "5" }, "消息过期": func(d *connDraft) { d.willExpiry = "5" },
+		"Will Delay": func(d *connDraft) { d.willDelay = "5" }, "Message Expiry": func(d *connDraft) { d.willExpiry = "5" },
 		"Content-Type":   func(d *connDraft) { d.willContentType = "a/b" },
 		"Response Topic": func(d *connDraft) { d.willResponse = "r" }, "Correlation": func(d *connDraft) { d.willCorrel = "c" },
 	} {

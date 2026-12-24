@@ -23,7 +23,7 @@ func msgConnCellLabel(env, word, detail string) string {
 func msgShowDetail() string             { return "详情" }
 func msgNotDialed(reason string) string { return "没有拨号：" + reason }
 func msgDialFailed(ms int64, reason string) string {
-	return fmt.Sprintf("%dms 后连接失败：%s", ms, reason)
+	return fmt.Sprintf("%d ms 后连接失败：%s", ms, reason)
 }
 func msgNoCheckYet() string { return "还没巡检过" }
 

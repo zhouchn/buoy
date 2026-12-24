@@ -211,8 +211,8 @@ func TestConnectFormDefaultsSitInTheirInputs(t *testing.T) {
 	if !tt.HasText(msgCertWhen()) {
 		t.Errorf("证书路径的说明不见了; texts %q", tt.Texts())
 	}
-	for _, unit := range []string{"秒", "字节"} {
-		if !tt.HasText(unit) {
+	for _, unit := range []string{"s", "byte"} {
+		if !slices.Contains(tt.Texts(), unit) {
 			t.Errorf("框后没有单位 %q", unit)
 		}
 	}
@@ -220,7 +220,7 @@ func TestConnectFormDefaultsSitInTheirInputs(t *testing.T) {
 		if strings.Contains(s, "留空") {
 			t.Errorf("还有旧说法 %q", s)
 		}
-		if strings.Contains(s, "·") && (strings.HasPrefix(s, "秒") || strings.HasPrefix(s, "字节")) {
+		if strings.Contains(s, "·") && (strings.HasPrefix(s, "s ·") || strings.HasPrefix(s, "byte ·")) {
 			t.Errorf("框后除了单位还有别的: %q", s)
 		}
 	}

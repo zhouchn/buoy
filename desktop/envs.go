@@ -64,7 +64,7 @@ func msgEndpointRequired() string  { return "要选一个接入点" }
 func msgEnvProtectedByEndpoint() string {
 	return "受保护跟着接入点走：在客户端页改"
 }
-func msgEnvTimeout() string { return "超时（毫秒）" }
+func msgEnvTimeout() string { return "超时（ms）" }
 func msgEnvParams() string  { return "环境参数" }
 func msgEnvParamsHint() string {
 	return "这个环境上所有客户端都一样的值，客户端自己的参数会盖过它"
@@ -87,7 +87,7 @@ func msgCancelNewEnv() string        { return "取消" }
 func msgBadPort() string             { return "端口要是 1–65535 之间的整数" }
 func msgHostRequired() string        { return "连接地址必填" }
 func msgRequired() string            { return "必填" }
-func msgBadTimeout() string          { return "超时要是正整数（毫秒），或者留空" }
+func msgBadTimeout() string          { return "超时要是正整数（ms），或者留空" }
 func msgParamDup(k string) string {
 	return fmt.Sprintf("参数 %s 写了两遍", k)
 }

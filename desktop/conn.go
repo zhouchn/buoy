@@ -35,7 +35,7 @@ func msgSent() string                 { return "已发出" }
 func msgAcked() string                { return "已确认" }
 func msgPubFailed(why string) string  { return "失败：" + why }
 func msgDroppedOlder(n uint64) string { return fmt.Sprintf("已丢弃 %d 条较早的消息", n) }
-func msgRetryIn(sec int) string       { return fmt.Sprintf("连接失败，%d 秒后重试", sec) }
+func msgRetryIn(sec int) string       { return fmt.Sprintf("连接失败，%d s 后重试", sec) }
 func msgReconnecting(n int) string    { return fmt.Sprintf("重新连接中（第 %d 次）…", n) }
 
 // ---------------------------------------------------------------------------
