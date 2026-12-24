@@ -74,7 +74,7 @@ func TestReloadKeepsSidebarWidth(t *testing.T) {
 	}
 }
 
-// 侧栏宽度、接入点的分组方式和 mygo 交来的窗口位置存进同一个 ui.json：哪一边先写都不会把
+// 侧栏宽度、客户端的分组方式和 mygo 交来的窗口位置存进同一个 ui.json：哪一边先写都不会把
 // 另一边冲掉，下次启动都读得回来。
 func TestPrefsRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", prefsFile)

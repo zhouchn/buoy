@@ -39,7 +39,7 @@ func (a *app) connectPage(c *ui.Context) {
 // — 连接中…, or why it failed.
 //
 // 下拉决定表单里填什么，填进来的每一项都能改；连接用的就是这里显示的内容。
-// 改动不写回原条目（矩阵的环境也用它们），要改原条目去连接信息页。
+// 改动不写回原条目（矩阵的环境也用它们），要改原条目去客户端页。
 func (a *app) connForm(c *ui.Context) {
 	t := c.Theme()
 	m := a.conn.cur()
@@ -1147,7 +1147,7 @@ func (a *app) connItem(c *ui.Context, id string) {
 			more := widget.MoreButton(c, a.t(), &m.menu, id, "conn-more-"+id, "更多操作 "+m.title(id))
 			a.connMenu(c, id, more)
 		} else if status != "" {
-			ui.Column(c).Size(8, 8).Radius(4).Shrink(0).Background(dot).Label(status)
+			sideDot(c, dot, status)
 		}
 	})
 	if it.RightClicked() {

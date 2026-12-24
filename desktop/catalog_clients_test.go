@@ -29,20 +29,20 @@ func TestClientFormNewEndpointAutoAllowed(t *testing.T) {
 	a := catalogApp(t, clientCfg())
 	a.newClient()
 	a.catalog.cl.name = "固件"
-	a.clientNewEndpoint()
-	ne := &a.catalog.cl.newEP
+	a.newEndpoint()
+	ne := &a.catalog.ep
 	if !ne.open {
 		t.Fatal("+ 新建接入点 应打开接入点表单")
 	}
 	ne.name, ne.d.host = "亚太", "ap.example.com"
-	if !a.commitEndpoint(ne) {
+	if !a.saveEndpoint() {
 		t.Fatalf("存接入点失败: %s", ne.err)
 	}
 	ep := a.lib.Cfg.Endpoints[len(a.lib.Cfg.Endpoints)-1]
 	if !a.catalog.cl.allowed[ep.ID] {
 		t.Errorf("新接入点 %s 应自动勾上: %v", ep.ID, a.catalog.cl.allowed)
 	}
-	if a.catalog.cl.newEP.open {
+	if a.catalog.ep.open {
 		t.Error("存好后接入点表单应收起")
 	}
 }
@@ -51,7 +51,7 @@ func TestClientFormNewEndpointAutoAllowed(t *testing.T) {
 func TestNewClientWithoutEndpointsOpensEndpointForm(t *testing.T) {
 	a := catalogApp(t, &config.Config{})
 	a.newClient()
-	if !a.catalog.cl.newEP.open {
+	if !a.catalog.ep.open {
 		t.Error("没有接入点时应先打开接入点表单")
 	}
 }
@@ -59,7 +59,6 @@ func TestNewClientWithoutEndpointsOpensEndpointForm(t *testing.T) {
 // ID 不显示，由名称生成；重名的错开，存过之后改名也不变。
 func TestClientIDHiddenAndStable(t *testing.T) {
 	a := catalogApp(t, clientCfg())
-	a.catalog.tab = catClients
 	tt := catalogTester(a)
 	add := func(name string) string {
 		t.Helper()
@@ -138,7 +137,6 @@ func TestClientPasswordSealedOnSave(t *testing.T) {
 
 func TestClientDeleteBlockedWhenUsed(t *testing.T) {
 	a := catalogApp(t, clientCfg())
-	a.catalog.tab = catClients
 	a.catalog.selClient = "dev"
 	a.openClient("dev")
 	tt := catalogTester(a)
@@ -159,7 +157,7 @@ func TestClientParamsRoundTrip(t *testing.T) {
 	cfg := clientCfg()
 	cfg.Clients[0].Params = map[string]string{"sn": "SN1"}
 	a := catalogApp(t, cfg)
-	a.catalog.tab, a.catalog.selClient = catClients, "dev"
+	a.catalog.selClient = "dev"
 	a.openClient("dev")
 	tt := catalogTester(a)
 	if got := a.catalog.cl.params; !slices.Equal(got, []paramDraft{{"sn", "SN1"}}) {
@@ -196,7 +194,7 @@ func TestClientParamsRoundTrip(t *testing.T) {
 	}
 }
 
-// 连接信息页用同一排设置组按钮：设过什么写在按钮上，点一次就能改。
+// 客户端页用同一排设置组按钮：设过什么写在按钮上，点一次就能改。
 func TestClientFormOpensGroupInOneClick(t *testing.T) {
 	a := wbPwApp(t)
 	a.mock = newMockState()
@@ -261,7 +259,6 @@ func TestClientFormDuplicateRoleRejected(t *testing.T) {
 
 func TestClientFormOffersExistingRoles(t *testing.T) {
 	a := catalogApp(t, twoRoleCfg())
-	a.catalog.tab = catClients
 	a.openClient("dev")
 	tt := catalogTester(a)
 	tt.Frame()
@@ -283,7 +280,6 @@ func TestClientFormOffersExistingRoles(t *testing.T) {
 
 func TestClientFormWithoutRolesHasNoPicker(t *testing.T) {
 	a := catalogApp(t, clientCfg())
-	a.catalog.tab = catClients
 	a.openClient("dev")
 	tt := catalogTester(a)
 	tt.Frame()

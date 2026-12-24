@@ -177,7 +177,7 @@ func TestEditEndpointFromWorkbenchAffectsEnv(t *testing.T) {
 	}
 	a.showEndpoint("ep-us") // 接入点旁的「编辑」做的事
 	if a.section != "catalog" || a.catalog.ep.of != "ep-us" {
-		t.Fatalf("应打开连接信息页的接入点表单: %q %+v", a.section, a.catalog.ep)
+		t.Fatalf("应打开客户端页的接入点表单: %q %+v", a.section, a.catalog.ep)
 	}
 	a.catalog.ep.d.port = "1884"
 	if !a.saveEndpoint() {

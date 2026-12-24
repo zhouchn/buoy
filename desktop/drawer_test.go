@@ -24,8 +24,15 @@ func TestDrawerShowsEnvAndSaves(t *testing.T) {
 	if !tt.HasText(msgEnvEndpoint()) {
 		t.Fatalf("抽屉里应有连接表单: %q", tt.Texts())
 	}
+	if tt.HasText(msgSaveEnv()) || tt.HasText(msgDiscardEnv()) {
+		t.Error("没改动时不该有保存、放弃")
+	}
 	a.envEdit.draft.timeout = "4321"
 	tt.Frame()
+	if !tt.HasText(msgDiscardEnv()) {
+		t.Error("改了应能放弃")
+	}
+	shoot(t, tt, "drawer-edited")
 	if err := tt.Click(msgSaveEnv()); err != nil {
 		t.Fatal(err)
 	}

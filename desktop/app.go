@@ -120,7 +120,7 @@ type app struct {
 	envEdit envEditing
 	// delAsk is the delete waiting for a yes, whichever page asked it.
 	delAsk deleteAsk
-	// catalog is the 连接信息 page.
+	// catalog is the 客户端 page.
 	catalog catalogState
 
 	// tok is this frame's resolved visual decisions: the type scale, the

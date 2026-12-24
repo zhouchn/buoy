@@ -59,10 +59,10 @@ func msgRemoveEnvClient(name string) string {
 }
 func msgPickEndpoint() string      { return "选一个接入点" }
 func msgEditInCatalog() string     { return "编辑" }
-func msgEditInCatalogHint() string { return "在连接信息页打开" }
+func msgEditInCatalogHint() string { return "在客户端页打开" }
 func msgEndpointRequired() string  { return "要选一个接入点" }
 func msgEnvProtectedByEndpoint() string {
-	return "受保护跟着接入点走：在连接信息页改"
+	return "受保护跟着接入点走：在客户端页改"
 }
 func msgEnvTimeout() string { return "超时（毫秒）" }
 func msgEnvParams() string  { return "环境参数" }
@@ -120,7 +120,7 @@ var envProtocols = []string{"3.1.1", "5"}
 type envDraft struct {
 	name string
 	// endpoint is what it connects to and clients who as, in turn, the
-	// first the default: IDs from the 连接信息 page. None runs anonymously.
+	// first the default: IDs from the 客户端 page. None runs anonymously.
 	endpoint string
 	clients  []string
 	timeout  string
@@ -597,20 +597,14 @@ func (a *app) envForm(c *ui.Context, e config.Environment) {
 	})
 }
 
-// showEndpoint goes to endpoint id on the 接入点 tab of the 连接信息 page.
-func (a *app) showEndpoint(id string) {
-	show := func() { a.section, a.catalog.tab = "catalog", catEndpoints }
-	if e := &a.catalog.ep; e.changed() && e.of == id {
-		show() // 正在改的就是它：回去接着改
-		return
-	}
-	a.leaveEndpoint(func() { show(); a.openEndpoint(id) })
-}
-
 // envButtons is the form's row of buttons: 保存环境 / 取消 for a new one,
-// 保存修改 / 放弃修改 for a saved one; deleting is on the sidebar row menu.
+// 保存修改 / 放弃修改 for a saved one with edits, else nothing (和客户端页一样，
+// 见 clientSaveButtons); deleting is on the sidebar row menu.
 func (a *app) envButtons(c *ui.Context, e config.Environment) {
 	ed := &a.envEdit
+	if !ed.isNew && !ed.draft.changed(ed.orig) {
+		return
+	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).FillWidth().Children(func() {
 		if ed.isNew {
 			if widget.PrimaryButton(c.Key("env-save-new"), a.t(), msgSaveNewEnv()).Clicked() {
@@ -621,11 +615,10 @@ func (a *app) envButtons(c *ui.Context, e config.Environment) {
 			}
 			return
 		}
-		changed := ed.draft.changed(ed.orig)
-		if widget.PrimaryButton(c.Key("env-save-"+e.ID), a.t(), msgSaveEnv()).Disabled(!changed).Clicked() {
+		if widget.PrimaryButton(c.Key("env-save-"+e.ID), a.t(), msgSaveEnv()).Clicked() {
 			a.saveEnvDraft()
 		}
-		if widget.Button(c.Key("env-discard-"+e.ID), a.t(), msgDiscardEnv()).Disabled(!changed).Clicked() {
+		if widget.Button(c.Key("env-discard-"+e.ID), a.t(), msgDiscardEnv()).Clicked() {
 			ed.draft, ed.err, ed.errField = draftOf(e), "", ""
 		}
 	})

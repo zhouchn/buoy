@@ -56,33 +56,6 @@ func (c *Config) UsersOfClient(id string, wb []WorkbenchConn) Users {
 	return u
 }
 
-// TagCount is how many endpoints have one value of a tag; Value "" counts
-// those without the tag.
-type TagCount struct {
-	Value     string
-	Endpoints int
-}
-
-// TagValues counts the endpoints by their value of tag key: values sorted,
-// the endpoints without it last.
-func (c *Config) TagValues(key string) []TagCount {
-	counts := map[string]int{}
-	for _, e := range c.Endpoints {
-		counts[e.Tags[key]]++
-	}
-	var out []TagCount
-	for v, n := range counts {
-		if v != "" {
-			out = append(out, TagCount{v, n})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Value < out[j].Value })
-	if n := counts[""]; n > 0 {
-		out = append(out, TagCount{"", n})
-	}
-	return out
-}
-
 // TagKeys are every tag key the endpoints use, sorted.
 func (c *Config) TagKeys() []string {
 	seen := map[string]bool{}

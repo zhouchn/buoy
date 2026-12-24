@@ -6,11 +6,13 @@ import (
 	"github.com/morn/buoy/core/config"
 )
 
-// 接入点改了没存就点别的：先问；取消留在原处、内容还在，放弃才换过去。
+// 接入点改了没存就展开另一个：先问；取消留在原处、内容还在，放弃才换过去。
 func TestSwitchingEndpointAsksAboutEdits(t *testing.T) {
-	a := catalogApp(t, taggedCfg())
+	a := catalogApp(t, listCfg())
+	a.openClient("us")
 	a.openEndpoint("ep-1")
 	tt := catalogTester(a)
+	tt.SetSize(1200, 1600)
 	tt.Frame()
 	click := func(name string) {
 		t.Helper()
@@ -19,25 +21,21 @@ func TestSwitchingEndpointAsksAboutEdits(t *testing.T) {
 		}
 		tt.Frame()
 	}
+	click(msgAllowMore())
 	a.catalog.ep.name = "改了没存"
-	click("美国二")
-	if !a.delAsk.open || a.catalog.sel != "ep-1" || a.catalog.ep.name != "改了没存" {
-		t.Fatalf("没问就换了: ask=%v sel=%q name=%q", a.delAsk.open, a.catalog.sel, a.catalog.ep.name)
+	for _, other := range []string{msgEditEndpointOf("美国二"), msgNewEndpointInline(), "运维后台"} {
+		click(other)
+		if !a.delAsk.open || a.catalog.selClient != "us" || a.catalog.ep.of != "ep-1" || a.catalog.ep.name != "改了没存" {
+			t.Fatalf("点 %s 没问就换了: ask=%v ep=%+v", other, a.delAsk.open, a.catalog.ep)
+		}
+		a.delAsk = deleteAsk{}
+		tt.Frame()
 	}
-	click("取消")
-	if a.catalog.ep.of != "ep-1" || a.catalog.ep.name != "改了没存" {
-		t.Fatalf("取消后内容没了: %q %q", a.catalog.ep.of, a.catalog.ep.name)
-	}
-	click("美国二")
-	// 页面上也有一个「放弃修改」，按文字找到的是它：隔着确认框点不到。
-	click(msgDiscard())
-	if !a.delAsk.open || a.catalog.ep.name != "改了没存" {
-		t.Fatalf("隔着确认框点到了页面: ask=%v name=%q", a.delAsk.open, a.catalog.ep.name)
-	}
+	click(msgEditEndpointOf("美国二"))
 	a.delAsk.yes()
 	tt.Frame()
-	if a.catalog.sel != "ep-2" || a.catalog.ep.of != "ep-2" {
-		t.Errorf("放弃后没换过去: sel=%q of=%q", a.catalog.sel, a.catalog.ep.of)
+	if a.catalog.ep.of != "ep-2" || a.catalog.ep.changed() {
+		t.Errorf("放弃后没换过去: of=%q", a.catalog.ep.of)
 	}
 }
 
@@ -46,7 +44,6 @@ func TestSwitchingClientAsksAboutEdits(t *testing.T) {
 	cfg := clientCfg()
 	cfg.Clients = append(cfg.Clients, config.Client{ID: "qa", Name: "测试员", Protocol: "5", Endpoints: []string{"ep-us"}})
 	a := catalogApp(t, cfg)
-	a.catalog.tab = catClients
 	a.openClient("dev")
 	tt := catalogTester(a)
 	tt.Frame()
@@ -65,9 +62,9 @@ func TestUntouchedFormsAreNotDirty(t *testing.T) {
 	a := catalogApp(t, clientCfg())
 	tt := catalogTester(a)
 	for _, open := range []func(){
-		func() { a.catalog.tab = catEndpoints; a.openEndpoint("ep-us") },
-		func() { a.newEndpoint(nil) },
-		func() { a.catalog.tab = catClients; a.openClient("dev") },
+		func() { a.openEndpoint("ep-us") },
+		a.newEndpoint,
+		func() { a.openClient("dev") },
 		a.newClient,
 	} {
 		open()
@@ -99,7 +96,8 @@ func TestUntouchedFormsAreNotDirty(t *testing.T) {
 
 // 从别处点「编辑原接入点」：正在改的就是它，回去接着改；是别的，先问。
 func TestShowEndpointKeepsEdits(t *testing.T) {
-	a := catalogApp(t, taggedCfg())
+	a := catalogApp(t, listCfg())
+	a.openClient("us")
 	a.openEndpoint("ep-1")
 	a.catalog.ep.name = "改了没存"
 	a.section = "connect"
@@ -114,15 +112,56 @@ func TestShowEndpointKeepsEdits(t *testing.T) {
 	}
 }
 
-// 在客户端表单里新建接入点，不碰接入点页上改到一半的内容。
-func TestInlineNewEndpointKeepsEndpointForm(t *testing.T) {
-	a := catalogApp(t, clientCfg())
-	a.openEndpoint("ep-us")
-	a.catalog.ep.name = "改了没存"
-	a.openClient("dev")
-	a.clientNewEndpoint()
-	if a.catalog.ep.name != "改了没存" || !a.catalog.cl.newEP.open {
-		t.Errorf("接入点页的修改没了: %+v", a.catalog.ep)
+// 跳到接入点时落在哪个客户端：正看着的允许它就不换，连没存的修改也留着；不然
+// 换到第一个允许的；谁都不允许就留在原处；一个客户端都没有就开新的。
+func TestShowEndpointPicksClient(t *testing.T) {
+	cfg := listCfg()
+	cfg.Endpoints = append(cfg.Endpoints, config.Endpoint{ID: "ep-x", Name: "没人用", Host: "x", Port: 1883})
+	for _, x := range []struct{ from, ep, want string }{
+		{"us", "ep-1", "us"}, {"us", "ep-4", "both"}, {"us", "ep-x", "us"}, {"", "ep-3", "none"}, {"", "ep-x", "both"},
+	} {
+		a := catalogApp(t, cfg)
+		a.section = "reports"
+		if x.from != "" {
+			a.openClient(x.from)
+			if x.want == x.from {
+				a.catalog.cl.name = "改了没存"
+			}
+		}
+		a.showEndpoint(x.ep)
+		if a.delAsk.open || a.section != "catalog" || a.catalog.selClient != x.want || a.catalog.ep.of != x.ep {
+			t.Errorf("%+v: ask=%v 客户端 %q 接入点 %q", x, a.delAsk.open, a.catalog.selClient, a.catalog.ep.of)
+		}
+		if x.from == x.want && a.catalog.cl.name != "改了没存" {
+			t.Errorf("%+v: 客户端没存的修改丢了", x)
+		}
+		catalogTester(a).Frame()
+		if a.catalog.ep.of != x.ep {
+			t.Errorf("%+v: 画一帧后接入点表单没了", x)
+		}
+	}
+	a := catalogApp(t, taggedCfg())
+	a.showEndpoint("ep-1")
+	if !a.catalog.cl.open || a.catalog.cl.of != "" || a.catalog.ep.of != "ep-1" {
+		t.Errorf("没有客户端时: %+v", a.catalog)
+	}
+}
+
+// 跳过来的接入点要滚进画面里，不是藏在长表单底下。
+func TestShowEndpointScrollsIntoView(t *testing.T) {
+	a := catalogApp(t, listCfg())
+	tt := catalogTester(a)
+	tt.SetSize(1000, 420)
+	a.showEndpoint("ep-1")
+	tt.Frame()
+	tt.Frame()
+	shoot(t, tt, "catalog-reveal")
+	b, ok := tt.Find(msgSaveEndpoint())
+	if !ok {
+		t.Fatalf("没有接入点表单: %q", tt.Texts())
+	}
+	if y := b.Y; y < 0 || y > 420 {
+		t.Errorf("保存按钮在 y=%v，画面外", y)
 	}
 }
 
@@ -140,7 +179,7 @@ func TestReloadAsksAndKeepsPlace(t *testing.T) {
 		t.Fatal("没问就重新载入了")
 	}
 	a.delAsk.yes()
-	if a.catalog.tab != catClients || a.catalog.selClient != id || a.catalog.groupKey != "stage" || !a.catalog.flat {
+	if a.catalog.selClient != id || a.catalog.groupKey != "stage" || !a.catalog.flat {
 		t.Errorf("重新载入后换了地方: %+v", a.catalog)
 	}
 	if a.catalogDirty() {
@@ -153,7 +192,7 @@ func TestReloadAsksAndKeepsPlace(t *testing.T) {
 func TestClientFormTakesAllowListGrowth(t *testing.T) {
 	for _, edited := range []bool{false, true} {
 		a := wbApp(t, wbCfg())
-		a.section, a.catalog.tab = "catalog", catClients
+		a.section = "catalog"
 		a.openClient("us-only")
 		if edited {
 			a.catalog.cl.name = "改了名"
@@ -186,7 +225,6 @@ func TestClientFormTakesAllowListGrowth(t *testing.T) {
 // 使用者自己去掉的接入点不会被补回来。
 func TestClientFormKeepsRemovedEndpoint(t *testing.T) {
 	a := catalogApp(t, clientCfg())
-	a.catalog.tab = catClients
 	a.openClient("dev")
 	a.catalog.cl.allowed["ep-eu"] = false
 	catalogTester(a).Frame()

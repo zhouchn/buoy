@@ -126,6 +126,18 @@ func TestCaseFinishedLandsOnItsClientsCell(t *testing.T) {
 	}
 }
 
+// hasClientsRow reports whether the matrix draws its clients row. 侧栏导航里也有
+// 一项「客户端」，要多出来的那个才是。
+func hasClientsRow(tt *ui.Tester) bool {
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == msgClientsRow() {
+			n++
+		}
+	}
+	return n > 1
+}
+
 // 有环境分了列时，列头下面一行写出各列的客户端；只有一个客户端的环境就是
 // 普通的一列，不写。
 func TestMatrixLabelsSplitColumnsWithClient(t *testing.T) {
@@ -139,12 +151,12 @@ func TestMatrixLabelsSplitColumnsWithClient(t *testing.T) {
 			n++
 		}
 	}
-	if !slices.Contains(tt.Texts(), msgClientsRow()) || n != 1 || !slices.Contains(tt.Texts(), "边界设备") {
+	if !hasClientsRow(tt) || n != 1 || !slices.Contains(tt.Texts(), "边界设备") {
 		t.Errorf("alpha 的两列应各写客户端，beta 只有一列不写: 常规设备×%d; %q", n, tt.Texts())
 	}
 	lib.Cfg.Environments[0].Clients = []string{"cl-a"}
 	tt.Frame()
-	if slices.Contains(tt.Texts(), msgClientsRow()) || slices.Contains(tt.Texts(), "常规设备") {
+	if hasClientsRow(tt) || slices.Contains(tt.Texts(), "常规设备") {
 		t.Errorf("没有环境分列时不该有客户端一行: %q", tt.Texts())
 	}
 }

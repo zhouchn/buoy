@@ -112,7 +112,7 @@ func (a *app) switchDrawer(apply func()) {
 }
 
 // leaveForm runs apply, which replaces the form of name: after a yes when
-// the form is dirty. 抽屉和连接信息页的表单都走这里。
+// the form is dirty. 抽屉和客户端页的表单都走这里。
 func (a *app) leaveForm(dirty bool, name string, apply func()) {
 	if !dirty {
 		apply()
@@ -294,7 +294,7 @@ func envRunSummary(cells map[cellKey]cellState, envID string) engine.Summary {
 
 // lensSection is the drawer's read-only view of what the cases get on e as
 // one client (lensClient): the client, its password, the parameters and
-// whose they are. 改在上面的表单和连接信息页。
+// whose they are. 改在上面的表单和客户端页。
 func (a *app) lensSection(c *ui.Context, e config.Environment) {
 	t := c.Theme()
 	meta := a.t().Text.Meta

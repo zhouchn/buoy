@@ -176,9 +176,9 @@ func (a *app) reload() {
 		// mock 是窗口级的草稿（连接台的输入框等），不属于载入的数据。
 		mock: a.mock,
 		conn: a.conn,
-		// 连接信息页停在哪个分页、哪个条目、怎么分组，是窗口的样子；表单
+		// 客户端页停在哪个客户端、怎么分组，是窗口的样子；表单
 		// 本身不带，由 catalogShow 从新载入的数据重填。
-		catalog: catalogState{tab: a.catalog.tab, sel: a.catalog.sel, selClient: a.catalog.selClient,
+		catalog: catalogState{selClient: a.catalog.selClient,
 			groupKey: a.catalog.groupKey, flat: a.catalog.flat, filter: a.catalog.filter},
 		// tok 是本帧的视觉决定，窗口级的；reload 可能在帧中途被调用，
 		// 丢掉它会让这一帧剩下的部分退回默认字阶。
@@ -196,7 +196,7 @@ func (a *app) reload() {
 
 func msgReloadDiscards() string { return "重新载入会丢掉还没保存的修改" }
 
-// requestReload is ⌘R: reload, after a yes when the drawer or the 连接信息
+// requestReload is ⌘R: reload, after a yes when the drawer or the 客户端
 // page holds edits not saved — reload rebuilds them from the files.
 func (a *app) requestReload() {
 	if a.drawerDirty() || a.catalogDirty() {
@@ -258,8 +258,8 @@ func (a *app) toolbar(c *ui.Context) {
 		})
 }
 
-// pageTitle is what the page is showing: the connection, case, parameter
-// set, plan or report chosen in the sidebar, or the section's own name when
+// pageTitle is what the page is showing: the connection, case, client,
+// plan or report chosen in the sidebar, or the section's own name when
 // nothing is.
 func (a *app) pageTitle() string {
 	switch a.section {
@@ -272,6 +272,8 @@ func (a *app) pageTitle() string {
 			return mc.Name
 		}
 		return sectionLabel("cases")
+	case "catalog":
+		return a.catalogTitle()
 	}
 	return sectionLabel(a.section)
 }

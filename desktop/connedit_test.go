@@ -624,7 +624,7 @@ func TestSavingLiveKeepsFormEdits(t *testing.T) {
 	}
 }
 
-// 来源在连接信息页删掉：表单上的内容（含密码）变成手填的，还能连。
+// 来源在客户端页删掉：表单上的内容（含密码）变成手填的，还能连。
 func TestDeletedSourceLeavesContent(t *testing.T) {
 	a := wbPwApp(t)
 	cfg := a.lib.Cfg.Clone()

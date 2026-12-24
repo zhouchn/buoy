@@ -69,7 +69,7 @@ var sidebarItems = []sidebarItem{
 	{"reports", "矩阵"},
 	{"connect", "工作台"},
 	{"cases", "用例"},
-	{"catalog", "连接信息"},
+	{"catalog", "客户端"},
 }
 
 // sidebarNav is the upper half: the three sections. It is as tall as its
@@ -79,10 +79,24 @@ func (a *app) sidebarNav(c *ui.Context) {
 	// 底色跟外面那一列一致取 Chrome，否则这半截会比上下两头亮一档。
 	ui.Sidebar(c, &a.section, func() {
 		for _, it := range sidebarItems {
-			ui.SidebarItem(c, it.id, nil, it.label)
+			item := ui.SidebarItem(c, it.id, nil, it.label)
+			if it.id == "catalog" && a.catalogDirty() {
+				item.Children(func() { unsavedDot(c) })
+			}
 		}
 	}).FillWidth().Background(a.t().Chrome)
 }
+
+func msgUnsaved() string { return "有未保存的修改" }
+
+// sideDot is a sidebar row's dot at its right end; label says what it means.
+func sideDot(c *ui.Context, color ui.Color, label string) {
+	ui.Column(c).Size(8, 8).Radius(4).Shrink(0).Background(color).Label(label)
+}
+
+// unsavedDot marks what holds edits not saved. 切到别的页时表单留着，不标出来
+// 就会以为已经存了。用强调色：绿、琥珀、红在工作台里说的是连接状态。
+func unsavedDot(c *ui.Context) { sideDot(c, c.Theme().Accent, msgUnsaved()) }
 
 // sectionList is the lower half: the list of the section shown. It grows to
 // the bottom of the window and scrolls on its own.

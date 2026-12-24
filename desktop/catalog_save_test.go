@@ -1,82 +1,100 @@
 package main
 
-import "testing"
+import (
+	"testing"
 
-// 连接信息页的两个表单：没改动时保存点不了，存好了说一声「已保存」，再改或
-// 换一个条目就收起。
+	"github.com/egoist/mygo/ui"
+)
+
+// 客户端表单：没改动时没有保存按钮，存好了说一声「已保存」，再改或换一个就收起。
 func TestCatalogSaveFeedback(t *testing.T) {
-	for _, f := range []struct {
-		tab         int
-		save        string
-		open, other func(a *app)
-		name        func(a *app) *string
-	}{
-		{catEndpoints, msgSaveEndpoint(), func(a *app) { a.openEndpoint("ep-us") }, func(a *app) { a.openEndpoint("ep-eu") },
-			func(a *app) *string { return &a.catalog.ep.name }},
-		{catClients, msgSaveClient(), func(a *app) { a.openClient("dev") }, func(a *app) { a.newClient() },
-			func(a *app) *string { return &a.catalog.cl.name }},
-	} {
-		t.Run(f.save, func(t *testing.T) {
-			a := catalogApp(t, clientCfg())
-			a.catalog.tab = f.tab
-			f.open(a)
-			tt := catalogTester(a)
-			tt.Frame()
-			save := func() {
-				t.Helper()
-				if err := tt.Click(f.save); err != nil {
-					t.Fatal(err)
-				}
-				tt.Frame()
-			}
-			wantSaved := func(when string, want bool) {
-				t.Helper()
-				if got := tt.HasText(msgSaved()); got != want {
-					t.Errorf("%s：「已保存」显示 = %v，应为 %v", when, got, want)
-				}
-			}
-			// 存一次就换一份配置：没换说明按钮点不了。
-			wantSaves := func(when string, want bool) {
-				t.Helper()
-				before := a.lib.Cfg
-				save()
-				if got := a.lib.Cfg != before; got != want {
-					t.Errorf("%s：点保存写了配置 = %v，应为 %v", when, got, want)
-				}
-			}
-			wantSaves("刚打开", false)
-			wantSaved("刚打开", false)
+	a := catalogApp(t, clientCfg())
+	a.openClient("dev")
+	tt := catalogTester(a)
+	tt.Frame()
+	save := func() {
+		t.Helper()
+		if err := tt.Click(msgSaveClient()); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	wantSaved := func(when string, want bool) {
+		t.Helper()
+		if got := tt.HasText(msgSaved()); got != want {
+			t.Errorf("%s：「已保存」显示 = %v，应为 %v", when, got, want)
+		}
+	}
+	wantButtons := func(when string, want bool) {
+		t.Helper()
+		if s, d := tt.HasText(msgSaveClient()), tt.HasText(msgDiscard()); s != want || d != want {
+			t.Errorf("%s：保存 %v、放弃 %v，应为 %v", when, s, d, want)
+		}
+	}
+	wantButtons("刚打开", false)
+	wantSaved("刚打开", false)
 
-			*f.name(a) = "改名"
-			tt.Frame()
-			wantSaves("改了", true)
-			wantSaved("存好后", true)
-			wantSaves("存好后再点", false)
-			wantSaved("存好后再点", true)
-			shoot(t, tt, "catalog-saved-"+itoa(f.tab))
+	a.catalog.cl.name = "改名"
+	tt.Frame()
+	wantButtons("改了", true)
+	before := a.lib.Cfg
+	save()
+	if a.lib.Cfg == before {
+		t.Error("点保存没写配置")
+	}
+	wantButtons("存好后", false)
+	wantSaved("存好后", true)
+	shoot(t, tt, "catalog-saved")
 
-			*f.name(a) = "又改"
-			tt.Frame()
-			wantSaved("又改了", false)
-			*f.name(a) = "改名"
-			tt.Frame()
-			wantSaved("改回去", false)
+	a.catalog.cl.name = "又改"
+	tt.Frame()
+	wantSaved("又改了", false)
+	a.catalog.cl.name = "改名"
+	tt.Frame()
+	wantSaved("改回去", false)
+	wantButtons("改回去", false)
 
-			*f.name(a) = "第三次"
-			tt.Frame()
-			save()
-			wantSaved("再存", true)
-			f.other(a)
-			tt.Frame()
-			wantSaved("换了条目", false)
-		})
+	a.catalog.cl.name = "第三次"
+	tt.Frame()
+	save()
+	wantSaved("再存", true)
+	a.newClient()
+	tt.Frame()
+	wantSaved("换了条目", false)
+}
+
+// 接入点表单：没改动时保存点不了；存好就收起，行上是新名字。
+func TestEndpointSaveClosesForm(t *testing.T) {
+	a := catalogApp(t, clientCfg())
+	a.openClient("dev")
+	a.openEndpoint("ep-us")
+	tt := catalogTester(a)
+	tt.Frame()
+	before := a.lib.Cfg
+	click := func() {
+		t.Helper()
+		if err := tt.Click(msgSaveEndpoint()); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	click()
+	if a.lib.Cfg != before || !a.catalog.ep.open {
+		t.Error("没改动也能存")
+	}
+	a.catalog.ep.name = "北美"
+	tt.Frame()
+	click()
+	if a.catalog.ep.open || !tt.HasText("北美") || a.catalogDirty() {
+		t.Errorf("存好后: open=%v dirty=%v %q", a.catalog.ep.open, a.catalogDirty(), tt.Texts())
 	}
 }
 
 // 新条目没改过也能存；存不下时只有原因，没有「已保存」。
 func TestCatalogSaveNewAndFailed(t *testing.T) {
 	a := catalogApp(t, clientCfg())
-	a.newEndpoint(nil)
+	a.openClient("dev")
+	a.newEndpoint()
 	tt := catalogTester(a)
 	tt.Frame()
 	if err := tt.Click(msgSaveEndpoint()); err != nil {
@@ -91,12 +109,12 @@ func TestCatalogSaveNewAndFailed(t *testing.T) {
 // 表单里还开着没存的新接入点时，存客户端也要有反馈，而那个接入点仍算没存。
 func TestClientSavedWithInlineEndpointOpen(t *testing.T) {
 	a := catalogApp(t, clientCfg())
-	a.catalog.tab = catClients
 	a.openClient("dev")
-	a.clientNewEndpoint()
-	a.catalog.cl.newEP.name = "没存的接入点"
+	a.newEndpoint()
+	a.catalog.ep.name = "没存的接入点"
 	a.catalog.cl.name = "改名"
 	tt := catalogTester(a)
+	tt.SetSize(1200, 1200) // 展开的表单把按钮推下去了
 	tt.Frame()
 	if err := tt.Click(msgSaveClient()); err != nil {
 		t.Fatal(err)
@@ -107,12 +125,12 @@ func TestClientSavedWithInlineEndpointOpen(t *testing.T) {
 	}
 }
 
-// 放弃修改：回到存着的样子，不用再问，也不写配置；没改动时点不了，新条目没有
-// 这个按钮。
+// 放弃修改：回到存着的样子，不用再问，也不写配置；新条目没有这个按钮。
 func TestCatalogDiscard(t *testing.T) {
 	a := catalogApp(t, clientCfg())
 	cfg := a.lib.Cfg
 	tt := catalogTester(a)
+	tt.SetSize(1200, 1200) // 展开的表单把按钮推下去了
 	discard := func() {
 		t.Helper()
 		tt.Frame()
@@ -121,22 +139,6 @@ func TestCatalogDiscard(t *testing.T) {
 		}
 	}
 
-	a.openEndpoint("ep-us")
-	a.catalog.probe = "连得上"
-	discard()
-	if a.catalog.probe == "" {
-		t.Error("没改动时也能点放弃修改")
-	}
-	a.catalog.ep.name, a.catalog.ep.d.host = "改了", ""
-	if a.saveEndpoint() {
-		t.Fatal("没有地址却存下了")
-	}
-	discard()
-	if e := a.catalog.ep; e.of != "ep-us" || e.name != "美国" || e.d.host != "us" || e.err != "" || e.changed() {
-		t.Errorf("接入点没回到原样: %+v", e)
-	}
-
-	a.catalog.tab = catClients
 	a.openClient("dev")
 	a.catalog.cl.name, a.catalog.cl.pw = "改了", "secret"
 	a.catalog.cl.allowed["ep-eu"] = false
@@ -144,11 +146,17 @@ func TestCatalogDiscard(t *testing.T) {
 	if e := a.catalog.cl; e.of != "dev" || e.name != "开发" || e.pw != "" || !e.allowed["ep-eu"] || e.changed() {
 		t.Errorf("客户端没回到原样: %+v", e)
 	}
-	// 只在里面新建接入点填了一半，也能放弃。
-	a.clientNewEndpoint()
-	a.catalog.cl.newEP.name = "填了一半"
-	discard()
-	if a.catalog.cl.newEP.open || a.catalogDirty() {
+	// 只在里面新建接入点填了一半：它自己有取消，客户端没什么可存、可放弃的。
+	a.newEndpoint()
+	a.catalog.ep.name = "填了一半"
+	tt.Frame()
+	if tt.HasText(msgSaveClient()) || tt.HasText(msgDiscard()) {
+		t.Errorf("客户端没改，不该有它的按钮: %q", tt.Texts())
+	}
+	if err := tt.Click(msgCancel()); err != nil {
+		t.Fatal(err)
+	}
+	if a.catalog.ep.open || a.catalogDirty() {
 		t.Error("填了一半的新接入点还在")
 	}
 	if a.delAsk.open || a.lib.Cfg != cfg {
@@ -163,4 +171,43 @@ func TestCatalogDiscard(t *testing.T) {
 	if tt.HasText(msgDiscard()) {
 		t.Error("新客户端没有存着的样子可回")
 	}
+}
+
+// 改了没存：导航的「客户端」和那个客户端旁各有一个圆点，切到别的页还在，放弃后
+// 没有；只改了里面的接入点也算。
+func TestUnsavedDots(t *testing.T) {
+	a := wbPwApp(t)
+	a.mock = newMockState()
+	a.section = "catalog"
+	tt := ui.NewTester(a.view, 1000, 1000)
+	tt.Frame()
+	want := func(when string, n int) {
+		t.Helper()
+		got := 0
+		for _, s := range tt.Texts() {
+			if s == msgUnsaved() {
+				got++
+			}
+		}
+		if got != n {
+			t.Errorf("%s：%d 个圆点，应为 %d: %q", when, got, n, tt.Texts())
+		}
+	}
+	want("没改", 0)
+	label, _ := tt.Find(msgClientName()) // 标签和输入框同名，点标签右边的框
+	tt.ClickAt(label.X+connLabelW+60, label.Y+label.H/2)
+	tt.Type("x") // 不另外画一帧：打完字就该有
+	want("改了名称", 2)
+	shoot(t, tt, "catalog-unsaved")
+	a.section = "reports"
+	tt.Frame()
+	want("切到矩阵", 1)
+	a.section = "catalog"
+	a.openClient(a.catalog.selClient)
+	tt.Frame()
+	want("放弃后", 0)
+	a.newEndpoint()
+	a.catalog.ep.name = "填了一半"
+	tt.Frame()
+	want("只改了接入点", 2)
 }

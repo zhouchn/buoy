@@ -13,14 +13,14 @@ import (
 )
 
 // uiPrefs is how the user arranged the app: the sidebar width, how the
-// endpoint list is grouped (EndpointGroupBy is a tag, "" the workspace's;
-// EndpointsFlat is 不分组) and, kept for mygo by StateKey, each window's
+// client list is grouped (ClientGroupBy is a tag or groupByRole, "" the
+// workspace's; ClientsFlat is 不分组) and, kept for mygo by StateKey, each window's
 // position and size.
 type uiPrefs struct {
-	SidebarWidth    float32                     `json:"sidebarWidth,omitempty"`
-	EndpointGroupBy string                      `json:"endpointGroupBy,omitempty"`
-	EndpointsFlat   bool                        `json:"endpointsFlat,omitempty"`
-	Windows         map[string]mygo.WindowState `json:"windows,omitempty"`
+	SidebarWidth  float32                     `json:"sidebarWidth,omitempty"`
+	ClientGroupBy string                      `json:"clientGroupBy,omitempty"`
+	ClientsFlat   bool                        `json:"clientsFlat,omitempty"`
+	Windows       map[string]mygo.WindowState `json:"windows,omitempty"`
 }
 
 // prefsFile is where uiPrefs is kept, in the data directory.
@@ -97,10 +97,10 @@ func (s *prefsStore) write() error {
 // applyPrefs takes what was remembered.
 func (a *app) applyPrefs(p uiPrefs) {
 	a.sidebarWidth = clampSidebar(p.SidebarWidth)
-	a.catalog.groupKey, a.catalog.flat = p.EndpointGroupBy, p.EndpointsFlat
+	a.catalog.groupKey, a.catalog.flat = p.ClientGroupBy, p.ClientsFlat
 }
 
 // currentPrefs is what to remember: applyPrefs the other way round.
 func (a *app) currentPrefs() uiPrefs {
-	return uiPrefs{SidebarWidth: a.sidebarW(), EndpointGroupBy: a.catalog.groupKey, EndpointsFlat: a.catalog.flat}
+	return uiPrefs{SidebarWidth: a.sidebarW(), ClientGroupBy: a.catalog.groupKey, ClientsFlat: a.catalog.flat}
 }

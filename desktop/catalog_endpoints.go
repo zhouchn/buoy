@@ -17,16 +17,6 @@ import (
 	"github.com/morn/buoy/desktop/widget"
 )
 
-func msgGrouping() string              { return "分组方式" }
-func msgGroupingNow(how string) string { return msgGrouping() + "：" + how }
-func msgNoGrouping() string            { return "不分组" }
-func msgNoTag() string                 { return "未分组" }
-func msgGroupTitle(v string, n int) string {
-	if v == "" {
-		v = msgNoTag()
-	}
-	return fmt.Sprintf("%s (%d)", v, n)
-}
 func msgNewEndpoint() string     { return "新建接入点" }
 func msgNewEndpointName() string { return "新接入点" }
 func msgEndpointName() string    { return "名称" }
@@ -39,17 +29,31 @@ func msgTagKey() string         { return "键" }
 func msgTagValue() string       { return "值" }
 func msgSaveEndpoint() string   { return "保存接入点" }
 func msgDeleteEndpoint() string { return "删除接入点" }
-func msgProbeEndpoint() string  { return "巡检这个接入点" }
+func msgProbeEndpoint() string  { return "巡检" }
 func msgProbing() string        { return "巡检中…" }
 func msgProbeOK(d time.Duration) string {
 	return fmt.Sprintf("连得上（%d ms）", d.Milliseconds())
 }
-func msgProbeAs(client string) string { return "用客户端 " + client + " 连" }
-func msgProbeAnon() string            { return "匿名连" }
-func msgFilterHint() string           { return "筛选名字或标签" }
-func msgUserClient() string           { return "客户端" }
-func msgUserEnv() string              { return "环境" }
-func msgUserWorkbench() string        { return "工作台连接" }
+func msgProbeAs(client string) string      { return "用客户端 " + client + " 连" }
+func msgProbeAnon() string                 { return "匿名连" }
+func msgUserClient() string                { return "客户端" }
+func msgUserEnv() string                   { return "环境" }
+func msgUserWorkbench() string             { return "工作台连接" }
+func msgEditEndpoint() string              { return "编辑" }
+func msgEditEndpointOf(name string) string { return "编辑接入点 " + name }
+func msgNoAllowedEndpoints() string {
+	return "还没有选接入点，至少要选一个"
+}
+func msgAllowMore() string                     { return "+ 添加接入点" }
+func msgOtherEndpoints() string                { return "可选的接入点" }
+func msgFoldEndpoints() string                 { return "收起" }
+func msgAllowEndpoint() string                 { return "选用" }
+func msgAllowEndpointOf(name string) string    { return "选用接入点 " + name }
+func msgDisallowEndpoint() string              { return "移除" }
+func msgDisallowEndpointOf(name string) string { return "移除接入点 " + name }
+func msgEndpointShared() string {
+	return "接入点是共用的，保存后对下面这些也生效："
+}
 func msgDeleteEndpointBlocked(u config.Users) string {
 	return "还在被使用，不能删：" + usersText(u)
 }
@@ -88,13 +92,8 @@ type endpointEditing struct {
 	tags      []tagRow
 	err       string
 	errField  string
-	// onSaved, when set, is told about the endpoint once saved: the client
-	// form that asked for a new one adds it to its allowed list.
-	onSaved func(config.Endpoint)
 	// orig is the fields as opened or last saved (keepOrig).
 	orig *endpointEditing
-	// saved is whether it was just saved, not edited since.
-	saved bool
 }
 
 // keepOrig makes the fields as they are now what changed compares to.
@@ -111,140 +110,18 @@ func (e *endpointEditing) changed() bool {
 		(e.name != o.name || e.d != o.d || e.protected != o.protected || !slices.Equal(e.tags, o.tags))
 }
 
-// groupKey is the tag the endpoint list is grouped by: the one chosen, or
-// the workspace's. 选过的标签可能已经没人用了（上次记下的、换了数据），那就
-// 回到默认的，不让列表莫名其妙地不分组。
-func (a *app) groupKey() string {
-	if slices.Contains(a.lib.Cfg.TagKeys(), a.catalog.groupKey) {
-		return a.catalog.groupKey
-	}
-	return a.lib.Cfg.GroupBy()
-}
-
-// endpointMatches reports whether ep passes the list's filter.
-func (a *app) endpointMatches(ep config.Endpoint) bool {
-	f := strings.TrimSpace(a.catalog.filter)
-	if f == "" {
-		return true
-	}
-	if k, v, ok := strings.Cut(f, ":"); ok {
-		return ep.Tags[strings.TrimSpace(k)] == strings.TrimSpace(v)
-	}
-	f = strings.ToLower(f)
-	if strings.Contains(strings.ToLower(ep.DisplayName()), f) || strings.Contains(strings.ToLower(ep.Host), f) {
-		return true
-	}
-	for _, v := range ep.Tags {
-		if strings.Contains(strings.ToLower(v), f) {
-			return true
-		}
-	}
-	return false
-}
-
-// searchOver is how many entries a list has before it is worth a search
-// box: 再少一眼就看完了，框只是占地方。
-const searchOver = 6
-
-// showsFilter reports whether the endpoint list has its filter box: with
-// many endpoints, or while something is still typed in it.
-func (a *app) showsFilter() bool {
-	return len(a.lib.Cfg.Endpoints) > searchOver || a.catalog.filter != ""
-}
-
-// grouped reports whether the endpoint list is split by tag: not when 不分组
-// is chosen, nor when no endpoint has the tag — 全在「未分组」里就是没分。
-func (a *app) grouped() bool {
-	return !a.catalog.flat && slices.Contains(a.lib.Cfg.TagKeys(), a.groupKey())
-}
-
-// groupMenu is the icon choosing how the endpoint list is grouped: by one of
-// the tags in use, or not at all. 一个标签都没有时没得选，不显示。
-func (a *app) groupMenu(c *ui.Context) {
-	keys := a.lib.Cfg.TagKeys()
-	if len(keys) == 0 {
-		return
-	}
-	now := msgNoGrouping()
-	if a.grouped() {
-		now = a.groupKey()
-	}
-	var items []widget.MenuItem
-	for _, k := range keys {
-		items = append(items, widget.MenuItem{Key: "tag-" + k, Label: k, Checked: a.grouped() && k == a.groupKey(),
-			Do: func() { a.catalog.groupKey, a.catalog.flat = k, false }})
-	}
-	items[0].Heading = msgGrouping()
-	items = append(items, widget.MenuItem{Key: "none", Label: msgNoGrouping(), SepAbove: true, Checked: !a.grouped(),
-		Do: func() { a.catalog.flat = true }})
-	b := widget.IconButton(c.Key("cat-group"), a.t(), msgGroupingNow(now), widget.ListIcon)
-	widget.MenuButton(c, a.t(), &a.catalog.menu, "cat-group", b, widget.MenuSpec{Title: msgGrouping(), KeyPrefix: "cat-group-item-", Items: items, AlignEnd: true})
-}
-
-// endpointGroup is one group of the endpoint list: its title, the tag value a
-// new endpoint in it gets (nil when the list is not grouped), its endpoints.
-type endpointGroup struct {
-	title string
-	tag   *config.TagCount
-	eps   []config.Endpoint
-}
-
-// endpointGroups is the endpoint list as shown: by tag value, those without
-// the tag last, or one plain group; only what passes the filter. 筛选时不留空
-// 的组。
-func (a *app) endpointGroups() []endpointGroup {
-	cfg := a.lib.Cfg
-	if !a.grouped() {
-		g := endpointGroup{title: msgCatalogEndpoints()}
-		for _, ep := range cfg.Endpoints {
-			if a.endpointMatches(ep) {
-				g.eps = append(g.eps, ep)
-			}
-		}
-		return []endpointGroup{g}
-	}
-	key := a.groupKey()
-	var out []endpointGroup
-	for _, v := range cfg.TagValues(key) {
-		g := endpointGroup{tag: &v}
-		for _, ep := range cfg.Endpoints {
-			if ep.Tags[key] == v.Value && a.endpointMatches(ep) {
-				g.eps = append(g.eps, ep)
-			}
-		}
-		if len(g.eps) > 0 {
-			g.title = msgGroupTitle(v.Value, len(g.eps))
-			out = append(out, g)
-		}
-	}
-	return out
-}
-
-// endpointList is the endpoints, grouped as chosen. + on a group starts a
-// new endpoint carrying that group's tag.
-func (a *app) endpointList(c *ui.Context) {
-	sel := a.catalog.sel
-	a.listSidebar(c, &sel, func() {
-		for _, g := range a.endpointGroups() {
-			if a.listGroup(c, g.title, msgNewEndpoint(), func() {
-				for _, ep := range g.eps {
-					ui.SidebarItem(c, ep.ID, nil, ep.DisplayName())
-				}
-			}) {
-				a.leaveEndpoint(func() { a.newEndpoint(g.tag) })
-			}
-		}
-	})
-	if sel != a.catalog.sel {
-		a.leaveEndpoint(func() { a.openEndpoint(sel) })
-	}
+// editEndpoint opens e as the endpoint form inside the client form. 换了表单，
+// 还没回来的巡检结果就不是它的了，不再等。
+func (a *app) editEndpoint(e endpointEditing) {
+	a.catalog.ep, a.catalog.revealEP = e, e.open
+	a.catalog.probe, a.catalog.probeCh = "", nil
 }
 
 // openEndpoint loads endpoint id into the form.
 func (a *app) openEndpoint(id string) {
 	ep, ok := a.lib.Cfg.Endpoint(id)
 	if !ok {
-		a.catalog.ep = endpointEditing{}
+		a.editEndpoint(endpointEditing{})
 		return
 	}
 	e := endpointEditing{open: true, of: ep.ID, name: ep.Name, d: draftOfEndpoint(ep), protected: ep.Protected}
@@ -252,17 +129,12 @@ func (a *app) openEndpoint(id string) {
 		e.tags = append(e.tags, tagRow{k, ep.Tags[k]})
 	}
 	e.keepOrig()
-	a.catalog.sel, a.catalog.ep, a.catalog.probe = id, e, ""
+	a.editEndpoint(e)
 }
 
-// newEndpoint opens the form of a new endpoint; in group g of the list, it
-// carries that group's tag.
-func (a *app) newEndpoint(g *config.TagCount) {
-	a.catalog.sel, a.catalog.ep, a.catalog.probe = "", a.newEndpointForm(g), ""
-}
-
-// newEndpointForm is the form newEndpoint opens.
-func (a *app) newEndpointForm(g *config.TagCount) endpointEditing {
+// newEndpoint opens the form of a new endpoint; saved, the client shown may
+// connect to it.
+func (a *app) newEndpoint() {
 	taken := map[string]bool{}
 	for _, ep := range a.lib.Cfg.Endpoints {
 		taken[ep.DisplayName()] = true
@@ -272,71 +144,186 @@ func (a *app) newEndpointForm(g *config.TagCount) endpointEditing {
 		name = fmt.Sprintf("%s %d", msgNewEndpointName(), n)
 	}
 	e := endpointEditing{open: true, name: name, d: draftOfEndpoint(config.Endpoint{})}
-	if g != nil && g.Value != "" {
-		e.tags = []tagRow{{a.groupKey(), g.Value}}
-	}
 	e.keepOrig()
-	return e
+	a.editEndpoint(e)
 }
 
-// endpointPage is the endpoint form, its buttons, who uses it.
-func (a *app) endpointPage(c *ui.Context) {
-	e := &a.catalog.ep
-	if !e.open {
-		title, hint := msgNoEndpoints(), msgNoEndpointsHint()
-		if len(a.lib.Cfg.Endpoints) > 0 {
-			title, hint = msgNoEndpointMatch(), msgNoMatchHint()
+// endpointMatches reports whether ep's name, address or a tag value has q,
+// in lower case, in it.
+func endpointMatches(ep config.Endpoint, q string) bool {
+	if strings.Contains(strings.ToLower(ep.DisplayName()+"\n"+envAddress(ep)), q) {
+		return true
+	}
+	for _, v := range ep.Tags {
+		if strings.Contains(strings.ToLower(v), q) {
+			return true
 		}
-		a.catalogEmpty(c, "ep-first", title, hint, msgNewEndpoint(), func() { a.newEndpoint(nil) })
+	}
+	return false
+}
+
+// splitEndpoints is every endpoint, by name: those the client form allows,
+// and the others.
+func (a *app) splitEndpoints() (allowed, others []config.Endpoint) {
+	for _, ep := range sortedEndpoints(a.lib.Cfg) {
+		if a.catalog.cl.allowed[ep.ID] {
+			allowed = append(allowed, ep)
+		} else {
+			others = append(others, ep)
+		}
+	}
+	return allowed, others
+}
+
+// showsOthers reports whether the endpoints the client may not connect to
+// are listed: 点开了，或者正在新建、正在改的就是其中一个——收着就看不见表单。
+func (a *app) showsOthers() bool {
+	cl, e := &a.catalog.cl, &a.catalog.ep
+	return cl.adding || e.open && !cl.allowed[e.of]
+}
+
+// endpointRows is the client form's endpoints: those it may connect to, and,
+// behind 添加接入点, all the others. 平时只列允许的，这张卡片说的是这个客户端；
+// 其余的点开就全在：没人用的接入点只有那里看得到、删得掉。
+func (a *app) endpointRows(c *ui.Context, key string, cl *clientEditing) {
+	allowed, others := a.splitEndpoints()
+	if len(allowed) == 0 {
+		ui.Row(c).MinHeight(32).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, msgNoAllowedEndpoints()).TextColor(c.Theme().TextMuted).Wrap()
+		})
+	}
+	for _, ep := range allowed {
+		a.endpointRow(c, key, ep, msgDisallowEndpoint(), msgDisallowEndpointOf(ep.DisplayName()), func() { cl.allow(ep.ID, false) })
+	}
+	switch {
+	case a.showsOthers():
+		a.otherEndpoints(c, key, cl, others)
+	case len(others) == 0: // 没有可选的，只能新建
+		a.newEndpointLink(c, key)
+	case a.linkButton(c.Key(key+"-epadd"), msgAllowMore()).AlignSelf(ui.Start).Clicked():
+		cl.adding = true
+	}
+}
+
+// otherEndpoints lists others to pick from, edit or delete, with a search
+// box when they are many, and makes new ones.
+func (a *app) otherEndpoints(c *ui.Context, key string, cl *clientEditing, others []config.Endpoint) {
+	t := c.Theme()
+	e := &a.catalog.ep
+	ui.Divider(c)
+	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(32).Children(func() {
+		ui.Text(c, msgOtherEndpoints()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Grow(1).SingleLine()
+		if widget.TextButton(c.Key(key+"-epfold"), a.t(), msgFoldEndpoints()).Clicked() {
+			fold := func() { cl.adding, cl.search = false, "" }
+			if e.open && !cl.allowed[e.of] { // 表单也一起收起
+				a.leaveEndpoint(func() { a.editEndpoint(endpointEditing{}); fold() })
+			} else {
+				fold()
+			}
+		}
+	})
+	if len(others) > searchOver || cl.search != "" {
+		widget.TextInput(c.Key(key+"-epsearch"), a.t(), &cl.search).Placeholder(msgSearchEndpoints()).Label(msgSearchEndpoints()).FillWidth()
+	}
+	q := strings.ToLower(strings.TrimSpace(cl.search))
+	for _, ep := range others {
+		if endpointMatches(ep, q) || e.open && e.of == ep.ID { // 正在改的筛不掉
+			a.endpointRow(c, key, ep, msgAllowEndpoint(), msgAllowEndpointOf(ep.DisplayName()), func() { cl.allow(ep.ID, true) })
+		}
+	}
+	if e.open && e.of == "" {
+		a.endpointEditor(c)
 		return
 	}
+	a.newEndpointLink(c, key)
+}
+
+// newEndpointLink is + 新建接入点.
+func (a *app) newEndpointLink(c *ui.Context, key string) {
+	if a.linkButton(c.Key(key+"-newep"), msgNewEndpointInline()).AlignSelf(ui.Start).Clicked() {
+		a.leaveEndpoint(a.newEndpoint)
+	}
+}
+
+// endpointRow is one endpoint: its name, where it is, 编辑, and the button
+// that moves it to the other list (named full for assistive technology); its
+// form opens under it.
+func (a *app) endpointRow(c *ui.Context, key string, ep config.Endpoint, action, full string, do func()) {
+	editing := a.catalog.ep.open && a.catalog.ep.of == ep.ID
+	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(32).Children(func() {
+		ui.Text(c, ep.DisplayName()).Shrink(1).MinWidth(0).SingleLine() // 名字再长也留着右边的按钮
+		info := []string{envAddress(ep)}
+		for _, k := range ep.Tags.Keys() {
+			info = append(info, ep.Tags[k])
+		}
+		ui.Text(c, strings.Join(info, " · ")).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0).SingleLine()
+		if !editing && widget.TextButton(c.Key(key+"-epedit-"+ep.ID), a.t(), msgEditEndpoint()).Label(msgEditEndpointOf(ep.DisplayName())).Clicked() {
+			a.leaveEndpoint(func() { a.openEndpoint(ep.ID) })
+		}
+		if widget.TextButton(c.Key(key+"-epmove-"+ep.ID), a.t(), action).Label(full).Clicked() {
+			do()
+		}
+	})
+	if editing {
+		a.endpointEditor(c)
+	}
+}
+
+// endpointEditor is the endpoint form as it opens in the list: its fields,
+// who else it changes for, its buttons.
+func (a *app) endpointEditor(c *ui.Context) {
 	t := c.Theme()
-	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).Gap(12).MaxWidth(connFormW).Children(func() {
-			a.formCard(c, func() { a.endpointForm(c, "ep", e) })
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				save, discard := a.saveButtons(c, "ep", msgSaveEndpoint(), e.of == "", e.changed(), e.changed(), &e.saved)
-				switch {
-				case save:
-					a.saveEndpoint()
-				case discard:
-					a.openEndpoint(e.of)
-				}
-				if e.of != "" {
-					label := msgProbeEndpoint()
-					if a.catalog.probe == msgProbing() {
-						label = msgProbing()
-					}
-					if widget.Button(c.Key("ep-probe"), a.t(), label).Disabled(a.catalog.probe == msgProbing()).Clicked() {
-						a.probeEndpoint(e.of)
-					}
-					ui.Spacer(c) // 删除离保存远一点
-					u := a.lib.Cfg.UsersOfEndpoint(e.of, a.lib.Workbench)
-					del := widget.Button(c.Key("ep-del"), a.t(), msgDeleteEndpoint()).TextColor(t.Danger).Disabled(!u.Empty())
-					if !u.Empty() {
-						del.Tooltip(msgDeleteEndpointBlocked(u))
-					}
-					if del.Clicked() && u.Empty() {
-						id, name := e.of, e.name
-						a.askDelete(msgDeleteEndpointAsk(name), msgDeleteEndpointDetail(), func() { a.deleteEndpoint(id) })
-					}
-				}
-			})
-			if e.err != "" {
-				ui.Text(c, e.err).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
-			}
-			if a.catalog.probe != "" && a.catalog.probe != msgProbing() {
-				ui.Text(c, a.catalog.probe).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Wrap()
-			}
+	e := &a.catalog.ep
+	box := ui.Column(c.Key("ep-form")).Gap(8).Padding(12).Radius(a.t().Radius.Inner).Background(a.t().Fill.Well)
+	if a.catalog.revealEP {
+		a.catalog.revealEP = false
+		box.ScrollIntoView()
+	}
+	box.Children(func() {
+		a.endpointForm(c, "ep", e)
+		if users := a.otherEndpointUsers(e.of); len(users) > 0 {
+			ui.Text(c, msgEndpointShared()).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Wrap()
+			a.userLinks(c, "ep", users)
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			save := widget.PrimaryButton(c.Key("ep-save"), a.t(), msgSaveEndpoint()).Disabled(e.of != "" && !e.changed()).Clicked()
+			cancel := widget.Button(c.Key("ep-cancel"), a.t(), msgCancel()).Clicked()
 			if e.of != "" {
-				a.usedByList(c, "ep", a.endpointUsers(e.of))
+				label := msgProbeEndpoint()
+				if a.catalog.probe == msgProbing() {
+					label = msgProbing()
+				}
+				if widget.Button(c.Key("ep-probe"), a.t(), label).Disabled(a.catalog.probe == msgProbing()).Clicked() {
+					a.probeEndpoint(e.of)
+				}
+				ui.Spacer(c) // 删除离保存远一点
+				u := a.lib.Cfg.UsersOfEndpoint(e.of, a.lib.Workbench)
+				del := widget.Button(c.Key("ep-del"), a.t(), msgDeleteEndpoint()).TextColor(t.Danger).Disabled(!u.Empty())
+				if !u.Empty() {
+					del.Tooltip(msgDeleteEndpointBlocked(u))
+				}
+				if del.Clicked() && u.Empty() {
+					id, name := e.of, e.name
+					a.askDelete(msgDeleteEndpointAsk(name), msgDeleteEndpointDetail(), func() { a.deleteEndpoint(id) })
+				}
+			}
+			switch {
+			case save:
+				a.saveEndpoint()
+			case cancel:
+				a.editEndpoint(endpointEditing{})
 			}
 		})
+		if e.err != "" {
+			ui.Text(c, e.err).FontSize(a.t().Text.Meta).TextColor(t.Danger).Wrap()
+		}
+		if a.catalog.probe != "" && a.catalog.probe != msgProbing() {
+			ui.Text(c, a.catalog.probe).FontSize(a.t().Text.Meta).TextColor(t.TextMuted).Wrap()
+		}
 	})
 }
 
-// endpointForm draws e's fields: name, address, protected, tags. The
-// client form opens the same form for a new endpoint.
+// endpointForm draws e's fields: name, address, protected, tags.
 func (a *app) endpointForm(c *ui.Context, key string, e *endpointEditing) {
 	t := c.Theme()
 	a.connRow(c, msgEndpointName(), func() {
@@ -375,19 +362,11 @@ func (a *app) endpointOf(e *endpointEditing) (config.Endpoint, error) {
 	return ep, ep.Validate()
 }
 
-// saveEndpoint saves the form to buoy.yaml; false, with the reason on
-// the form, when it cannot.
+// saveEndpoint saves the endpoint form to buoy.yaml and closes it; a new
+// endpoint is allowed for the client shown. False, with the reason on the
+// form, when it cannot.
 func (a *app) saveEndpoint() bool {
 	e := &a.catalog.ep
-	ok := a.commitEndpoint(e)
-	if ok {
-		a.catalog.sel = e.of
-	}
-	return ok
-}
-
-// commitEndpoint saves e, new or edited, and tells e.onSaved.
-func (a *app) commitEndpoint(e *endpointEditing) bool {
 	e.err, e.errField = "", ""
 	ep, err := a.endpointOf(e)
 	if err != nil {
@@ -409,12 +388,11 @@ func (a *app) commitEndpoint(e *endpointEditing) bool {
 		e.err = err.Error()
 		return false
 	}
-	e.of = ep.ID
-	e.keepOrig()
-	e.saved = true
-	if e.onSaved != nil {
-		e.onSaved(ep)
+	if cl := &a.catalog.cl; e.of == "" && cl.open {
+		cl.allow(ep.ID, true)
+		cl.adding, cl.search = false, "" // 要的就是它，不用再挑
 	}
+	a.editEndpoint(endpointEditing{})
 	return true
 }
 
@@ -431,15 +409,17 @@ func (a *app) deleteEndpoint(id string) {
 		return
 	}
 	detach()
-	a.catalog.sel, a.catalog.ep = "", endpointEditing{}
+	delete(a.catalog.cl.allowed, id) // 刚选用、还没存的
+	a.editEndpoint(endpointEditing{})
 }
 
-// endpointUsers is who uses endpoint id, each with where clicking goes.
-func (a *app) endpointUsers(id string) []catalogUser {
+// otherEndpointUsers is who uses endpoint id besides the client shown, each
+// with where clicking goes.
+func (a *app) otherEndpointUsers(id string) []catalogUser {
 	cfg := a.lib.Cfg
 	var out []catalogUser
 	for _, cl := range cfg.Clients {
-		if cl.Allows(id) {
+		if cl.Allows(id) && cl.ID != a.catalog.cl.of {
 			clID := cl.ID
 			out = append(out, catalogUser{msgUserClient(), cl.DisplayName(), func() { a.showClient(clID) }})
 		}
@@ -459,14 +439,43 @@ func (a *app) endpointUsers(id string) []catalogUser {
 	return out
 }
 
-// showClient goes to client id on the 客户端 tab.
+// showClient goes to client id on the 客户端 page.
 func (a *app) showClient(id string) {
-	show := func() { a.section, a.catalog.tab = "catalog", catClients }
-	if e := &a.catalog.cl; e.changed() && e.of == id {
-		show() // 正在改的就是它：回去接着改
+	if e := &a.catalog.cl; e.open && e.of == id && a.catalogDirty() {
+		a.section = "catalog" // 正在改的就是它：回去接着改
 		return
 	}
-	a.leaveClient(func() { show(); a.openClient(id) })
+	a.leaveClient(func() { a.section = "catalog"; a.openClient(id) })
+}
+
+// showEndpoint goes to endpoint id on the 客户端 page, open for editing
+// inside a client that may connect to it: the one shown when it may, or the
+// first that may. 谁都不允许它时留在当前客户端里打开，其余的接入点会跟着展开。
+func (a *app) showEndpoint(id string) {
+	cfg := a.lib.Cfg
+	if e := &a.catalog.ep; e.changed() && e.of == id {
+		a.section = "catalog" // 正在改的就是它：回去接着改
+		return
+	}
+	target := a.catalog.selClient
+	if cl, ok := cfg.Client(target); !ok || !cl.Allows(id) {
+		if first := probeClient(cfg, "", id); first != nil {
+			target = first.ID
+		}
+	}
+	if a.catalog.cl.open && target == a.catalog.selClient {
+		a.leaveEndpoint(func() { a.section = "catalog"; a.openEndpoint(id) })
+		return
+	}
+	a.leaveClient(func() {
+		a.section = "catalog"
+		a.catalog.selClient, a.catalog.cl = target, clientEditing{}
+		a.catalogShow()
+		if !a.catalog.cl.open { // 一个客户端都没有
+			a.newClient()
+		}
+		a.openEndpoint(id)
+	})
 }
 
 // showEnv goes to environment id: the matrix, its drawer open.
@@ -480,9 +489,12 @@ func (a *app) showWorkbench(id string) {
 	a.conn.selectSaved(id)
 }
 
-// probeClient is the client the endpoint's check connects as: the first
-// that allows it; nil for anonymous.
-func probeClient(cfg *config.Config, id string) *config.Client {
+// probeClient is the client the endpoint's check connects as: prefer when it
+// allows the endpoint, or the first that does; nil for anonymous.
+func probeClient(cfg *config.Config, prefer, id string) *config.Client {
+	if cl, ok := cfg.Client(prefer); ok && cl.Allows(id) {
+		return &cl
+	}
 	for _, cl := range cfg.Clients {
 		if cl.Allows(id) {
 			cl := cl
@@ -500,7 +512,7 @@ func (a *app) probeEndpoint(id string) {
 	if !ok {
 		return
 	}
-	cl := probeClient(cfg, id)
+	cl := probeClient(cfg, a.catalog.cl.of, id)
 	as := msgProbeAnon()
 	probe := config.Environment{ID: "probe-" + id, Name: ep.DisplayName(), Endpoint: id}
 	if cl != nil {

@@ -36,7 +36,7 @@ func TestInPlaceEditsKeepTheirBox(t *testing.T) {
 			},
 		},
 		{
-			name: "连接页标题", shown: "重命名连接", below: "客户端", isBox: true, inset: titlePadX,
+			name: "连接页标题", shown: "重命名连接", below: "接入点", isBox: true, inset: titlePadX,
 			start: func(a *app) { a.startRename() },
 			fail: func(a *app) {
 				a.conn.cur().nameDraft = "本地 broker"

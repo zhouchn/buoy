@@ -121,13 +121,8 @@ func TestUsersOfClient(t *testing.T) {
 	}
 }
 
-func TestTagValues(t *testing.T) {
+func TestTagKeys(t *testing.T) {
 	cfg := refsCfg()
-	got := cfg.TagValues("region")
-	want := []TagCount{{"us", 2}, {"", 1}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v want %v", got, want)
-	}
 	if !reflect.DeepEqual(cfg.TagKeys(), []string{"region"}) {
 		t.Errorf("TagKeys = %v", cfg.TagKeys())
 	}

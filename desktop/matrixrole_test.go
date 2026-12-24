@@ -30,12 +30,15 @@ func TestClientsRowShowsRole(t *testing.T) {
 	a, tt := matrixApp(t)
 	ownClients(a)
 	tt.Frame()
-	if slices.Contains(tt.Texts(), msgClientsRow()) {
+	if hasClientsRow(tt) {
 		t.Errorf("全是单列、都没角色时不画这一行: %q", tt.Texts())
 	}
 	setRole(t, a, "cl-a", "设备")
 	tt.Frame()
-	for _, want := range []string{msgClientsRow(), "设备", "边界设备"} {
+	if !hasClientsRow(tt) {
+		t.Errorf("有角色时应画这一行: %q", tt.Texts())
+	}
+	for _, want := range []string{"设备", "边界设备"} {
 		if !slices.Contains(tt.Texts(), want) {
 			t.Errorf("缺 %q: %q", want, tt.Texts())
 		}

@@ -75,7 +75,7 @@ const (
 )
 
 // connParams is one connection as the 连接 page holds it: which client to
-// connect as and which endpoint to connect to (连接信息页定义的), what was
+// connect as and which endpoint to connect to (客户端页定义的), what was
 // typed over them (connedit.go), and the 工作台's own state. 保存下来的只有
 // 引用（config.WorkbenchConn）：填的内容保存时先变成接入点和客户端。
 //
@@ -1390,7 +1390,7 @@ func (a *app) attachConnStore() {
 }
 
 // persist writes the saved connections to the store, if there is one, and
-// makes them the library's: 连接信息页的「被谁用」要看见它们。
+// makes them the library's: 客户端页的「被谁用」要看见它们。
 func (m *connState) persist() error {
 	if m.store == nil {
 		return nil

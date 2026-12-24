@@ -23,7 +23,7 @@ func msgPickRole() string         { return "选已有的角色" }
 func msgPassword() string         { return "密码" }
 func msgPasswordKeep() string     { return "留空则不改" }
 func msgPasswordClear() string    { return "清除密码" }
-func msgAllowedEndpoints() string { return "允许的接入点" }
+func msgAllowedEndpoints() string { return "可连接的接入点" }
 func msgSearchEndpoints() string  { return "搜索接入点" }
 func msgNewEndpointInline() string {
 	return "+ 新建接入点"
@@ -54,15 +54,14 @@ type clientEditing struct {
 	// takes the one there away.
 	pw      string
 	clearPW bool
-	// allowed is the endpoints it may connect to, by ID; search narrows the
-	// list shown.
+	// allowed is the endpoints it may connect to, by ID; adding is whether
+	// the others are listed too, to pick from, narrowed by search.
 	allowed map[string]bool
+	adding  bool
 	search  string
 	tags    []tagRow
 	// params is the client's own parameters, as typed.
-	params []paramDraft
-	// newEP is the endpoint being made from this form; saved, it is allowed.
-	newEP    endpointEditing
+	params   []paramDraft
 	err      string
 	errField string
 	// sealed is the saved password, kept as it is unless pw or clearPW.
@@ -73,6 +72,14 @@ type clientEditing struct {
 	saved bool
 }
 
+// allow lets the client connect to endpoint id, or no longer.
+func (e *clientEditing) allow(id string, on bool) {
+	if e.allowed == nil {
+		e.allowed = map[string]bool{}
+	}
+	e.allowed[id] = on
+}
+
 // keepOrig makes the fields as they are now what changed compares to.
 func (e *clientEditing) keepOrig() {
 	o := *e
@@ -81,7 +88,7 @@ func (e *clientEditing) keepOrig() {
 	e.orig = &o
 }
 
-// takeAllowed ticks the endpoints cl was let onto since the form was opened:
+// takeAllowed allows the endpoints cl was let onto since the form was opened:
 // 工作台保存连接会放宽允许名单，表单还是旧的话，再存就等于把它们去掉。
 // 表单以外只有这一样会变；使用者自己去掉的在 orig 里有，不会补回来。
 func (e *clientEditing) takeAllowed(cl config.Client) {
@@ -95,18 +102,14 @@ func (e *clientEditing) takeAllowed(cl config.Client) {
 	}
 }
 
-// changed reports whether the form holds edits not saved, an endpoint being
-// made inside it included.
-func (e *clientEditing) changed() bool { return e.edited() || e.open && e.newEP.changed() }
-
-// edited reports whether the client's own fields hold edits not saved: what
-// 保存客户端 would save. 里面正在新建的接入点有自己的保存按钮，不算在内。
-func (e *clientEditing) edited() bool {
+// changed reports whether the client's own fields hold edits not saved. 里面
+// 打开的接入点有自己的保存按钮，不算在内。
+func (e *clientEditing) changed() bool {
 	o := e.orig
 	if !e.open || o == nil {
 		return false
 	}
-	// 勾上又去掉的在 allowed 里留着 false，和没有是一回事。
+	// 选用又移除的在 allowed 里留着 false，和没有是一回事。
 	allows := func(m map[string]bool) map[string]bool {
 		m = maps.Clone(m)
 		maps.DeleteFunc(m, func(_ string, on bool) bool { return !on })
@@ -117,29 +120,12 @@ func (e *clientEditing) edited() bool {
 		!slices.Equal(e.tags, o.tags) || !slices.Equal(e.params, o.params)
 }
 
-// clientList is the clients, by name. + starts a new one.
-func (a *app) clientList(c *ui.Context) {
-	cfg := a.lib.Cfg
-	sel := a.catalog.selClient
-	a.listSidebar(c, &sel, func() {
-		if a.listGroup(c, msgCatalogClients(), msgNewClient(), func() {
-			for _, cl := range cfg.Clients {
-				ui.SidebarItem(c, cl.ID, nil, cl.DisplayName())
-			}
-		}) {
-			a.leaveClient(a.newClient)
-		}
-	})
-	if sel != a.catalog.selClient {
-		a.leaveClient(func() { a.openClient(sel) })
-	}
-}
-
-// openClient loads client id into the form.
+// openClient loads client id into the form; no endpoint is open in it.
 func (a *app) openClient(id string) {
 	cl, ok := a.lib.Cfg.Client(id)
 	if !ok {
 		a.catalog.cl = clientEditing{}
+		a.editEndpoint(endpointEditing{})
 		return
 	}
 	e := clientEditing{open: true, of: cl.ID, name: cl.Name, role: cl.Role, d: draftOfClient(cl),
@@ -152,6 +138,7 @@ func (a *app) openClient(id string) {
 	}
 	e.keepOrig()
 	a.catalog.selClient, a.catalog.cl = id, e
+	a.editEndpoint(endpointEditing{})
 }
 
 // newClient opens the form of a new client. With no endpoint yet there is
@@ -166,25 +153,13 @@ func (a *app) newClient() {
 		name = fmt.Sprintf("%s %d", msgNewClientName(), n)
 	}
 	a.catalog.selClient = ""
-	a.catalog.cl = clientEditing{open: true, name: name, d: draftOfClient(config.Client{Protocol: "5"}), allowed: map[string]bool{}}
+	a.catalog.cl = clientEditing{open: true, name: name, d: draftOfClient(config.Client{Protocol: "5"}), allowed: map[string]bool{},
+		adding: len(a.lib.Cfg.Endpoints) > 0} // 一个都没选：直接摆出来挑
 	a.catalog.cl.keepOrig()
+	a.editEndpoint(endpointEditing{})
 	if len(a.lib.Cfg.Endpoints) == 0 {
-		a.clientNewEndpoint()
+		a.newEndpoint()
 	}
-}
-
-// clientNewEndpoint opens the endpoint form inside the client form; the
-// endpoint, once saved, is allowed.
-func (a *app) clientNewEndpoint() {
-	e := a.newEndpointForm(nil)
-	e.onSaved = func(ep config.Endpoint) {
-		if a.catalog.cl.allowed == nil {
-			a.catalog.cl.allowed = map[string]bool{}
-		}
-		a.catalog.cl.allowed[ep.ID] = true
-		a.catalog.cl.newEP = endpointEditing{}
-	}
-	a.catalog.cl.newEP = e
 }
 
 // clientPage is the client form, its buttons, who uses it.
@@ -204,13 +179,7 @@ func (a *app) clientPage(c *ui.Context) {
 			}
 			a.clientForm(c, "cl", e)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				save, discard := a.saveButtons(c, "cl", msgSaveClient(), e.of == "", e.edited(), e.changed(), &e.saved)
-				switch {
-				case save:
-					a.saveClient()
-				case discard:
-					a.openClient(e.of)
-				}
+				a.clientSaveButtons(c, e)
 				if e.of != "" {
 					ui.Spacer(c) // 删除离保存远一点
 					del := widget.Button(c.Key("cl-del"), a.t(), msgDeleteClient()).TextColor(t.Danger).Disabled(!u.Empty())
@@ -233,10 +202,34 @@ func (a *app) clientPage(c *ui.Context) {
 	})
 }
 
-// clientForm draws e's fields in three cards: 它是谁（名称、测试角色），怎么登录
-// （和工作台的客户端卡片一样），能连哪里、带什么参数和标签。
+// clientSaveButtons is 保存客户端 and 放弃修改 while e holds edits, and 已保存 once
+// saved until the next one. 没改动时不摆出来：两个灰按钮像是有事没做完。新客户端
+// 没改过也能存，也没有存着的样子可回。里面的接入点有自己的保存和取消，只改了它
+// 时这里不出现。
+func (a *app) clientSaveButtons(c *ui.Context, e *clientEditing) {
+	isNew, edited := e.of == "", e.changed()
+	if edited {
+		e.saved = false // 改过再改回去，也不再说刚存过
+	}
+	if e.saved {
+		ui.Text(c, msgSaved()).FontSize(a.t().Text.Meta).TextColor(c.Theme().TextMuted)
+	}
+	if !isNew && !edited {
+		return
+	}
+	save := widget.PrimaryButton(c.Key("cl-save"), a.t(), msgSaveClient()).Clicked()
+	discard := !isNew && widget.Button(c.Key("cl-discard"), a.t(), msgDiscard()).Clicked()
+	switch {
+	case save:
+		a.saveClient()
+	case discard:
+		a.openClient(e.of)
+	}
+}
+
+// clientForm draws e's fields in four cards: 它是谁（名称、测试角色），能连哪里，
+// 怎么登录（和工作台的客户端卡片一样），带什么参数和标签。
 func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
-	t := c.Theme()
 	a.formCard(c, func() {
 		a.connRow(c, msgClientName(), func() {
 			widget.TextInput(c.Key(key+"-name"), a.t(), &e.name).Grow(1).MinWidth(0).Label(msgClientName())
@@ -246,6 +239,11 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 			a.rolePicker(c, key+"-role-pick", &e.role)
 		})
 		formRows{a: a, c: c}.note(msgClientRoleNote())
+	})
+	a.formCard(c, func() {
+		a.labeledRow(c, msgAllowedEndpoints(), "", func() {
+			a.endpointRows(c, key, e)
+		})
 	})
 	a.formCard(c, func() {
 		f := a.connectForm(c, key, &e.d, &e.group, false, e.errField)
@@ -267,48 +265,6 @@ func (a *app) clientForm(c *ui.Context, key string, e *clientEditing) {
 		f.advanced()
 	})
 	a.formCard(c, func() {
-		a.labeledRow(c, msgAllowedEndpoints(), "", func() {
-			if len(a.lib.Cfg.Endpoints) > searchOver {
-				widget.TextInput(c.Key(key+"-epsearch"), a.t(), &e.search).Placeholder(msgSearchEndpoints()).Label(msgSearchEndpoints()).FillWidth()
-			}
-			q := strings.ToLower(strings.TrimSpace(e.search))
-			ui.Column(c).Gap(8).PaddingY(6).Children(func() {
-				for _, ep := range sortedEndpoints(a.lib.Cfg) {
-					label := ep.DisplayName() + "  " + ep.Host
-					if q != "" && !strings.Contains(strings.ToLower(label), q) && !e.allowed[ep.ID] {
-						continue
-					}
-					on := e.allowed[ep.ID]
-					ui.Checkbox(c.Key(key+"-ep-"+ep.ID), &on, label)
-					if on != e.allowed[ep.ID] {
-						if e.allowed == nil {
-							e.allowed = map[string]bool{}
-						}
-						e.allowed[ep.ID] = on
-					}
-				}
-			})
-			if !e.newEP.open {
-				if a.linkButton(c.Key(key+"-newep"), msgNewEndpointInline()).AlignSelf(ui.Start).Clicked() {
-					a.clientNewEndpoint()
-				}
-				return
-			}
-			ui.Column(c).Gap(8).Padding(12).Radius(a.t().Radius.Inner).Background(a.t().Fill.Well).Children(func() {
-				a.endpointForm(c, key+"-newep", &e.newEP)
-				ui.Row(c).Gap(t.Space(2)).Children(func() {
-					if widget.PrimaryButton(c.Key(key+"-newep-save"), a.t(), msgSaveEndpoint()).Clicked() {
-						a.commitEndpoint(&e.newEP)
-					}
-					if widget.Button(c.Key(key+"-newep-cancel"), a.t(), msgCancel()).Clicked() {
-						e.newEP = endpointEditing{}
-					}
-				})
-				if e.newEP.err != "" {
-					ui.Text(c, e.newEP.err).TextColor(t.Danger).Wrap()
-				}
-			})
-		})
 		a.labeledRow(c, msgClientParams(), msgClientParamsHint(), func() {
 			a.paramRows(c, key+"-p", &e.params, true, e.errField == "params")
 		})
@@ -403,6 +359,7 @@ func (a *app) saveClient() bool {
 		return false
 	}
 	e.of, e.role, e.sealed, e.pw, e.clearPW = cl.ID, cl.Role, cl.Password, "", false
+	e.adding, e.search = false, ""
 	e.keepOrig()
 	e.saved = true
 	a.catalog.selClient = cl.ID
@@ -423,6 +380,7 @@ func (a *app) deleteClient(id string) {
 	}
 	detach()
 	a.catalog.selClient, a.catalog.cl = "", clientEditing{}
+	a.editEndpoint(endpointEditing{})
 }
 
 // clientUsers is who uses client id, each with where clicking goes.

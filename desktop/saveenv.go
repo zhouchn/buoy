@@ -13,7 +13,7 @@ import (
 
 func msgSaveAsEnv() string { return "存成环境" }
 func msgSaveAsEnvHint() string {
-	return "新环境连同一个接入点、默认用同一个客户端；地址和身份改在连接信息页，两边一起变"
+	return "新环境连同一个接入点、默认用同一个客户端；地址和身份改在客户端页，两边一起变"
 }
 func msgSaveEnvDo() string { return "保存环境" }
 

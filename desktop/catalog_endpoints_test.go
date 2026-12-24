@@ -13,7 +13,7 @@ import (
 	"github.com/morn/buoy/core/creds"
 )
 
-// catalogApp is the app on the 连接信息 page over cfg, saving to a fresh
+// catalogApp is the app on the 客户端 page over cfg, saving to a fresh
 // directory.
 func catalogApp(t *testing.T, cfg *config.Config) *app {
 	t.Helper()
@@ -42,46 +42,23 @@ func taggedCfg() *config.Config {
 	}}
 }
 
-func TestCatalogGroupsByTag(t *testing.T) {
-	a := catalogApp(t, taggedCfg())
-	tt := catalogTester(a)
-	tt.Frame()
-	for _, want := range []string{"us (2)", "未分组 (1)", "美国一", "无标签"} {
-		if !tt.HasText(want) {
-			t.Errorf("没有 %q；看到 %q", want, tt.Texts())
-		}
-	}
-}
-
-func TestCatalogSwitchGroupKey(t *testing.T) {
-	a := catalogApp(t, taggedCfg())
-	tt := catalogTester(a)
-	tt.Frame()
-	if err := tt.Click(msgGroupingNow("region")); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("stage"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("prod (1)") || !tt.HasText("未分组 (2)") {
-		t.Errorf("按 stage 分组后看到 %q", tt.Texts())
-	}
-}
-
+// 被别处用着的删不掉；展开的表单里写着改动还会影响谁，正看着的客户端不算。
 func TestEndpointDeleteBlockedWhenUsed(t *testing.T) {
-	cfg := taggedCfg()
-	cfg.Environments = []config.Environment{{ID: "e1", Name: "美国生产", Endpoint: "ep-1"}}
+	cfg := listCfg()
+	cfg.Environments = []config.Environment{{ID: "e1", Name: "美国生产", Endpoint: "ep-1", Clients: []string{"us"}}}
 	a := catalogApp(t, cfg)
+	a.openClient("us")
 	a.openEndpoint("ep-1")
 	tt := catalogTester(a)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("美国生产") {
-		t.Errorf("「被谁使用」里应列出环境：%q", tt.Texts())
+	if !tt.HasText(msgEndpointShared()) || !tt.HasText("环境 · 美国生产") || !tt.HasText("客户端 · 运维后台") || tt.HasText("客户端 · 固件") {
+		t.Errorf("应列出别的使用者：%q", tt.Texts())
 	}
-	_ = tt.Click(msgDeleteEndpoint())
+	shoot(t, tt, "catalog-endpoint-shared")
+	if err := tt.Click(msgDeleteEndpoint()); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if a.delAsk.open {
 		t.Error("被使用的接入点不该能删")
@@ -91,9 +68,201 @@ func TestEndpointDeleteBlockedWhenUsed(t *testing.T) {
 	}
 }
 
+// clicker clicks what is named and draws a frame.
+func clicker(t *testing.T, tt *ui.Tester) func(string) {
+	return func(name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatalf("%v: %q", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+}
+
+// 平时只列允许的；点开「添加接入点」才有其余的，可以选用，也能移除回去。
+func TestEndpointCardListsAllowedOnly(t *testing.T) {
+	a := catalogApp(t, listCfg())
+	a.openClient("us") // 允许 ep-1、ep-3
+	tt := catalogTester(a)
+	tt.Frame()
+	click := clicker(t, tt)
+	if !tt.HasText("美国一") || !tt.HasText("无标签") || tt.HasText("美国二") || tt.HasText("欧洲一") {
+		t.Errorf("应只列允许的: %q", tt.Texts())
+	}
+	shoot(t, tt, "catalog-allowed")
+	click(msgAllowMore())
+	if !tt.HasText("美国二") || !tt.HasText("欧洲一") {
+		t.Errorf("点开后应列出其余的: %q", tt.Texts())
+	}
+	shoot(t, tt, "catalog-adding")
+	click(msgAllowEndpointOf("美国二"))
+	if !a.catalog.cl.allowed["ep-2"] || !tt.HasText("欧洲一") {
+		t.Errorf("选用一个后应接着能选: %v %q", a.catalog.cl.allowed, tt.Texts())
+	}
+	click(msgFoldEndpoints())
+	if !tt.HasText("美国二") || tt.HasText("欧洲一") {
+		t.Errorf("收起后: %q", tt.Texts())
+	}
+	click(msgDisallowEndpointOf("美国二"))
+	if tt.HasText("美国二") || a.catalogDirty() {
+		t.Errorf("移除后应回到原样: dirty=%v %q", a.catalogDirty(), tt.Texts())
+	}
+}
+
+// 新客户端一个都没选：说清楚，并直接摆出来挑；存好就收起。
+func TestNewClientOffersEndpoints(t *testing.T) {
+	a := catalogApp(t, listCfg())
+	a.newClient()
+	tt := catalogTester(a)
+	tt.Frame()
+	if !tt.HasText(msgNoAllowedEndpoints()) || !tt.HasText("美国一") {
+		t.Errorf("应直接列出可选的: %q", tt.Texts())
+	}
+	shoot(t, tt, "catalog-new-client")
+	click := clicker(t, tt)
+	click(msgAllowEndpointOf("美国一"))
+	click(msgSaveClient())
+	if a.catalog.cl.of == "" || tt.HasText("美国二") || tt.HasText(msgNoAllowedEndpoints()) {
+		t.Errorf("存好后: err=%q %q", a.catalog.cl.err, tt.Texts())
+	}
+}
+
+// 没有别的可选时，直接就是新建。
+func TestNoOtherEndpointsOffersNew(t *testing.T) {
+	a := catalogApp(t, clientCfg())
+	a.openClient("dev")
+	tt := catalogTester(a)
+	tt.Frame()
+	if tt.HasText(msgAllowMore()) {
+		t.Error("没有可添加的")
+	}
+	clicker(t, tt)(msgNewEndpointInline())
+	if !a.catalog.ep.open || !tt.HasText(msgSaveEndpoint()) {
+		t.Errorf("新建表单没打开: %q", tt.Texts())
+	}
+}
+
+// 收起时，其余里正在改的表单一起收；没存的先问。
+func TestFoldAsksAboutEdits(t *testing.T) {
+	a := catalogApp(t, listCfg())
+	a.openClient("us")
+	a.openEndpoint("ep-4") // 不允许的：其余的跟着展开
+	tt := catalogTester(a)
+	tt.SetSize(1200, 1600)
+	tt.Frame()
+	click := clicker(t, tt)
+	a.catalog.ep.name = "改了没存"
+	click(msgFoldEndpoints())
+	if !a.delAsk.open || a.catalog.ep.name != "改了没存" {
+		t.Fatal("没问就收起了")
+	}
+	a.delAsk.yes()
+	a.delAsk = deleteAsk{}
+	tt.Frame()
+	if a.catalog.ep.open || tt.HasText("欧洲一") {
+		t.Errorf("没收起: %q", tt.Texts())
+	}
+}
+
+// 移除正在改的接入点：表单跟着它到其余里，内容还在。
+func TestDisallowKeepsOpenForm(t *testing.T) {
+	a := catalogApp(t, listCfg())
+	a.openClient("us")
+	a.openEndpoint("ep-1")
+	tt := catalogTester(a)
+	tt.SetSize(1200, 1600)
+	tt.Frame()
+	a.catalog.ep.name = "改了没存"
+	clicker(t, tt)(msgDisallowEndpointOf("美国一"))
+	if !tt.HasText(msgSaveEndpoint()) || a.catalog.ep.name != "改了没存" {
+		t.Errorf("表单不见了: %q", tt.Texts())
+	}
+}
+
+// 没人用的接入点在任何客户端里都找得到，能删；刚选用还没存的一起去掉。
+func TestUnusedEndpointFoundAndDeleted(t *testing.T) {
+	cfg := listCfg()
+	cfg.Endpoints = append(cfg.Endpoints, config.Endpoint{ID: "ep-x", Name: "没人用", Host: "x", Port: 1883})
+	a := catalogApp(t, cfg)
+	a.openClient("us")
+	tt := catalogTester(a)
+	tt.Frame()
+	click := clicker(t, tt)
+	click(msgAllowMore())
+	click(msgAllowEndpointOf("没人用"))
+	click(msgEditEndpointOf("没人用"))
+	if tt.HasText(msgEndpointShared()) {
+		t.Error("没别人用，不该说共用")
+	}
+	click(msgDeleteEndpoint())
+	if !a.delAsk.open {
+		t.Fatal("没人用的应能删")
+	}
+	a.delAsk.yes()
+	tt.Frame()
+	if _, ok := a.lib.Cfg.Endpoint("ep-x"); ok || a.catalog.ep.open || a.catalogDirty() {
+		t.Errorf("没删干净: open=%v dirty=%v", a.catalog.ep.open, a.catalogDirty())
+	}
+}
+
+// 搜索只筛其余的：允许的和正在改的留着。其余的多了才有搜索框。
+func TestEndpointSearchKeepsAllowedAndEdited(t *testing.T) {
+	cfg := listCfg()
+	for i := range searchOver {
+		cfg.Endpoints = append(cfg.Endpoints, config.Endpoint{ID: "x" + itoa(i), Name: "备用" + itoa(i), Host: "x", Port: 1883})
+	}
+	a := catalogApp(t, cfg)
+	a.openClient("none") // 允许 ep-3
+	a.openEndpoint("ep-2")
+	tt := catalogTester(a)
+	tt.SetSize(1200, 1600)
+	tt.Frame()
+	if _, ok := tt.Find(msgSearchEndpoints()); !ok {
+		t.Error("其余的多时应有搜索框")
+	}
+	a.catalog.cl.search = "EU"
+	tt.Frame()
+	for name, want := range map[string]bool{"无标签": true, "美国二": true, "欧洲一": true, "美国一": false, "备用0": false} {
+		if tt.HasText(name) != want {
+			t.Errorf("搜 EU：%s 显示 = %v", name, !want)
+		}
+	}
+}
+
+// 换到别的接入点之后，前一个还没回来的巡检结果不能写到这一个上。
+func TestLateProbeResultDropped(t *testing.T) {
+	a := catalogApp(t, listCfg())
+	a.openClient("us")
+	a.openEndpoint("ep-1")
+	ch := make(chan string, 1)
+	a.catalog.probe, a.catalog.probeCh = msgProbing(), ch
+	a.openEndpoint("ep-2")
+	ch <- "ep-1 连不上"
+	a.drainProbe()
+	if a.catalog.probe != "" {
+		t.Errorf("ep-2 上写着 %q", a.catalog.probe)
+	}
+}
+
+// 巡检先用正看着的客户端；它不允许时用第一个允许的，没有就匿名。
+func TestProbeClientPrefersTheOneShown(t *testing.T) {
+	cfg := listCfg()
+	for _, x := range []struct{ prefer, ep, want string }{
+		{"us", "ep-1", "us"}, {"none", "ep-1", "both"}, {"", "ep-4", "both"},
+	} {
+		if cl := probeClient(cfg, x.prefer, x.ep); cl == nil || cl.ID != x.want {
+			t.Errorf("%+v: got %+v", x, cl)
+		}
+	}
+	cfg.Clients = nil
+	if cl := probeClient(cfg, "us", "ep-1"); cl != nil {
+		t.Errorf("没有客户端时应匿名: %+v", cl)
+	}
+}
+
 func TestEndpointSaveWritesFile(t *testing.T) {
 	a := catalogApp(t, &config.Config{})
-	a.newEndpoint(nil)
+	a.newEndpoint()
 	a.catalog.ep.name = "欧洲"
 	a.catalog.ep.d.host = "eu.example.com"
 	a.catalog.ep.tags = []tagRow{{key: "region", value: "eu"}}
@@ -107,14 +276,14 @@ func TestEndpointSaveWritesFile(t *testing.T) {
 	if !strings.Contains(string(data), "eu.example.com") || !strings.Contains(string(data), "region: eu") {
 		t.Errorf("buoy.yaml = %s", data)
 	}
-	if len(a.lib.Cfg.Endpoints) != 1 || a.catalog.sel != a.lib.Cfg.Endpoints[0].ID {
-		t.Errorf("保存后应选中新接入点: sel %q cfg %+v", a.catalog.sel, a.lib.Cfg.Endpoints)
+	if len(a.lib.Cfg.Endpoints) != 1 || a.catalog.ep.open {
+		t.Errorf("存好应收起: open %v cfg %+v", a.catalog.ep.open, a.lib.Cfg.Endpoints)
 	}
 }
 
 func TestEndpointTagEditorRejectsBadKey(t *testing.T) {
 	a := catalogApp(t, &config.Config{})
-	a.newEndpoint(nil)
+	a.newEndpoint()
 	a.catalog.ep.name = "欧洲"
 	a.catalog.ep.d.host = "eu.example.com"
 	a.catalog.ep.tags = []tagRow{{key: "Bad Key", value: "eu"}}
@@ -126,15 +295,6 @@ func TestEndpointTagEditorRejectsBadKey(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(a.lib.Dir, config.ConfigFile)); err == nil {
 		t.Error("存失败却写了文件")
-	}
-}
-
-// 在某个分组上点 +：新接入点带上这个分组的 tag。
-func TestNewEndpointInGroupTakesItsTag(t *testing.T) {
-	a := catalogApp(t, taggedCfg())
-	a.newEndpoint(&config.TagCount{Value: "us"})
-	if len(a.catalog.ep.tags) != 1 || a.catalog.ep.tags[0] != (tagRow{"region", "us"}) {
-		t.Errorf("tags = %+v", a.catalog.ep.tags)
 	}
 }
 
@@ -150,4 +310,25 @@ func TestDeleteRefusedWhenRefsUnknown(t *testing.T) {
 	if !strings.Contains(a.catalog.ep.err, "workbench.yaml 坏了") {
 		t.Errorf("应说明原因: %q", a.catalog.ep.err)
 	}
+}
+
+// 名字、地址再长，也不能把「编辑」挤出去：只有这里能改接入点。
+func TestLongEndpointNameKeepsEdit(t *testing.T) {
+	cfg := listCfg()
+	name := strings.Repeat("特别长的名字", 8)
+	cfg.Endpoints[1].Name, cfg.Endpoints[1].Host = name, "a-very-long-broker-hostname.us-west-2.example.com"
+	a := catalogApp(t, cfg)
+	a.openClient("both")
+	tt := catalogTester(a)
+	tt.SetSize(800, 900)
+	tt.Frame()
+	long, ok := tt.Find(msgEditEndpointOf(name))
+	short, ok2 := tt.Find(msgEditEndpointOf("美国一"))
+	if !ok || !ok2 || long.X != short.X {
+		t.Errorf("「编辑」被挤走: 长名字 %+v，短名字 %+v", long, short)
+	}
+	if b, ok := tt.Find(msgDisallowEndpointOf(name)); !ok || b.X+b.W > 800 {
+		t.Errorf("「移除」被挤出画面: %+v", b)
+	}
+	shoot(t, tt, "catalog-long-name")
 }

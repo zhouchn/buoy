@@ -320,7 +320,7 @@ func TestSidebarHasThreeMainItems(t *testing.T) {
 	for _, it := range sidebarItems {
 		got = append(got, it.id+":"+it.label)
 	}
-	if strings.Join(got, ",") != "reports:矩阵,connect:工作台,cases:用例,catalog:连接信息" {
+	if strings.Join(got, ",") != "reports:矩阵,connect:工作台,cases:用例,catalog:客户端" {
 		t.Fatalf("sidebarItems = %v", got)
 	}
 }
