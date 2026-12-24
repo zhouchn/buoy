@@ -483,3 +483,40 @@ func TestCaseTemplates(t *testing.T) {
 		t.Errorf("Templates() = %s", got)
 	}
 }
+
+// 写错了就一定跑不成的值，载入和保存时就说，不等跑起来才变成错误或超时。
+func TestValidateRejectsValuesThatCannotRun(t *testing.T) {
+	good := func() Case {
+		return Case{ID: "c", Steps: []Step{{Name: "s",
+			Publish:    Publish{Topic: "d/{{params.sn}}/cmd", QoS: 2},
+			Wait:       Wait{Mode: "subscribe", Topic: "d/+/reply", Match: []assert.Assertion{{Path: "body.a", Kind: assert.Exists}}},
+			Assertions: []assert.Assertion{{Path: "body.ok", Kind: assert.Equals, Expected: "1"}}}}}
+	}
+	if err := good().Validate(); err != nil {
+		t.Fatalf("合法用例报错: %v", err)
+	}
+	ms := func(n int) *int { return &n }
+	for want, edit := range map[string]func(*Step){
+		`assertions 的 kind "equal"`: func(s *Step) { s.Assertions[0].Kind = "equal" },
+		`wait.match 的 kind ""`:      func(s *Step) { s.Wait.Match[0].Kind = "" },
+		"publish.qos":               func(s *Step) { s.Publish.QoS = 7 },
+		"publish.topic 为必填":         func(s *Step) { s.Publish.Topic = "" },
+		"publish.topic 不能带":         func(s *Step) { s.Publish.Topic = "d/+/{{params.sn}}" },
+		"wait.topic 为必填":            func(s *Step) { s.Wait.Topic = "" },
+		"wait.timeoutMs":            func(s *Step) { s.Wait.TimeoutMS = ms(-5) },
+	} {
+		c := good()
+		edit(&c.Steps[0])
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("想要提到 %q，得到 %v", want, err)
+		}
+	}
+	// 别的步骤订阅了，这一步不写 wait.topic 就是「哪条都认」。
+	c := good()
+	second := c.Steps[0]
+	second.Wait.Topic = ""
+	c.Steps = append(c.Steps, second)
+	if err := c.Validate(); err != nil {
+		t.Errorf("第二步沿用第一步的订阅: %v", err)
+	}
+}

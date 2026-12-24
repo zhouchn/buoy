@@ -107,7 +107,7 @@ func TestWithCaseAppends(t *testing.T) {
 		}
 	}
 	for name, body := range map[string]string{
-		"接在后面": twoCases, "零缩进": "cases:\n- id: a\n  steps: [{name: x, wait: {mode: correlation}}]\nname: 尾\n",
+		"接在后面": twoCases, "零缩进": "cases:\n- id: a\n  steps: [{name: x, publish: {topic: t}, wait: {mode: correlation, topic: r}}]\nname: 尾\n",
 		"空列表": "name: x\ncases: []\nowner: y\n", "没有 cases": "name: x\n", "写空了": "name: x\ncases:\n",
 	} {
 		s := load(t, body)
@@ -149,14 +149,14 @@ func TestWithoutCase(t *testing.T) {
 func TestWithCaseRefuses(t *testing.T) {
 	s := load(t, twoCases)
 	for name, txt := range map[string]string{
-		"不是 YAML": "id: [", "没有步骤": "id: a\nname: 甲\n", "空的": "", "没有 id": "name: 甲\nsteps: [{name: x, wait: {mode: correlation}}]\n",
-		"和别的撞 id": "id: b\nsteps: [{name: x, wait: {mode: correlation}}]\n",
+		"不是 YAML": "id: [", "没有步骤": "id: a\nname: 甲\n", "空的": "", "没有 id": "name: 甲\nsteps: [{name: x, publish: {topic: t}, wait: {mode: correlation, topic: r}}]\n",
+		"和别的撞 id": "id: b\nsteps: [{name: x, publish: {topic: t}, wait: {mode: correlation, topic: r}}]\n",
 	} {
 		if _, err := s.WithCase(0, txt); err == nil {
 			t.Errorf("%s: 没有报错", name)
 		}
 	}
-	flow := load(t, "cases: [{id: a, steps: [{name: x, wait: {mode: correlation}}]}]\n")
+	flow := load(t, "cases: [{id: a, steps: [{name: x, publish: {topic: t}, wait: {mode: correlation, topic: r}}]}]\n")
 	if _, err := flow.CaseText(0); err == nil {
 		t.Error("写成一行的列表应说改不了")
 	}
@@ -171,7 +171,7 @@ func TestUnknownFields(t *testing.T) {
 	if got := next.UnknownField(); got != "nmae" {
 		t.Errorf("UnknownField = %q", got)
 	}
-	if got := load(t, "cases:\n  - id: a\n    steps: [{name: x, wait: {mode: correlation}}]\n").UnknownField(); got != "" {
+	if got := load(t, "cases:\n  - id: a\n    steps: [{name: x, publish: {topic: t}, wait: {mode: correlation, topic: r}}]\n").UnknownField(); got != "" {
 		t.Errorf("没有写错却说 %q", got)
 	}
 }
@@ -193,7 +193,7 @@ func TestSaveRefusesWhenFileChanged(t *testing.T) {
 		t.Error("文件变过却照写")
 	}
 	fresh := &Suite{Path: s.Path}
-	n, err := fresh.WithCase(0, "id: z\nsteps: [{name: x, wait: {mode: correlation}}]\n")
+	n, err := fresh.WithCase(0, "id: z\nsteps: [{name: x, publish: {topic: t}, wait: {mode: correlation, topic: r}}]\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestCRLFSurvives(t *testing.T) {
 // 存出来的内容要原样读回来，JSON 还不能写得满是反斜杠。
 func TestMarshalCasePayloads(t *testing.T) {
 	for _, p := range []string{`{"soc":82}`, `it's {"a":"b's"}`, "a\nb\n", "a\n\n  b", " 前后空格 ", "tab\there", "82", "null", "#x", "a\r\nb", "\n起头换行", `反斜杠 \n "q"`, ""} {
-		c := Case{ID: "p", Steps: []Step{{Name: "x", Publish: Publish{Payload: p}, Wait: Wait{Mode: "correlation"}}}}
+		c := Case{ID: "p", Steps: []Step{{Name: "x", Publish: Publish{Topic: "t", Payload: p}, Wait: Wait{Mode: "correlation", Topic: "r"}}}}
 		txt, err := MarshalCase(c)
 		if err != nil {
 			t.Fatal(err)

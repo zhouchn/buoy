@@ -149,7 +149,7 @@ func TestSavingACaseDropsItsResultsAndFollowsPlans(t *testing.T) {
 
 func TestCaseIDUniqueAcrossFiles(t *testing.T) {
 	a, _ := casesApp(t)
-	step := []suite.Step{{Name: "x", Wait: suite.Wait{Mode: "correlation"}}}
+	step := []suite.Step{{Name: "x", Publish: suite.Publish{Topic: "t"}, Wait: suite.Wait{Mode: "correlation", Topic: "r"}}}
 	if err := a.addCase("other.yaml", suite.Case{ID: "o1", Steps: step}); err != nil {
 		t.Fatal(err)
 	}

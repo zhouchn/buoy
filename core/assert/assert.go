@@ -26,6 +26,16 @@ const (
 	NoMessage Kind = "no_message"
 )
 
+// Valid reports whether k is a kind a case may use. NoMessage 不在内：它由
+// expectNone 生成，不手写。
+func (k Kind) Valid() bool {
+	switch k {
+	case Equals, Exists, IsType, InRange, Matches, Length:
+		return true
+	}
+	return false
+}
+
 // Assertion is a single check to run against a message.
 type Assertion struct {
 	Path     string   `yaml:"path,omitempty"` // e.g. "body.ttl"; empty for NoMessage

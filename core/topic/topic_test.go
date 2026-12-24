@@ -64,3 +64,14 @@ func TestValidFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestValidName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"a/b": true, "/": true, "设备/1": true,
+		"": false, "a/+/b": false, "a/#": false, "a+b": false, "a\x00b": false,
+	} {
+		if got := ValidName(name); got != want {
+			t.Errorf("ValidName(%q) = %v", name, got)
+		}
+	}
+}

@@ -64,3 +64,9 @@ func ValidFilter(filter string) bool {
 	}
 	return true
 }
+
+// ValidName reports whether name can be published to: not empty, no
+// wildcards — 带了的话 broker 会直接断开连接 — and no NUL.
+func ValidName(name string) bool {
+	return name != "" && !strings.ContainsAny(name, "+#\x00")
+}

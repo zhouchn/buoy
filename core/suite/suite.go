@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/morn/buoy/core/assert"
+	"github.com/morn/buoy/core/topic"
 	"github.com/morn/buoy/core/vars"
 )
 
@@ -29,6 +31,25 @@ func msgUnknownWaitMode(caseID, stepName, mode string) string {
 
 func msgHandwrittenNoMessage(caseID, stepName string) string {
 	return fmt.Sprintf("用例 %s 步骤 %q: 不要手写 no_message 类型的断言，请使用 expectNone: true", caseID, stepName)
+}
+
+func msgBadStep(caseID, stepName, fault string) string {
+	return fmt.Sprintf("用例 %s 步骤 %q: %s", caseID, stepName, fault)
+}
+
+func msgUnknownKind(field string, k assert.Kind) string {
+	return fmt.Sprintf("%s 的 kind %q 无效，仅支持 equals、exists、type、range、matches、length", field, k)
+}
+func msgBadQoS(q byte) string   { return fmt.Sprintf("publish.qos %d 无效，仅支持 0、1、2", q) }
+func msgNoPublishTopic() string { return "publish.topic 为必填" }
+func msgWildcardPublish(t string) string {
+	return fmt.Sprintf("publish.topic 不能带 + 或 #（%s）", t)
+}
+func msgNoWaitTopic() string {
+	return "wait.topic 为必填：没有一步订阅了主题，等不到回应"
+}
+func msgBadTimeout(ms int) string {
+	return fmt.Sprintf("wait.timeoutMs 要大于 0，现在是 %d", ms)
 }
 
 func msgBadTemplate(caseID, stepName, field, text, reason string) string {
@@ -128,6 +149,10 @@ func (c Case) Validate() error {
 		return errors.New(msgNoSteps(c.ID))
 	}
 
+	// 不写 wait.topic 是「哪条都认」，前提是有别的步骤订阅了：等待的主题在连上
+	// 时一起订好。
+	subscribes := slices.ContainsFunc(c.Steps, func(s Step) bool { return s.Wait.Topic != "" })
+
 	for _, step := range c.Steps {
 		// Validate wait mode (required)
 		mode := step.Wait.Mode
@@ -157,9 +182,44 @@ func (c Case) Validate() error {
 				return errors.New(msgBadTemplate(c.ID, step.Name, f.name, f.text, reason))
 			}
 		}
+
+		if fault := stepFault(step); fault != "" {
+			return errors.New(msgBadStep(c.ID, step.Name, fault))
+		}
+		if !subscribes {
+			return errors.New(msgBadStep(c.ID, step.Name, msgNoWaitTopic()))
+		}
 	}
 
 	return nil
+}
+
+// stepFault is what in step can never run, whatever the parameters are, or
+// "": 不拦下来，跑起来只会看到 broker 断开连接、超时或「未知的断言类型」。
+func stepFault(step Step) string {
+	for _, f := range []struct {
+		name string
+		list []assert.Assertion
+	}{{"wait.match", step.Wait.Match}, {"assertions", step.Assertions}} {
+		for _, a := range f.list {
+			if !a.Kind.Valid() {
+				return msgUnknownKind(f.name, a.Kind)
+			}
+		}
+	}
+	p := step.Publish
+	switch {
+	case p.QoS > 2:
+		return msgBadQoS(p.QoS)
+	case p.Topic == "":
+		return msgNoPublishTopic()
+	case !topic.ValidName(templateExprRe.ReplaceAllString(p.Topic, "x")): // 模板的值跑起来才知道
+		return msgWildcardPublish(p.Topic)
+	}
+	if ms := step.Wait.TimeoutMS; ms != nil && *ms <= 0 {
+		return msgBadTimeout(*ms)
+	}
+	return ""
 }
 
 // templateField is one templated field of a step: its name for error messages
